@@ -1,0 +1,95 @@
+# Gotowy fragment do wklejenia w dashboardzie „Pompa Neon Hub”
+# Sekcja 1 zastępuje dotychczasową kartę picture-elements, a Sekcja 1B dodaje
+# wielookresową analitykę COP/SCOP i rozkład wg temperatur zewnętrznych.
+# Wszystkie Twoje ustawienia (Ustawienia i Krzywe, pop-up #pompa-sterowanie,
+# kafelki KPI Mushroom i wykresy ApexCharts) działają bez zmian!
+
+views:
+  - title: Pompa Neon Hub
+    path: pompa-neon
+    icon: aurora:lwz-unit
+    type: sections
+    max_columns: 3
+    sections:
+      # ==========================================================
+      # 1. AURORA THERMAL & VENTILATION HUB (ZAMIAST PICTURE-ELEMENTS)
+      # ==========================================================
+      - type: grid
+        column_span: 3
+        cards:
+          - type: custom:aurora-lwz-hub-card
+            title: Stiebel Eltron LWZ 8 CS Premium
+            entity_prefix: kotlownia_stiebel_eltron_lwz_x04_sol_
+            popup_hash: "#pompa-sterowanie"
+            max_compressor_hz: 90
+            show_header: true
+            grid_options:
+              columns: full
+
+      # ==========================================================
+      # 2. CENTRUM STATYSTYK COP/SCOP (DZIEŃ / TYDZIEŃ / MIESIĄC / ROK)
+      #    + SPRAWNOŚĆ WG TEMPERATUR ZEWNĘTRZNYCH
+      # ==========================================================
+      - type: grid
+        column_span: 3
+        cards:
+          - type: custom:aurora-lwz-analytics-card
+            title: Centrum Statystyk i Sprawności LWZ
+            entity_prefix: kotlownia_stiebel_eltron_lwz_x04_sol_
+            default_period: week
+            grid_options:
+              columns: full
+
+      # ==========================================================
+      # 3. POP-UP STEROWANIA (TWÓJ ISTNIEJĄCY BUBBLE CARD #pompa-sterowanie)
+      #    + MOŻESZ POZOSTAWIĆ SWOJE OBECNE WYKRESY APEXCHARTS I ZAKŁADKI
+      #    „Ustawienia i Krzywe” ORAZ „Diagnostyka” BEZ ŻADNYCH ZMIAN!
+      # ==========================================================
+      - type: grid
+        cards:
+          - type: custom:bubble-card
+            card_type: pop-up
+            hash: "#pompa-sterowanie"
+            name: Sterowanie Stiebel Eltron LWZ
+            icon: aurora:lwz-unit
+            bg_opacity: 88
+            cards:
+              - type: custom:bubble-card
+                card_type: select
+                entity: select.kotlownia_stiebel_eltron_lwz_x04_sol_operation_mode
+                name: Tryb pracy pompy
+              - type: custom:bubble-card
+                card_type: climate
+                entity: climate.kotlownia_stiebel_eltron_lwz_x04_sol_heat_circuit_1
+                name: Obieg HK1
+              - type: custom:bubble-card
+                card_type: climate
+                entity: climate.kotlownia_stiebel_eltron_lwz_x04_sol_heat_circuit_2
+                name: Obieg HK2
+              - type: custom:bubble-card
+                card_type: button
+                button_type: slider
+                entity: number.kotlownia_stiebel_eltron_lwz_x04_sol_comfort_water_temperature_target
+                name: CWU Komfort
+                icon: aurora:cwu-tank
+                show_state: true
+              - type: custom:bubble-card
+                card_type: button
+                button_type: slider
+                entity: number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_day
+                name: Wentylacja — Dzień
+                icon: aurora:recuperator
+                show_state: true
+              - type: custom:bubble-card
+                card_type: button
+                button_type: slider
+                entity: number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_night
+                name: Wentylacja — Noc
+                icon: mdi:weather-night
+                show_state: true
+              - type: custom:bubble-card
+                card_type: button
+                button_type: switch
+                entity: switch.kotlownia_stiebel_eltron_lwz_x04_sol_sg_ready_active
+                name: SG Ready (nadwyżka PV)
+                icon: aurora:solax-pv
