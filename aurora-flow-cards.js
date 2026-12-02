@@ -1,15 +1,16 @@
 /**
- * Aurora Flow Cards for Home Assistant (v1.0.0)
+ * Aurora Flow Cards for Home Assistant (v1.1.0)
  * Modular Spatial Obsidian + Multi-Layer Aurora Ribbons cards & custom icons
- * Designed for Stiebel Eltron LWZ (stiebel_eltron_isg) and expandable to Solax PV / Hydrawise.
+ * Designed for Stiebel Eltron LWZ (stiebel_eltron_isg) & Sencor SWS 12500 Weather Station.
  *
  * Registered components:
  *  - custom:aurora-lwz-hub-card       (Animated thermal & ventilation flow hub)
  *  - custom:aurora-lwz-analytics-card (Multi-period COP/SCOP & outdoor-temp analytics via HA Recorder)
+ *  - custom:aurora-weather-hub-card   (Sencor SWS 12500 weather hub + 9 animated 2.5D weather scenes)
  *  - window.customIcons.aurora        (Custom SVG icon pack: aurora:lwz-unit, aurora:floor-heating, etc.)
  */
 
-const CARD_VERSION = "1.0.0";
+const CARD_VERSION = "1.1.0";
 console.info(
   `%c AURORA-FLOW-CARDS %c v${CARD_VERSION} `,
   "color:#fff;background:#f97316;font-weight:700;padding:2px 6px;border-radius:4px 0 0 4px;",
@@ -1208,6 +1209,565 @@ class AuroraLwzAnalyticsCardEditor extends HTMLElement {
 }
 
 /* ============================================================================
+ * 4. CARD 3: custom:aurora-weather-hub-card
+ * Sencor SWS 12500 Weather Station Hub + 9 Animated 2.5D/Glass Weather Scenes
+ * ============================================================================ */
+function defaultWeatherEntities(prefix = "weather_station_sws_12500_") {
+  const p = prefix || "";
+  return {
+    outside_temperature: `sensor.${p}outside_temperature`,
+    apparent_temperature: `sensor.${p}apparent_temperature`,
+    wind_chill: `sensor.${p}wind_chill`,
+    dew_point: `sensor.${p}dew_point`,
+    outside_humidity: `sensor.${p}outside_humidity`,
+    wind_speed: `sensor.${p}wind_speed`,
+    wind_gust: `sensor.${p}wind_gust`,
+    wind_direction: `sensor.${p}wind_direction`,
+    bearing: `sensor.${p}bearing`,
+    barometric_pressure: `sensor.${p}barometric_pressure`,
+    uv_index: `sensor.${p}uv_index`,
+    solar_irradiance: `sensor.${p}solar_irradiance`,
+    rain: `sensor.${p}rain`,
+    hourly_precipitation: `sensor.${p}hourly_precipitation`,
+    daily_precipitation: `sensor.${p}daily_precipitation`,
+    weekly_precipitation: `sensor.${p}weekly_precipitation`,
+    monthly_precipitation: `sensor.${p}monthly_precipitation`,
+    yearly_precipitation: `sensor.${p}yearly_precipitation`,
+    indoor_temperature: `sensor.${p}indoor_temperature`,
+    indoor_humidity: `sensor.${p}indoor_humidity`,
+    console_battery: `sensor.${p}console_battery_level`,
+    outside_battery: `sensor.${p}outside_battery_level`,
+  };
+}
+
+const WEATHER_SCENE_SVGS = {
+  sunny: `<svg viewBox="0 0 120 120" style="width:100%;height:100%;min-width:0">
+    <circle cx="60" cy="60" r="36" fill="#f59e0b" fill-opacity="0.24" filter="url(#wg)" class="s-breath"/>
+    <g transform="translate(60,60)">
+      <g class="rot-slow" stroke="#fde047" stroke-width="3" stroke-linecap="round" filter="url(#wg)">
+        <line x1="0" y1="-38" x2="0" y2="-29"/><line x1="0" y1="29" x2="0" y2="38"/>
+        <line x1="-38" y1="0" x2="-29" y2="0"/><line x1="29" y1="0" x2="38" y2="0"/>
+        <line x1="-27" y1="-27" x2="-20" y2="-20"/><line x1="20" y1="20" x2="27" y2="27"/>
+        <line x1="27" y1="-27" x2="20" y2="-20"/><line x1="-20" y1="20" x2="-27" y2="27"/>
+      </g>
+      <circle cx="0" cy="0" r="22" fill="url(#sunCore)" filter="url(#wg)"/>
+    </g></svg>`,
+  partly: `<svg viewBox="0 0 120 120" style="width:100%;height:100%;min-width:0">
+    <g transform="translate(74,44)">
+      <circle cx="0" cy="0" r="24" fill="#f59e0b" fill-opacity="0.22" filter="url(#wg)" class="s-breath"/>
+      <circle cx="0" cy="0" r="15" fill="url(#sunCore)"/>
+    </g>
+    <g class="c-float"><path d="M26 84 H82 A15 15 0 0 0 84 55 A21 21 0 0 0 41 49 A16 16 0 0 0 26 84 Z" fill="url(#cloudLight)" stroke="rgba(255,255,255,0.45)" stroke-width="1.3"/></g></svg>`,
+  cloudy: `<svg viewBox="0 0 120 120" style="width:100%;height:100%;min-width:0">
+    <g class="c-float-r" opacity="0.65"><path d="M44 62 H88 A12 12 0 0 0 90 39 A17 17 0 0 0 58 34 A12 12 0 0 0 44 62 Z" fill="url(#cloudDark)"/></g>
+    <g class="c-float"><path d="M24 86 H86 A16 16 0 0 0 88 53 A23 23 0 0 0 42 46 A17 17 0 0 0 24 86 Z" fill="url(#cloudLight)" stroke="rgba(255,255,255,0.35)" stroke-width="1.3"/></g></svg>`,
+  rain: `<svg viewBox="0 0 120 120" style="width:100%;height:100%;min-width:0">
+    <g stroke="#38bdf8" stroke-width="2.6" stroke-linecap="round" filter="url(#wg)">
+      <line x1="38" y1="76" x2="34" y2="87" class="r-drop"/>
+      <line x1="54" y1="76" x2="50" y2="87" class="r-drop" style="animation-delay:0.25s"/>
+      <line x1="70" y1="76" x2="66" y2="87" class="r-drop" style="animation-delay:0.5s"/>
+      <line x1="84" y1="76" x2="80" y2="87" class="r-drop" style="animation-delay:0.75s"/>
+    </g>
+    <g class="c-float"><path d="M24 74 H86 A16 16 0 0 0 88 43 A22 22 0 0 0 43 37 A17 17 0 0 0 24 74 Z" fill="url(#cloudDark)" stroke="rgba(125,211,252,0.35)" stroke-width="1.3"/></g></svg>`,
+  storm: `<svg viewBox="0 0 120 120" style="width:100%;height:100%;min-width:0">
+    <ellipse cx="60" cy="70" rx="30" ry="12" fill="#fde047" class="bolt-glow" filter="url(#wg)"/>
+    <g stroke="#60a5fa" stroke-width="2.2" stroke-linecap="round">
+      <line x1="36" y1="74" x2="31" y2="88" class="r-drop"/>
+      <line x1="82" y1="74" x2="77" y2="88" class="r-drop" style="animation-delay:0.35s"/>
+    </g>
+    <polygon points="62,64 50,86 60,86 53,108 74,80 63,80 71,64" fill="#fde047" class="bolt"/>
+    <g class="c-float"><path d="M22 72 H88 A16 16 0 0 0 90 41 A22 22 0 0 0 42 35 A17 17 0 0 0 22 72 Z" fill="url(#cloudDark)" stroke="rgba(165,180,252,0.45)" stroke-width="1.3"/></g></svg>`,
+  snow: `<svg viewBox="0 0 120 120" style="width:100%;height:100%;min-width:0">
+    <g fill="#e0f2fe" filter="url(#wg)">
+      <circle cx="40" cy="80" r="3.2" class="s-flake"/>
+      <circle cx="58" cy="76" r="3.6" class="s-flake" style="animation-delay:0.6s"/>
+      <circle cx="76" cy="82" r="3" class="s-flake" style="animation-delay:1.2s"/>
+      <circle cx="66" cy="86" r="2.8" class="s-flake" style="animation-delay:1.7s"/>
+    </g>
+    <g class="c-float"><path d="M24 74 H86 A16 16 0 0 0 88 43 A22 22 0 0 0 43 37 A17 17 0 0 0 24 74 Z" fill="url(#cloudLight)" stroke="rgba(186,230,253,0.65)" stroke-width="1.4"/></g></svg>`,
+  fog: `<svg viewBox="0 0 120 120" style="width:100%;height:100%;min-width:0">
+    <g class="c-float" opacity="0.82"><path d="M28 62 H84 A13 13 0 0 0 86 37 A19 19 0 0 0 46 32 A14 14 0 0 0 28 62 Z" fill="url(#cloudLight)"/></g>
+    <g stroke="#cbd5e1" stroke-width="4" stroke-linecap="round" filter="url(#wg)">
+      <line x1="22" y1="74" x2="94" y2="74" class="fog-bar"/>
+      <line x1="30" y1="86" x2="100" y2="86" class="fog-bar" style="animation-delay:0.8s"/>
+      <line x1="20" y1="98" x2="84" y2="98" class="fog-bar" style="animation-delay:1.6s"/>
+    </g></svg>`,
+  wind: `<svg viewBox="0 0 120 120" style="width:100%;height:100%;min-width:0">
+    <g fill="none" stroke="#2dd4bf" stroke-linecap="round" filter="url(#wg)">
+      <path d="M18 46 H74 A10 10 0 1 0 67 29" stroke-width="4" class="wind-line"/>
+      <path d="M14 64 H88 A12 12 0 1 1 80 85" stroke-width="4.5" class="wind-line" style="animation-delay:0.35s"/>
+      <path d="M24 82 H64 A9 9 0 1 1 59 96" stroke-width="3.6" class="wind-line" style="animation-delay:0.7s"/>
+    </g></svg>`,
+  night: `<svg viewBox="0 0 120 120" style="width:100%;height:100%;min-width:0">
+    <circle cx="58" cy="62" r="30" fill="#6366f1" fill-opacity="0.22" filter="url(#wg)" class="s-breath"/>
+    <path d="M72 34 A27 27 0 1 0 89 79 A21 21 0 1 1 72 34 Z" fill="url(#moonGrad)" filter="url(#wg)"/>
+    <g fill="#fef08a" filter="url(#wg)">
+      <circle cx="84" cy="40" r="2.4" class="star"/><circle cx="94" cy="56" r="1.8" class="star" style="animation-delay:0.7s"/>
+      <circle cx="34" cy="36" r="2" class="star" style="animation-delay:1.3s"/>
+    </g></svg>`,
+};
+
+class AuroraWeatherHubCard extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._config = {};
+    this._hass = null;
+    this._rendered = false;
+    this._lastScene = null;
+  }
+
+  static getConfigElement() {
+    return document.createElement("aurora-weather-hub-card-editor");
+  }
+
+  static getStubConfig() {
+    return {
+      title: "Stacja Sencor SWS 12500",
+      entity_prefix: "weather_station_sws_12500_",
+      gust_alert_threshold: 40,
+      show_header: true,
+    };
+  }
+
+  setConfig(config) {
+    this._config = {
+      title: "Stacja Sencor SWS 12500",
+      entity_prefix: "weather_station_sws_12500_",
+      gust_alert_threshold: 40,
+      show_header: true,
+      ...config,
+    };
+    this._entities = {
+      ...defaultWeatherEntities(this._config.entity_prefix),
+      ...(this._config.entities || {}),
+    };
+    this._rendered = false;
+    this._lastScene = null;
+    this._renderSkeleton();
+    if (this._hass) this._updateValues();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    if (!this._rendered) this._renderSkeleton();
+    this._updateValues();
+  }
+
+  getCardSize() {
+    return 7;
+  }
+
+  _detectScene(temp, hum, dew, solar, rain, gust) {
+    const sunBelow = this._hass && this._hass.states["sun.sun"] && this._hass.states["sun.sun"].state === "below_horizon";
+    const isNight = sunBelow || (solar !== null && solar < 15);
+    if (rain > 3.5 && gust >= 35) return { id: "storm", label: "Burza / Ulewa", color: "#818cf8", glow: "rgba(99,102,241,0.22)", border: "rgba(129,140,248,0.52)" };
+    if (rain > 0 && temp !== null && temp <= 1.0) return { id: "snow", label: "Opady śniegu", color: "#67e8f9", glow: "rgba(34,211,238,0.22)", border: "rgba(103,232,249,0.48)" };
+    if (rain > 0) return { id: "rain", label: rain > 3.5 ? "Ulewa" : "Opady deszczu", color: "#60a5fa", glow: "rgba(59,130,246,0.22)", border: "rgba(96,165,250,0.48)" };
+    if (gust >= (Number(this._config.gust_alert_threshold) || 40)) return { id: "wind", label: "Wichura / Silny wiatr", color: "#2dd4bf", glow: "rgba(20,184,166,0.22)", border: "rgba(239,68,68,0.55)" };
+    if (hum !== null && dew !== null && temp !== null && hum >= 93 && temp - dew <= 1.2) return { id: "fog", label: "Mgła / Zamglenie", color: "#cbd5e1", glow: "rgba(148,163,184,0.18)", border: "rgba(203,213,225,0.36)" };
+    if (isNight) return { id: "night", label: "Pogodna noc", color: "#818cf8", glow: "rgba(99,102,241,0.18)", border: "rgba(129,140,248,0.4)" };
+    if (solar !== null && solar >= 450) return { id: "sunny", label: "Słonecznie / Bezchmurnie", color: "#fbbf24", glow: "rgba(245,158,11,0.19)", border: "rgba(251,191,36,0.44)" };
+    if (solar !== null && solar >= 150) return { id: "partly", label: "Częściowe zachmurzenie", color: "#38bdf8", glow: "rgba(56,189,248,0.16)", border: "rgba(56,189,248,0.38)" };
+    return { id: "cloudy", label: "Pochmurno", color: "#94a3b8", glow: "rgba(148,163,184,0.14)", border: "rgba(148,163,184,0.32)" };
+  }
+
+  _renderSkeleton() {
+    this._rendered = true;
+    const e = this._entities;
+    this.shadowRoot.innerHTML = `
+      <style>
+        :host { display: block; font-family: var(--paper-font-body1_-_font-family, system-ui, -apple-system, sans-serif); }
+        @keyframes auroraGlide { 0% { stroke-dashoffset: 240; } 100% { stroke-dashoffset: 0; } }
+        @keyframes spinCenter { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+        @keyframes ambientBreath { 0%, 100% { opacity: 0.45; transform: scale(0.97); } 50% { opacity: 0.92; transform: scale(1.04); } }
+        @keyframes cloudFloat { 0%, 100% { transform: translateX(-4px); } 50% { transform: translateX(4px); } }
+        @keyframes cloudFloatRev { 0%, 100% { transform: translateX(4px); } 50% { transform: translateX(-4px); } }
+        @keyframes rainFall { 0% { transform: translate(3px, -10px); opacity: 0; } 25% { opacity: 0.95; } 100% { transform: translate(-7px, 24px); opacity: 0; } }
+        @keyframes snowFall { 0% { transform: translate(-3px, -8px); opacity: 0; } 25% { opacity: 0.95; } 100% { transform: translate(3px, 24px); opacity: 0; } }
+        @keyframes lightningFlash { 0%, 62%, 68%, 74%, 100% { opacity: 0.12; } 64%, 71% { opacity: 1; } }
+        @keyframes fogSlide { 0%, 100% { transform: translateX(-7px); opacity: 0.45; } 50% { transform: translateX(7px); opacity: 0.92; } }
+        @keyframes windDash { 0% { stroke-dashoffset: 90; } 100% { stroke-dashoffset: 0; } }
+        @keyframes starTwinkle { 0%, 100% { opacity: 0.3; } 50% { opacity: 1; } }
+        @keyframes waveFlow { 0% { transform: translateX(0); } 100% { transform: translateX(-44px); } }
+
+        ha-card {
+          background:
+            radial-gradient(56% 52% at 50% 42%, var(--ambient-glow, rgba(56,189,248,0.16)), transparent 70%),
+            radial-gradient(42% 45% at 85% 22%, rgba(245,158,11,0.10), transparent 65%),
+            linear-gradient(165deg, #060911 0%, #0a101d 52%, #05080f 100%) !important;
+          border: 1px solid var(--stage-border, rgba(56,189,248,0.38)) !important;
+          border-radius: 26px !important;
+          box-shadow: 0 24px 64px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.12) !important;
+          padding: 18px;
+          color: #f8fafc;
+          overflow: hidden;
+          transition: border-color 0.5s ease;
+        }
+        .header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+        .h-left { display: flex; align-items: center; gap: 12px; }
+        .scene-box {
+          width: 64px; height: 64px; border-radius: 18px; flex-shrink: 0;
+          background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.12);
+          display: flex; align-items: center; justify-content: center; padding: 2px;
+        }
+        .title { font-size: 16px; font-weight: 700; margin: 0; color: #fff; }
+        .badges { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 3px; }
+        .pill { font-size: 11px; font-weight: 600; padding: 2px 10px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.06); color: #e2e8f0; }
+        .pill-alert { background: rgba(239,68,68,0.22); border-color: rgba(239,68,68,0.55); color: #fca5a5; }
+        .h-right { display: flex; flex-wrap: wrap; gap: 8px; font-size: 12px; }
+        .chip { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.09); border-radius: 12px; padding: 6px 10px; color: #cbd5e1; cursor: pointer; }
+        .chip strong { color: #fff; }
+
+        .svg-wrap { width: 100%; overflow-x: auto; }
+        svg.main { width: 100%; min-width: 660px; height: auto; display: block; user-select: none; }
+        .clickable { cursor: pointer; }
+        .clickable:hover rect.card-bg { stroke: rgba(255,255,255,0.38); }
+
+        .rotor-0 { transform-origin: 0px 0px; animation: spinCenter var(--spin, 2s) linear infinite; }
+        .rot-slow { transform-origin: 0px 0px; animation: spinCenter 18s linear infinite; }
+        .rotor-stop { animation-play-state: paused !important; }
+        .compass-needle { transform-origin: 0px 0px; transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1); }
+
+        .conduit-outer { fill: none; stroke: rgba(255,255,255,0.055); stroke-linecap: round; }
+        .aurora-bed { fill: none; stroke-linecap: round; transition: opacity 0.4s ease; }
+        .aurora-r1 { fill: none; stroke-linecap: round; stroke-dasharray: 62 178; animation: auroraGlide var(--dur, 2s) linear infinite; transition: opacity 0.4s ease; }
+        .aurora-core { fill: none; stroke: #ffffff; stroke-linecap: round; stroke-dasharray: 18 222; opacity: 0.85; animation: auroraGlide var(--dur, 2s) linear infinite; transition: opacity 0.4s ease; }
+        .flow-off { opacity: 0 !important; animation-play-state: paused !important; }
+
+        .breath, .s-breath { transform-box: fill-box; transform-origin: center; animation: ambientBreath 3.2s ease-in-out infinite; }
+        .c-float { animation: cloudFloat 4.8s ease-in-out infinite; }
+        .c-float-r { animation: cloudFloatRev 5.6s ease-in-out infinite; }
+        .r-drop { animation: rainFall 1.05s linear infinite; }
+        .s-flake { animation: snowFall 2.4s ease-in-out infinite; }
+        .bolt { animation: lightningFlash 3.4s infinite; }
+        .bolt-glow { animation: lightningFlash 3.4s infinite; }
+        .fog-bar { animation: fogSlide 4.2s ease-in-out infinite; }
+        .wind-line { stroke-dasharray: 42 48; animation: windDash 1.4s linear infinite; }
+        .star { animation: starTwinkle 2.4s ease-in-out infinite; }
+        .wave-anim { animation: waveFlow 2.6s linear infinite; }
+        .hidden { display: none; }
+
+        .t-title { font-size: 13px; font-weight: 700; fill: #f8fafc; }
+        .t-hero { font-size: 27px; font-weight: 800; fill: #ffffff; font-variant-numeric: tabular-nums; }
+        .t-big { font-size: 19px; font-weight: 800; fill: #ffffff; font-variant-numeric: tabular-nums; }
+        .t-val { font-size: 12px; font-weight: 600; fill: #e2e8f0; font-variant-numeric: tabular-nums; }
+        .t-sub { font-size: 12px; font-weight: 500; fill: #94a3b8; font-variant-numeric: tabular-nums; }
+      </style>
+
+      <!-- Shared defs for inline weather scene SVGs -->
+      <svg width="0" height="0" style="position:absolute">
+        <defs>
+          <filter id="wg" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="3.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+          <radialGradient id="sunCore" cx="38%" cy="35%" r="65%"><stop offset="0%" stop-color="#fef9c3"/><stop offset="45%" stop-color="#fbbf24"/><stop offset="100%" stop-color="#ea580c"/></radialGradient>
+          <linearGradient id="cloudLight" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#f8fafc" stop-opacity="0.96"/><stop offset="60%" stop-color="#cbd5e1" stop-opacity="0.88"/><stop offset="100%" stop-color="#64748b" stop-opacity="0.82"/></linearGradient>
+          <linearGradient id="cloudDark" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#64748b" stop-opacity="0.95"/><stop offset="55%" stop-color="#334155" stop-opacity="0.94"/><stop offset="100%" stop-color="#0f172a" stop-opacity="0.96"/></linearGradient>
+          <linearGradient id="moonGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#fef3c7"/><stop offset="55%" stop-color="#cbd5e1"/><stop offset="100%" stop-color="#64748b"/></linearGradient>
+        </defs>
+      </svg>
+
+      <ha-card id="card">
+        ${this._config.show_header !== false ? `
+        <div class="header">
+          <div class="h-left">
+            <div class="scene-box" id="scene-box"></div>
+            <div>
+              <h2 class="title">${this._config.title}</h2>
+              <div class="badges">
+                <span class="pill" id="cond-pill">Ładowanie pogody...</span>
+                <span class="pill pill-alert hidden" id="gust-pill">⚠ Porywy wiatru</span>
+              </div>
+            </div>
+          </div>
+          <div class="h-right">
+            <div class="chip clickable" data-entity="${e.indoor_temperature}" id="chip-in">🏠 Dom: <strong>—</strong></div>
+            <div class="chip clickable" data-entity="${e.outside_battery}" id="chip-bat">🔋 Stacja: <strong>—</strong></div>
+          </div>
+        </div>` : ""}
+
+        <div class="svg-wrap">
+          <svg class="main" viewBox="0 0 1060 450">
+            <defs>
+              <filter id="glow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+              <filter id="glowWide" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="14"/></filter>
+              <linearGradient id="glassCard" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#1e293b" stop-opacity="0.74"/><stop offset="100%" stop-color="#0b1120" stop-opacity="0.90"/></linearGradient>
+              <linearGradient id="glassBorder" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="100%" stop-color="#ffffff" stop-opacity="0.04"/></linearGradient>
+              <linearGradient id="gTemp" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#38bdf8"/><stop offset="50%" stop-color="#22c55e"/><stop offset="100%" stop-color="#f59e0b"/></linearGradient>
+              <linearGradient id="gSun" x1="1" y1="0" x2="0" y2="0"><stop offset="0%" stop-color="#fde047"/><stop offset="100%" stop-color="#fb923c"/></linearGradient>
+              <linearGradient id="gPress" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#818cf8"/><stop offset="100%" stop-color="#38bdf8"/></linearGradient>
+              <linearGradient id="gRain" x1="1" y1="0" x2="0" y2="0"><stop offset="0%" stop-color="#3b82f6"/><stop offset="100%" stop-color="#22d3ee"/></linearGradient>
+              <linearGradient id="rainTank" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#38bdf8" stop-opacity="0.88"/><stop offset="100%" stop-color="#2563eb" stop-opacity="0.82"/></linearGradient>
+              <clipPath id="rainClip"><rect x="10" y="14" width="38" height="72" rx="12"/></clipPath>
+            </defs>
+
+            <!-- AURORA CONDUITS -->
+            <path d="M 310 118 C 365 118, 380 170, 424 190" class="conduit-outer" stroke-width="14"/>
+            <path d="M 310 118 C 365 118, 380 170, 424 190" class="aurora-bed" stroke="url(#gTemp)" stroke-width="10" opacity="0.26" filter="url(#glow)"/>
+            <path d="M 310 118 C 365 118, 380 170, 424 190" class="aurora-r1" stroke="url(#gTemp)" stroke-width="5.5" filter="url(#glow)" style="--dur:2.2s"/>
+
+            <path d="M 750 118 C 695 118, 680 170, 636 190" class="conduit-outer" stroke-width="14"/>
+            <path id="w-sun-bed" d="M 750 118 C 695 118, 680 170, 636 190" class="aurora-bed" stroke="url(#gSun)" stroke-width="10" opacity="0.28" filter="url(#glow)"/>
+            <path id="w-sun-r1" d="M 750 118 C 695 118, 680 170, 636 190" class="aurora-r1" stroke="url(#gSun)" stroke-width="5.5" filter="url(#glow)" style="--dur:1.8s"/>
+
+            <path d="M 310 336 C 365 336, 380 280, 424 260" class="conduit-outer" stroke-width="14"/>
+            <path d="M 310 336 C 365 336, 380 280, 424 260" class="aurora-bed" stroke="url(#gPress)" stroke-width="10" opacity="0.24" filter="url(#glow)"/>
+            <path d="M 310 336 C 365 336, 380 280, 424 260" class="aurora-r1" stroke="url(#gPress)" stroke-width="5" filter="url(#glow)" style="--dur:2.4s"/>
+
+            <path d="M 750 336 C 695 336, 680 280, 636 260" class="conduit-outer" stroke-width="14"/>
+            <path id="w-rain-bed" d="M 750 336 C 695 336, 680 280, 636 260" class="aurora-bed flow-off" stroke="url(#gRain)" stroke-width="11" opacity="0.32" filter="url(#glow)"/>
+            <path id="w-rain-r1" d="M 750 336 C 695 336, 680 280, 636 260" class="aurora-r1 flow-off" stroke="url(#gRain)" stroke-width="5.5" filter="url(#glow)" style="--dur:1.3s"/>
+            <path id="w-rain-c1" d="M 750 336 C 695 336, 680 280, 636 260" class="aurora-core flow-off" stroke-width="2" style="--dur:1.3s"/>
+
+            <!-- CENTER: 360° WIND COMPASS + ZERO-WOBBLE ANEMOMETER -->
+            <g class="clickable" data-entity="${e.wind_speed}" transform="translate(530, 225)">
+              <circle id="center-aura" cx="0" cy="0" r="140" fill="#38bdf8" fill-opacity="0.14" filter="url(#glowWide)" class="breath"/>
+              <circle cx="0" cy="0" r="130" fill="url(#glassCard)" stroke="url(#glassBorder)" stroke-width="1.8"/>
+              <circle cx="0" cy="0" r="112" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="1.2" stroke-dasharray="3 7"/>
+              <text x="0" y="-114" text-anchor="middle" font-size="12" font-weight="800" fill="#38bdf8">N</text>
+              <text x="117" y="4" text-anchor="middle" font-size="11" font-weight="700" fill="#94a3b8">E</text>
+              <text x="0" y="123" text-anchor="middle" font-size="11" font-weight="700" fill="#94a3b8">S</text>
+              <text x="-117" y="4" text-anchor="middle" font-size="11" font-weight="700" fill="#94a3b8">W</text>
+              <g id="wind-needle" class="compass-needle">
+                <polygon id="needle-tip" points="0,-106 -7,-88 7,-88" fill="#2dd4bf" filter="url(#glow)"/>
+              </g>
+              <circle cx="0" cy="0" r="86" fill="#050a14" fill-opacity="0.92" stroke="rgba(255,255,255,0.1)" stroke-width="1.5"/>
+              <circle id="wind-arc" cx="0" cy="0" r="86" fill="none" stroke="#2dd4bf" stroke-width="4" stroke-dasharray="0 540" stroke-linecap="round" transform="rotate(-90)" filter="url(#glow)"/>
+              <g transform="translate(0, -44)">
+                <circle cx="0" cy="0" r="19" fill="rgba(45,212,191,0.08)" stroke="rgba(45,212,191,0.3)" stroke-width="1.2"/>
+                <g id="anem" class="rotor-0 rotor-stop">
+                  <g transform="rotate(0)"><line x1="0" y1="0" x2="0" y2="-13" stroke="#99f6e4" stroke-width="1.8"/><circle cx="0" cy="-14" r="3.4" fill="#2dd4bf"/></g>
+                  <g transform="rotate(120)"><line x1="0" y1="0" x2="0" y2="-13" stroke="#99f6e4" stroke-width="1.8"/><circle cx="0" cy="-14" r="3.4" fill="#2dd4bf"/></g>
+                  <g transform="rotate(240)"><line x1="0" y1="0" x2="0" y2="-13" stroke="#99f6e4" stroke-width="1.8"/><circle cx="0" cy="-14" r="3.4" fill="#2dd4bf"/></g>
+                  <circle cx="0" cy="0" r="3.4" fill="#0f172a" stroke="#ffffff" stroke-width="1.5"/>
+                </g>
+              </g>
+              <text id="v-hero-t" x="0" y="10" text-anchor="middle" class="t-hero">—°C</text>
+              <text id="v-hero-w" x="0" y="34" text-anchor="middle" class="t-val" style="fill:#5eead4">Wiatr: —</text>
+              <text id="v-hero-g" x="0" y="54" text-anchor="middle" class="t-sub">Porywy: —</text>
+            </g>
+
+            <!-- TOP-LEFT: OUTDOOR CLIMATE -->
+            <g class="clickable" data-entity="${e.outside_temperature}" transform="translate(18, 20)">
+              <rect class="card-bg" width="292" height="194" rx="26" fill="url(#glassCard)" stroke="url(#glassBorder)" stroke-width="1.5"/>
+              <g transform="translate(46, 52)">
+                <circle cx="0" cy="0" r="24" fill="#050a14" stroke="rgba(255,255,255,0.08)" stroke-width="3.5"/>
+                <circle id="hum-arc" cx="0" cy="0" r="24" fill="none" stroke="#38bdf8" stroke-width="3.5" stroke-dasharray="0 151" stroke-linecap="round" transform="rotate(-90)" filter="url(#glow)"/>
+                <text id="v-hum-c" x="0" y="5" text-anchor="middle" font-size="13" font-weight="800" fill="#7dd3fc">—%</text>
+              </g>
+              <text x="90" y="38" class="t-title">Klimat Zewnętrzny</text>
+              <text id="v-out-t" x="90" y="64" class="t-big">— °C</text>
+              <text id="v-app-t" x="90" y="84" class="t-sub">Odczuwalna: —</text>
+              <line x1="20" y1="104" x2="272" y2="104" stroke="rgba(255,255,255,0.08)"/>
+              <text x="20" y="130" class="t-sub">Chłód wiatru</text><text id="v-chill" x="272" y="130" text-anchor="end" class="t-val" style="fill:#7dd3fc">—</text>
+              <text x="20" y="154" class="t-sub">Punkt rosy</text><text id="v-dew" x="272" y="154" text-anchor="end" class="t-val" style="fill:#93c5fd">—</text>
+              <text x="20" y="178" class="t-sub">Wilgotność zewn.</text><text id="v-hum-t" x="272" y="178" text-anchor="end" class="t-val" style="fill:#38bdf8">—</text>
+            </g>
+
+            <!-- TOP-RIGHT: SUN & UV -->
+            <g class="clickable" data-entity="${e.solar_irradiance}" transform="translate(750, 20)">
+              <rect class="card-bg" width="292" height="194" rx="26" fill="url(#glassCard)" stroke="url(#glassBorder)" stroke-width="1.5"/>
+              <g transform="translate(46, 52)">
+                <circle id="sun-orb" cx="0" cy="0" r="24" fill="#f59e0b" fill-opacity="0.2" filter="url(#glow)" class="s-breath"/>
+                <circle cx="0" cy="0" r="13" fill="#fbbf24" stroke="#fef08a" stroke-width="2"/>
+              </g>
+              <text x="90" y="38" class="t-title">Słońce i Indeks UV</text>
+              <text id="v-solar" x="90" y="64" class="t-big" style="fill:#fde047">— W/m²</text>
+              <text id="v-uv-l" x="90" y="84" class="t-sub">Indeks UV: —</text>
+              <line x1="20" y1="104" x2="272" y2="104" stroke="rgba(255,255,255,0.08)"/>
+              <text x="20" y="128" class="t-sub">Skala UV (0 — 11+)</text><text id="v-uv-n" x="272" y="128" text-anchor="end" class="t-val" style="fill:#fbbf24">—</text>
+              <rect x="20" y="140" width="252" height="10" rx="5" fill="url(#gTemp)" opacity="0.85"/>
+              <circle id="uv-dot" cx="20" cy="145" r="7" fill="#ffffff" stroke="#0f172a" stroke-width="2.5" filter="url(#glow)"/>
+              <text x="20" y="176" class="t-sub">Nasłonecznienie</text><text id="v-sol-txt" x="272" y="176" text-anchor="end" class="t-val" style="fill:#4ade80">—</text>
+            </g>
+
+            <!-- BOTTOM-LEFT: PRESSURE -->
+            <g class="clickable" data-entity="${e.barometric_pressure}" transform="translate(18, 236)">
+              <rect class="card-bg" width="292" height="194" rx="26" fill="url(#glassCard)" stroke="url(#glassBorder)" stroke-width="1.5"/>
+              <g transform="translate(48, 54)">
+                <circle cx="0" cy="0" r="24" fill="#050a14" stroke="rgba(255,255,255,0.08)" stroke-width="3.5"/>
+                <circle id="baro-arc" cx="0" cy="0" r="24" fill="none" stroke="#818cf8" stroke-width="3.5" stroke-dasharray="0 151" stroke-linecap="round" transform="rotate(-90)" filter="url(#glow)"/>
+                <text x="0" y="4" text-anchor="middle" font-size="11" font-weight="700" fill="#a5b4fc">hPa</text>
+              </g>
+              <text x="90" y="38" class="t-title">Ciśnienie Atmosferyczne</text>
+              <text id="v-baro" x="90" y="64" class="t-big" style="fill:#a5b4fc">— hPa</text>
+              <text id="v-baro-st" x="90" y="84" class="t-sub">Zakres: 970 — 1050 hPa</text>
+              <line x1="20" y1="108" x2="272" y2="108" stroke="rgba(255,255,255,0.08)"/>
+              <text x="20" y="136" class="t-sub">Kierunek wiatru</text><text id="v-dir-t" x="272" y="136" text-anchor="end" class="t-val">—</text>
+              <text x="20" y="164" class="t-sub">Porywy wiatru</text><text id="v-gust-t" x="272" y="164" text-anchor="end" class="t-val">—</text>
+            </g>
+
+            <!-- BOTTOM-RIGHT: RAIN GAUGE -->
+            <g class="clickable" data-entity="${e.daily_precipitation}" transform="translate(750, 236)">
+              <rect class="card-bg" width="292" height="194" rx="26" fill="url(#glassCard)" stroke="url(#glassBorder)" stroke-width="1.5"/>
+              <g transform="translate(14, 14)">
+                <g id="rain-lines" class="hidden" stroke="#60a5fa" stroke-width="1.8" stroke-linecap="round">
+                  <line x1="16" y1="6" x2="12" y2="18" class="r-drop"/>
+                  <line x1="28" y1="2" x2="24" y2="14" class="r-drop" style="animation-delay:0.35s"/>
+                  <line x1="40" y1="8" x2="36" y2="20" class="r-drop" style="animation-delay:0.7s"/>
+                </g>
+                <g clip-path="url(#rainClip)">
+                  <rect id="rain-fill" x="10" y="76" width="38" height="12" fill="url(#rainTank)"/>
+                  <path d="M0 72 Q11 68 22 72 T44 72 T66 72 T88 72 L88 90 L0 90 Z" fill="#ffffff" fill-opacity="0.16" class="wave-anim"/>
+                </g>
+                <rect x="10" y="14" width="38" height="72" rx="12" fill="none" stroke="#60a5fa" stroke-opacity="0.65" stroke-width="1.8"/>
+              </g>
+              <text x="76" y="38" class="t-title">Opady i Deszczomierz</text>
+              <text id="v-rain" x="76" y="64" class="t-big" style="fill:#7dd3fc">— mm/h</text>
+              <text id="v-rain-d" x="76" y="84" class="t-sub">Dziś: —</text>
+              <line x1="20" y1="106" x2="272" y2="106" stroke="rgba(255,255,255,0.08)"/>
+              <text x="20" y="130" class="t-sub">Godzina / Tydzień</text><text id="v-rain-hw" x="272" y="130" text-anchor="end" class="t-val">—</text>
+              <text x="20" y="154" class="t-sub">Miesiąc / Rok</text><text id="v-rain-my" x="272" y="154" text-anchor="end" class="t-val">—</text>
+              <text x="20" y="178" class="t-sub">Status opadów</text><text id="v-rain-st" x="272" y="178" text-anchor="end" class="t-val" style="fill:#34d399">Sucho</text>
+            </g>
+          </svg>
+        </div>
+      </ha-card>
+    `;
+
+    this.shadowRoot.querySelectorAll(".clickable").forEach((el) => {
+      el.addEventListener("click", () => openMoreInfo(this, el.dataset.entity));
+    });
+  }
+
+  _updateValues() {
+    if (!this._hass) return;
+    const h = this._hass;
+    const e = this._entities;
+    const $ = (id) => this.shadowRoot.getElementById(id);
+
+    const temp = numState(h, e.outside_temperature);
+    const app = numState(h, e.apparent_temperature);
+    const chill = numState(h, e.wind_chill);
+    const dew = numState(h, e.dew_point);
+    const hum = numState(h, e.outside_humidity);
+    const wind = numState(h, e.wind_speed, 0);
+    const gust = numState(h, e.wind_gust, 0);
+    const dir = numState(h, e.wind_direction, 0);
+    const bearing = strState(h, e.bearing, "").toUpperCase();
+    const baro = numState(h, e.barometric_pressure);
+    const uv = numState(h, e.uv_index, 0);
+    const solar = numState(h, e.solar_irradiance, 0);
+    const rain = numState(h, e.rain, 0);
+    const rainH = numState(h, e.hourly_precipitation, 0);
+    const rainD = numState(h, e.daily_precipitation, 0);
+    const rainW = numState(h, e.weekly_precipitation, 0);
+    const rainM = numState(h, e.monthly_precipitation, 0);
+    const rainY = numState(h, e.yearly_precipitation, 0);
+    const gustLimit = Number(this._config.gust_alert_threshold) || 40;
+    const isStorm = gust >= gustLimit;
+
+    // Auto-detected animated weather scene
+    const scene = this._detectScene(temp, hum, dew, solar, rain, gust);
+    const card = $("card");
+    card.style.setProperty("--ambient-glow", scene.glow);
+    card.style.setProperty("--stage-border", scene.border);
+    $("center-aura").setAttribute("fill", scene.color);
+
+    if ($("scene-box") && this._lastScene !== scene.id) {
+      this._lastScene = scene.id;
+      $("scene-box").innerHTML = WEATHER_SCENE_SVGS[scene.id] || WEATHER_SCENE_SVGS.partly;
+    }
+    if ($("cond-pill")) {
+      $("cond-pill").textContent = scene.label;
+      $("cond-pill").style.color = scene.color;
+      $("cond-pill").style.borderColor = scene.border;
+      $("gust-pill").classList.toggle("hidden", !isStorm);
+      const inT = numState(h, e.indoor_temperature);
+      const inH = numState(h, e.indoor_humidity);
+      $("chip-in").innerHTML = `🏠 Dom: <strong>${fmt(inT, 1, "°C")}</strong> · ${fmt(inH, 0, "%")}`;
+      $("chip-bat").innerHTML = `🔋 Konsola: <strong>${strState(h, e.console_battery)}</strong> · Zewn.: <strong>${strState(h, e.outside_battery)}</strong>`;
+    }
+
+    // Center compass & anemometer
+    $("wind-needle").style.transform = `rotate(${dir}deg)`;
+    $("needle-tip").setAttribute("fill", isStorm ? "#f87171" : "#2dd4bf");
+    $("wind-arc").setAttribute("stroke-dasharray", `${Math.min(540, Math.round((wind / 75) * 540))} 540`);
+    $("wind-arc").setAttribute("stroke", isStorm ? "#ef4444" : "#2dd4bf");
+    const anem = $("anem");
+    anem.classList.toggle("rotor-stop", wind < 0.5);
+    anem.style.setProperty("--spin", `${Math.max(0.35, 3.0 - Math.min(1, wind / 70) * 2.6).toFixed(2)}s`);
+
+    const tCol = temp === null ? "#ffffff" : temp <= 0 ? "#60a5fa" : temp < 12 ? "#22d3ee" : temp < 24 ? "#4ade80" : "#f87171";
+    $("v-hero-t").textContent = fmt(temp, 1, "°C");
+    $("v-hero-t").style.fill = tCol;
+    $("v-hero-w").textContent = `Wiatr: ${strState(h, e.wind_speed)} ${bearing ? `(${bearing})` : ""}`;
+    $("v-hero-g").textContent = `Porywy: ${strState(h, e.wind_gust)} • ${Math.round(dir)}°`;
+
+    // Outdoor
+    $("v-out-t").textContent = fmt(temp, 1, " °C");
+    $("v-out-t").style.fill = tCol;
+    $("v-app-t").textContent = `Odczuwalna: ${fmt(app, 1, " °C")}`;
+    $("v-chill").textContent = fmt(chill, 1, " °C");
+    $("v-dew").textContent = fmt(dew, 1, " °C");
+    $("v-hum-c").textContent = fmt(hum, 0, "%");
+    $("v-hum-t").textContent = fmt(hum, 0, "% RH");
+    $("hum-arc").setAttribute("stroke-dasharray", `${hum !== null ? Math.round((hum / 100) * 151) : 0} 151`);
+
+    // Sun & UV
+    $("v-solar").textContent = `${fmt(solar, 0, " W/m²")}`;
+    const uvTxt = uv < 3 ? "Niski" : uv < 6 ? "Umiark." : uv < 8 ? "Wysoki" : "B. wysoki";
+    $("v-uv-l").textContent = `Indeks UV: ${fmt(uv, 1)} (${uvTxt})`;
+    $("v-uv-n").textContent = `${fmt(uv, 1)} / 11`;
+    $("uv-dot").setAttribute("cx", (20 + Math.min(1, uv / 11) * 252).toFixed(1));
+    $("v-sol-txt").textContent = solar >= 450 ? "Silne słońce" : solar >= 150 ? "Umiarkowane" : solar > 15 ? "Słabe" : "Noc / Brak";
+    $("sun-orb").setAttribute("fill-opacity", solar > 50 ? "0.28" : "0.05");
+    ["w-sun-bed", "w-sun-r1"].forEach((id) => $(id).classList.toggle("flow-off", solar <= 40));
+
+    // Barometer
+    $("v-baro").textContent = fmt(baro, 0, " hPa");
+    const bPct = baro !== null ? Math.max(0.05, Math.min(1, (baro - 970) / 80)) : 0;
+    $("baro-arc").setAttribute("stroke-dasharray", `${Math.round(bPct * 151)} 151`);
+    $("v-dir-t").textContent = `${Math.round(dir)}° ${bearing ? `(${bearing})` : ""}`;
+    $("v-gust-t").textContent = strState(h, e.wind_gust);
+
+    // Rain
+    $("v-rain").textContent = `${fmt(rain, 1, " mm/h")}`;
+    $("v-rain-d").textContent = `Dziś: ${fmt(rainD, 1, " mm")}`;
+    $("v-rain-hw").textContent = `${fmt(rainH, 1, " mm")} · ${fmt(rainW, 1, " mm")}`;
+    $("v-rain-my").textContent = `${fmt(rainM, 1, " mm")} · ${fmt(rainY, 0, " mm")}`;
+    $("v-rain-st").textContent = rain > 0 ? "Pada deszcz!" : "Sucho";
+    $("v-rain-st").style.fill = rain > 0 ? "#60a5fa" : "#34d399";
+    $("rain-lines").classList.toggle("hidden", rain <= 0);
+    const fillH = Math.min(68, Math.max(8, Math.round((rainD / 30) * 68)));
+    $("rain-fill").setAttribute("y", 86 - fillH);
+    $("rain-fill").setAttribute("height", fillH);
+    ["w-rain-bed", "w-rain-r1", "w-rain-c1"].forEach((id) => $(id).classList.toggle("flow-off", rain <= 0));
+  }
+}
+
+class AuroraWeatherHubCardEditor extends HTMLElement {
+  setConfig(config) {
+    this._config = { ...config };
+    this._render();
+  }
+  _render() {
+    this.innerHTML = `
+      <div style="display:grid;gap:12px;padding:8px 0;">
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:13px;">
+          Tytuł karty
+          <input id="title" type="text" value="${this._config.title || ""}" style="padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);" />
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:13px;">
+          Prefiks encji stacji pogodowej
+          <input id="entity_prefix" type="text" value="${this._config.entity_prefix || "weather_station_sws_12500_"}" style="padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);font-family:monospace;" />
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:13px;">
+          Próg alertu porywów wiatru (km/h)
+          <input id="gust_alert_threshold" type="number" value="${this._config.gust_alert_threshold || 40}" style="padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);" />
+        </label>
+      </div>
+    `;
+    ["title", "entity_prefix", "gust_alert_threshold"].forEach((key) => {
+      this.querySelector(`#${key}`).addEventListener("change", (ev) => {
+        const val = key === "gust_alert_threshold" ? Number(ev.target.value) : ev.target.value;
+        this._config = { ...this._config, [key]: val };
+        this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: this._config }, bubbles: true, composed: true }));
+      });
+    });
+  }
+}
+
+/* ============================================================================
  * REGISTER CUSTOM ELEMENTS & HOME ASSISTANT CARD PICKER
  * ============================================================================ */
 if (!customElements.get("aurora-lwz-hub-card")) {
@@ -1221,6 +1781,12 @@ if (!customElements.get("aurora-lwz-analytics-card")) {
 }
 if (!customElements.get("aurora-lwz-analytics-card-editor")) {
   customElements.define("aurora-lwz-analytics-card-editor", AuroraLwzAnalyticsCardEditor);
+}
+if (!customElements.get("aurora-weather-hub-card")) {
+  customElements.define("aurora-weather-hub-card", AuroraWeatherHubCard);
+}
+if (!customElements.get("aurora-weather-hub-card-editor")) {
+  customElements.define("aurora-weather-hub-card-editor", AuroraWeatherHubCardEditor);
 }
 
 window.customCards = window.customCards || [];
@@ -1236,5 +1802,12 @@ window.customCards.push(
     name: "Aurora LWZ Analytics (COP / SCOP)",
     description: "Statystyki wielookresowe (dzień/tydzień/miesiąc/rok) i sprawność COP wg temperatur zewnętrznych.",
     preview: true,
+  },
+  {
+    type: "aurora-weather-hub-card",
+    name: "Aurora Weather Hub (Sencor SWS 12500)",
+    description: "Stacja pogodowa Spatial Obsidian z 9 animowanymi grafikami stanu pogody 2.5D i kompasem 360°.",
+    preview: true,
   }
 );
+
