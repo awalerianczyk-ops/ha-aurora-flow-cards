@@ -1,0 +1,41 @@
+title: Dreame S10
+views:
+  - title: Dreame S10
+    path: sterowanie
+    icon: aurora:vacuum
+    type: sections
+    max_columns: 3
+    sections:
+      - type: grid
+        column_span: 2
+        cards:
+          - type: custom:aurora-dreame-hub-card
+            title: Dreame S10 · Centrum Sprzątania
+            entity: vacuum.s10
+            grid_options:
+              columns: full
+      - type: grid
+        column_span: 1
+        cards:
+          - type: custom:xiaomi-vacuum-map-card
+            title: Interaktywna Mapa · Dreame S10
+            entity: vacuum.s10
+            vacuum_platform: Tasshack/dreame-vacuum
+            language: pl
+            preset_name: Mapa główna
+            map_source:
+              camera: camera.s10_map
+            calibration_source:
+              camera: true
+            map_locked: false
+            two_finger_pan: false
+            additional_presets:
+              - preset_name: Mapa 2
+                entity: vacuum.s10
+                vacuum_platform: Tasshack/dreame-vacuum
+                map_source:
+                  camera: camera.s10_map_1
+                calibration_source:
+                  camera: true
+            grid_options:
+              columns: full
