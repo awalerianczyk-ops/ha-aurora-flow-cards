@@ -1,27 +1,28 @@
 views:
+  # ==========================================================
+  # ZAKŁADKA 1: STACJA POGODOWA (CENTRALNA IKONA POGODY + RÓŻA WIATRÓW)
+  # ==========================================================
   - title: Stacja Sencor SWS 12500
     path: pogoda
     icon: mdi:weather-partly-cloudy
     type: sections
     max_columns: 3
     sections:
-      # ==========================================================
-      # 1. AURORA WEATHER HUB + 9 ANIMOWANYCH GRAFIK STANU POGODY
-      # ==========================================================
       - type: grid
         column_span: 3
         cards:
           - type: custom:aurora-weather-hub-card
             title: Stacja Sencor SWS 12500
             entity_prefix: weather_station_sws_12500_
+            # Wpisz poniżej swoją encję mocy PV Solax (np. sensor.solax_pv_power_total),
+            # aby automatycznie korelować poziom zachmurzenia z produkcją PV:
+            pv_power_entity: ""
+            pv_peak_kw: 10
             gust_alert_threshold: 40
             show_header: true
             grid_options:
               columns: full
 
-      # ==========================================================
-      # 2. PASEK SZYBKICH SKRÓTÓW (CHIPS)
-      # ==========================================================
       - type: grid
         column_span: 3
         cards:
@@ -66,9 +67,6 @@ views:
                 content: >-
                   Dom: {{ states('sensor.weather_station_sws_12500_indoor_temperature') | float(0) | round(1) }}°C
 
-      # ==========================================================
-      # 3. WYKRESY GRADIENTOWE 24H (TEMPERATURY + WIATR)
-      # ==========================================================
       - type: grid
         column_span: 2
         cards:
@@ -119,9 +117,6 @@ views:
                   border-radius: 20px !important;
                 }
 
-      # ==========================================================
-      # 4. TREND CIŚNIENIA + NASŁONECZNIENIE (PRAWO)
-      # ==========================================================
       - type: grid
         column_span: 1
         cards:
@@ -164,33 +159,51 @@ views:
                   border-radius: 20px !important;
                 }
 
-      # ==========================================================
-      # 5. DÓŁ: WIATR (PRĘDKOŚĆ I PORYWY) + NASŁONECZNIENIE 24H
-      # ==========================================================
+  # ==========================================================
+  # ZAKŁADKA 2: STATYSTYKI, EKSTREMA, OPADY I KORELACJA PV
+  # ==========================================================
+  - title: Statystyki Pogody
+    path: pogoda-statystyki
+    icon: mdi:chart-areaspline
+    type: sections
+    max_columns: 3
+    sections:
+      - type: grid
+        column_span: 3
+        cards:
+          - type: custom:aurora-weather-analytics-card
+            title: Statystyki i Ekstrema Pogodowe (SWS 12500)
+            entity_prefix: weather_station_sws_12500_
+            pv_power_entity: ""
+            pv_peak_kw: 10
+            default_period: week
+            grid_options:
+              columns: full
+
       - type: grid
         column_span: 2
         cards:
           - type: custom:apexcharts-card
-            graph_span: 24h
+            graph_span: 7d
             header:
               show: true
-              title: Wiatr — Prędkość i Porywy (24h)
+              title: Wiatr (prędkość i porywy) — Ostatnie 7 dni
               show_states: true
               colorize_states: true
             apex_config:
               chart:
-                height: 220
+                height: 250
                 background: transparent
               grid:
                 borderColor: "rgba(255, 255, 255, 0.05)"
               stroke:
-                width: 2.5
+                width: 2
                 curve: smooth
               fill:
                 type: gradient
                 gradient:
                   shadeIntensity: 1
-                  opacityFrom: 0.38
+                  opacityFrom: 0.35
                   opacityTo: 0.02
                   stops: [0, 100]
             series:
@@ -216,41 +229,39 @@ views:
       - type: grid
         column_span: 1
         cards:
-          - type: custom:apexcharts-card
-            graph_span: 24h
-            header:
-              show: true
-              title: Nasłonecznienie (W/m²) — 24h
-              show_states: true
-              colorize_states: true
-            apex_config:
-              chart:
-                height: 220
-                background: transparent
-              grid:
-                borderColor: "rgba(255, 255, 255, 0.05)"
-              stroke:
-                width: 2.5
-                curve: smooth
-              fill:
-                type: gradient
-                gradient:
-                  shadeIntensity: 1
-                  opacityFrom: 0.42
-                  opacityTo: 0.02
-                  stops: [0, 100]
-            series:
-              - entity: sensor.weather_station_sws_12500_solar_irradiance
-                name: Nasłonecznienie
-                type: area
-                color: "#fbbf24"
+          - type: custom:bubble-card
+            card_type: separator
+            name: Dom, Opady i Baterie
+            icon: mdi:home-thermometer
+          - type: entities
+            entities:
+              - entity: sensor.weather_station_sws_12500_indoor_temperature
+                name: Temperatura w domu
+              - entity: sensor.weather_station_sws_12500_indoor_humidity
+                name: Wilgotność w domu
+              - entity: sensor.weather_station_sws_12500_dew_point
+                name: Punkt rosy (zewn.)
+              - entity: sensor.weather_station_sws_12500_wind_chill
+                name: Chłód wiatru
+              - entity: sensor.weather_station_sws_12500_daily_precipitation
+                name: Opady — Dziś
+              - entity: sensor.weather_station_sws_12500_weekly_precipitation
+                name: Opady — Tydzień
+              - entity: sensor.weather_station_sws_12500_monthly_precipitation
+                name: Opady — Miesiąc
+              - entity: sensor.weather_station_sws_12500_yearly_precipitation
+                name: Opady — Rok
+              - entity: sensor.weather_station_sws_12500_console_battery_level
+                name: Bateria konsoli
+              - entity: sensor.weather_station_sws_12500_outside_battery_level
+                name: Bateria czujnika zewn.
             grid_options:
-              columns: full
+              columns: 12
             card_mod:
               style: |
                 ha-card {
                   background: rgba(15, 23, 42, 0.62) !important;
                   backdrop-filter: blur(14px);
-                  border: 1px solid rgba(251, 191, 36, 0.25) !important;
+                  border: 1px solid rgba(255, 255, 255, 0.09) !important;
                   border-radius: 20px !important;
                 }
