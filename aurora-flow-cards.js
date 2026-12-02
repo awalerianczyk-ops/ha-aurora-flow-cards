@@ -1,7 +1,7 @@
 /**
- * Aurora Flow Cards for Home Assistant (v1.11.0)
+ * Aurora Flow Cards for Home Assistant (v1.12.0)
  * Modular Spatial Obsidian + Multi-Layer Aurora Ribbons cards & custom icons
- * Designed for Stiebel Eltron LWZ, Sencor SWS 12500, SolaX X3 + TP30 PV, Somfy Blinds, Hue/Govee/Twinkly Lights & Miele AGD.
+ * Designed for Stiebel Eltron LWZ, Sencor SWS 12500, SolaX X3 + TP30 PV, Somfy Blinds, Hue/Govee/Twinkly Lights, Miele AGD & Dreame S10.
  *
  * Registered components:
  *  - custom:aurora-lwz-hub-card           (Animated thermal & ventilation flow hub)
@@ -12,10 +12,11 @@
  *  - custom:aurora-blinds-hub-card        (2.5D Venetian Blinds & Covers hub with live slat tilt, presets & wind guard)
  *  - custom:aurora-lights-hub-card        (Unified Hue / Govee / Twinkly lighting hub with RGB glow, scenes & DreamView)
  *  - custom:aurora-miele-hub-card         (Miele Kitchen & Laundry AGD + BioFresh Fridge 2.5D hub with App-style launcher)
- *  - window.customIcons.aurora            (Custom SVG icon pack: aurora:lwz-unit, aurora:solax-pv, aurora:blinds, aurora:lights, aurora:miele, etc.)
+ *  - custom:aurora-dreame-hub-card        (Dreame S10 2.5D Robot Vacuum Hub: controls, consumables/service, rooms & AI/DND)
+ *  - window.customIcons.aurora            (Custom SVG icon pack: aurora:lwz-unit, aurora:solax-pv, aurora:blinds, aurora:lights, aurora:miele, aurora:vacuum, etc.)
  */
 
-const CARD_VERSION = "1.11.0";
+const CARD_VERSION = "1.12.0";
 console.info(
   `%c AURORA-FLOW-CARDS %c v${CARD_VERSION} `,
   "color:#fff;background:#f97316;font-weight:700;padding:2px 6px;border-radius:4px 0 0 4px;",
@@ -49,6 +50,8 @@ const AURORA_ICONS = {
     "M12 2a7 7 0 0 0-4 12.74V17a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2v-2.26A7 7 0 0 0 12 2zm-2 19h4v1a1 1 0 0 1-1 1h-2a1 1 0 0 1-1-1v-1zm2-17a5 5 0 0 1 2.7 9.21l-.7.45V17h-4v-3.34l-.7-.45A5 5 0 0 1 12 4z",
   "miele":
     "M5 2h14a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm1 3v3h12V5H6zm6 5a5 5 0 1 0 5 5 5 5 0 0 0-5-5zm0 2.5A2.5 2.5 0 1 1 9.5 15 2.5 2.5 0 0 1 12 12.5z",
+  "vacuum":
+    "M12 3a9 9 0 1 0 9 9 9 9 0 0 0-9-9zm0 2a7 7 0 1 1-7 7 7 7 0 0 1 7-7zm0 2.5A2.5 2.5 0 1 0 14.5 10 2.5 2.5 0 0 0 12 7.5zm-4.5 7.5a1.5 1.5 0 1 0 1.5 1.5 1.5 1.5 0 0 0-1.5-1.5zm9 0a1.5 1.5 0 1 0 1.5 1.5 1.5 1.5 0 0 0-1.5-1.5z",
 };
 
 window.customIcons = window.customIcons || {};
@@ -6867,6 +6870,613 @@ class AuroraMieleHubCardEditor extends HTMLElement {
 }
 
 /* ============================================================================
+ * 10. CARD 9: custom:aurora-dreame-hub-card (v1.12.0)
+ * Spatial Obsidian + 2.5D Dreame S10 Robot Vacuum Hub
+ * 3 built-in tabs: Sterowanie (2.5D robot + dock, live KPI, mode/suction/water/
+ * wetness/route/map controls) | Serwis i Części (5 consumable health bars +
+ * safe 2-click reset + map backup/fast mapping) | Pokoje i AI (4 rooms + AI/DND).
+ * ============================================================================ */
+class AuroraDreameHubCard extends HTMLElement {
+  static getConfigElement() {
+    return document.createElement("aurora-dreame-hub-card-editor");
+  }
+  static getStubConfig() {
+    return {
+      title: "Dreame S10 · Centrum Sprzątania",
+      entity: "vacuum.s10",
+    };
+  }
+
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._lastSig = "";
+    this._tab = "control";
+    this._confirmReset = null;
+  }
+
+  setConfig(config) {
+    const cfg = config || {};
+    const p = cfg.prefix || "s10";
+    this._config = {
+      title: cfg.title || "Dreame S10 · Centrum Sprzątania",
+      entity: cfg.entity || `vacuum.${p}`,
+      status: cfg.status || `sensor.${p}_status`,
+      battery: cfg.battery || `sensor.${p}_battery_level`,
+      current_room: cfg.current_room || `sensor.${p}_current_room`,
+      progress: cfg.progress || `sensor.${p}_cleaning_progress`,
+      cleaned_area: cfg.cleaned_area || `sensor.${p}_cleaned_area`,
+      cleaning_time: cfg.cleaning_time || `sensor.${p}_cleaning_time`,
+      base_status: cfg.base_status || `sensor.${p}_self_wash_base_status`,
+      problem: cfg.problem || `binary_sensor.${p}_problem`,
+      maintenance: cfg.maintenance || `binary_sensor.${p}_maintenance`,
+      error: cfg.error || `sensor.${p}_error`,
+      total_area: cfg.total_area || `sensor.${p}_total_cleaned_area`,
+      total_time: cfg.total_time || `sensor.${p}_total_cleaning_time`,
+      cleaning_count: cfg.cleaning_count || `sensor.${p}_cleaning_count`,
+      mop_pad: cfg.mop_pad || `sensor.${p}_mop_pad`,
+      selected_map: cfg.selected_map || `select.${p}_selected_map`,
+      map_rotation: cfg.map_rotation || `select.${p}_map_rotation`,
+      cleaning_mode: cfg.cleaning_mode || `select.${p}_cleaning_mode`,
+      suction_level: cfg.suction_level || `select.${p}_suction_level`,
+      water_volume: cfg.water_volume || `select.${p}_water_volume`,
+      wetness_level: cfg.wetness_level || `number.${p}_wetness_level`,
+      cleaning_route: cfg.cleaning_route || `select.${p}_cleaning_route`,
+      auto_empty_mode: cfg.auto_empty_mode || `select.${p}_auto_empty_mode`,
+      consumables: cfg.consumables || [
+        { label: "Szczotka główna", sensor: `sensor.${p}_main_brush_left`, reset: `button.${p}_reset_main_brush`, icon: "🧹" },
+        { label: "Szczotka boczna", sensor: `sensor.${p}_side_brush_left`, reset: `button.${p}_reset_side_brush`, icon: "🌀" },
+        { label: "Filtr HEPA", sensor: `sensor.${p}_filter_left`, reset: `button.${p}_reset_filter`, icon: "🌬️" },
+        { label: "Nakładki mopa", sensor: `sensor.${p}_mop_pad_left`, reset: `button.${p}_reset_mop_pad`, icon: "💧" },
+        { label: "Czystość czujników", sensor: `sensor.${p}_sensor_dirty_left`, reset: `button.${p}_reset_sensor`, icon: "👁️" },
+      ],
+      actions: {
+        clear_warning: `button.${p}_clear_warning`,
+        backup_map: `button.${p}_backup_saved_map`,
+        fast_mapping: `button.${p}_start_fast_mapping`,
+        ...(cfg.actions || {}),
+      },
+      rooms: cfg.rooms || [1, 2, 3, 4].map((n) => ({
+        title: `Pokój ${n}`,
+        name: `select.${p}_room_${n}_name`,
+        mode: `select.${p}_room_${n}_cleaning_mode`,
+        suction: `select.${p}_room_${n}_suction_level`,
+        water: `select.${p}_room_${n}_water_volume`,
+        times: `select.${p}_room_${n}_cleaning_times`,
+      })),
+      switches: cfg.switches || [
+        { label: "Wzmocnienie dywanów", entity: `switch.${p}_carpet_boost`, icon: "🧶" },
+        { label: "Omijanie dywanów", entity: `switch.${p}_carpet_avoidance`, icon: "🚫" },
+        { label: "Omijanie przeszkód AI", entity: `switch.${p}_obstacle_avoidance`, icon: "🤖" },
+        { label: "Dokładne narożniki", entity: `switch.${p}_wider_corner_coverage`, icon: "📐" },
+        { label: "Mapy wielopiętrowe", entity: `switch.${p}_multi_floor_map`, icon: "🏢" },
+        { label: "Blokada rodzicielska", entity: `switch.${p}_child_lock`, icon: "🔒" },
+        { label: "Nie przeszkadzać (DND)", entity: `switch.${p}_dnd`, icon: "🌙" },
+        { label: "Ładowanie poza szczytem", entity: `switch.${p}_off_peak_charging`, icon: "⚡" },
+      ],
+      volume: cfg.volume || `number.${p}_volume`,
+      dnd_start: cfg.dnd_start || `time.${p}_dnd_start`,
+      dnd_end: cfg.dnd_end || `time.${p}_dnd_end`,
+      off_peak_start: cfg.off_peak_start || `time.${p}_off_peak_charging_start`,
+      off_peak_end: cfg.off_peak_end || `time.${p}_off_peak_charging_end`,
+    };
+    this._lastSig = "";
+    this._render();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    const sig = this._computeSig();
+    if (sig !== this._lastSig) {
+      this._lastSig = sig;
+      this._render();
+    }
+  }
+
+  getCardSize() {
+    return 10;
+  }
+
+  _allTracked() {
+    const c = this._config || {};
+    const list = [
+      c.entity, c.status, c.battery, c.current_room, c.progress, c.cleaned_area, c.cleaning_time,
+      c.base_status, c.problem, c.maintenance, c.error, c.total_area, c.total_time, c.cleaning_count,
+      c.mop_pad, c.selected_map, c.map_rotation, c.cleaning_mode, c.suction_level, c.water_volume,
+      c.wetness_level, c.cleaning_route, c.auto_empty_mode, c.volume, c.dnd_start, c.dnd_end,
+      c.off_peak_start, c.off_peak_end,
+    ];
+    (c.consumables || []).forEach((x) => list.push(x.sensor));
+    (c.rooms || []).forEach((r) => list.push(r.name, r.mode, r.suction, r.water, r.times));
+    (c.switches || []).forEach((s) => list.push(s.entity));
+    return list.filter(Boolean);
+  }
+
+  _computeSig() {
+    if (!this._hass || !this._config) return "";
+    return this._allTracked()
+      .map((eid) => `${eid}:${this._hass.states[eid]?.state ?? ""}`)
+      .join("|");
+  }
+
+  _esc(s) {
+    return String(s ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  _selHtml(label, eid) {
+    const st = this._hass?.states?.[eid];
+    if (!st) return "";
+    const cur = st.state || "";
+    const opts = Array.isArray(st.attributes?.options) ? st.attributes.options : [];
+    return `
+      <div class="ctrl-box">
+        <span class="ctrl-lbl">${this._esc(label)}</span>
+        <select class="d-sel" data-sel="${this._esc(eid)}">
+          ${opts.length
+            ? opts.map((o) => `<option value="${this._esc(o)}" ${o === cur ? "selected" : ""}>${this._esc(o)}</option>`).join("")
+            : `<option value="${this._esc(cur)}" selected>${this._esc(cur || "—")}</option>`}
+        </select>
+      </div>
+    `;
+  }
+
+  _timeHtml(label, eid) {
+    const st = this._hass?.states?.[eid];
+    if (!st) return "";
+    const raw = String(st.state || "22:00:00");
+    const val = raw.length >= 5 ? raw.slice(0, 5) : "22:00";
+    return `
+      <div class="ctrl-box">
+        <span class="ctrl-lbl">${this._esc(label)}</span>
+        <input class="d-time" type="time" value="${this._esc(val)}" data-time="${this._esc(eid)}" />
+      </div>
+    `;
+  }
+
+  _render() {
+    if (!this._config) return;
+    const h = this._hass;
+    const c = this._config;
+
+    const vacState = String(h?.states?.[c.entity]?.state || "docked").toLowerCase();
+    const statusTxt = strState(h, c.status, vacState);
+    const bat = numState(h, c.battery, null);
+    const room = strState(h, c.current_room, "—");
+    const prog = numState(h, c.progress, 0);
+    const area = numState(h, c.cleaned_area, 0);
+    const mins = numState(h, c.cleaning_time, 0);
+    const baseSt = strState(h, c.base_status, "—");
+    const hasProb = boolState(h, c.problem);
+    const hasMaint = boolState(h, c.maintenance);
+    const errTxt = strState(h, c.error, "OK");
+    const totArea = numState(h, c.total_area, 0);
+    const totTime = strState(h, c.total_time, "—");
+    const cnt = strState(h, c.cleaning_count, "—");
+    const mopInfo = strState(h, c.mop_pad, "—");
+
+    const isCleaning = ["cleaning", "returning"].includes(vacState) || /clean|mop|sweep|sprz/i.test(statusTxt);
+    const isBaseBusy = /wash|dry|empty|myj|susz|opr/i.test(baseSt);
+    const isRunning = isCleaning || isBaseBusy;
+    const batColor = bat === null ? "#38bdf8" : bat <= 20 ? "#f43f5e" : bat <= 50 ? "#fbbf24" : "#34d399";
+
+    const wetSt = h?.states?.[c.wetness_level];
+    const wetVal = numState(h, c.wetness_level, 16);
+    const wetMin = Number(wetSt?.attributes?.min ?? 1);
+    const wetMax = Number(wetSt?.attributes?.max ?? 32);
+
+    const volSt = h?.states?.[c.volume];
+    const volVal = numState(h, c.volume, 50);
+    const volMin = Number(volSt?.attributes?.min ?? 0);
+    const volMax = Number(volSt?.attributes?.max ?? 100);
+
+    const lowConsumables = (c.consumables || []).filter((x) => {
+      const v = numState(h, x.sensor, null);
+      return v !== null && v <= 15;
+    }).length;
+
+    const acColor = hasProb ? "#f43f5e" : isCleaning ? "#38bdf8" : isBaseBusy ? "#22d3ee" : "#818cf8";
+
+    this.shadowRoot.innerHTML = `
+      <style>
+        :host { display: block; font-family: var(--paper-font-body1_-_font-family, Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif); color: #f1f5f9; }
+        * { box-sizing: border-box; }
+        .wrap {
+          position: relative; overflow: hidden;
+          background:
+            radial-gradient(ellipse 85% 45% at 10% -5%, rgba(56, 189, 248, 0.16), transparent 60%),
+            radial-gradient(ellipse 75% 45% at 90% 0%, rgba(129, 140, 248, 0.15), transparent 55%),
+            linear-gradient(180deg, #060a15 0%, #040710 100%);
+          border: 1.5px solid ${isRunning ? "rgba(56, 189, 248, 0.72)" : "rgba(148, 163, 184, 0.18)"};
+          border-radius: 22px; padding: 18px;
+          box-shadow: 0 22px 55px rgba(0,0,0,0.55)${isRunning ? ", 0 0 36px rgba(56, 189, 248, 0.25)" : ""}, inset 0 1px 0 rgba(255,255,255,0.06);
+          display: flex; flex-direction: column; gap: 15px;
+        }
+        .prog-ribbon { position: absolute; top: 0; left: 0; right: 0; height: 4px; background: rgba(15, 23, 42, 0.85); }
+        .prog-ribbon-fill { height: 100%; background: linear-gradient(90deg, #0284c7, #38bdf8, #ffffff); box-shadow: 0 0 14px #38bdf8; transition: width 0.4s ease; }
+
+        .hero { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+        .hw-stage {
+          width: 112px; height: 116px; border-radius: 18px; flex-shrink: 0; cursor: pointer;
+          display: flex; align-items: center; justify-content: center; position: relative;
+          background: radial-gradient(circle at 50% 50%, ${isRunning ? "rgba(56, 189, 248, 0.28)" : "rgba(30, 41, 59, 0.55)"}, rgba(4, 7, 16, 0.94));
+          border: 1px solid ${isRunning ? "rgba(56, 189, 248, 0.7)" : "rgba(148, 163, 184, 0.18)"};
+          box-shadow: ${isRunning ? "0 0 26px rgba(56, 189, 248, 0.32)" : "none"};
+        }
+        .hero-main { flex: 1; min-width: 220px; display: flex; flex-direction: column; gap: 8px; }
+        .hero-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+        .title { font-size: 19px; font-weight: 800; color: #f8fafc; cursor: pointer; }
+        .sub { font-size: 12px; color: #94a3b8; margin-top: 2px; }
+
+        .live-pill {
+          display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px; border-radius: 999px;
+          font-size: 11px; font-weight: 800; letter-spacing: 0.04em;
+          background: rgba(14, 165, 233, 0.28); border: 1px solid ${acColor}; color: #fff;
+          box-shadow: 0 0 14px rgba(56, 189, 248, 0.35);
+        }
+        .live-dot { width: 7px; height: 7px; border-radius: 50%; background: #fff; animation: dotPulse 1.2s ease-in-out infinite; }
+        @keyframes dotPulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.45); opacity: 0.5; } }
+        .idle-pill {
+          display: inline-flex; align-items: center; padding: 4px 10px; border-radius: 999px;
+          font-size: 11px; font-weight: 700; background: rgba(30, 41, 59, 0.78); border: 1px solid rgba(148, 163, 184, 0.22); color: #94a3b8;
+        }
+
+        .row-flex { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+        .pill {
+          font-size: 12px; font-weight: 700; padding: 7px 12px; border-radius: 11px;
+          border: 1px solid rgba(148, 163, 184, 0.22); background: rgba(24, 34, 58, 0.84); color: #cbd5e1;
+          cursor: pointer; transition: all 0.15s ease; display: inline-flex; align-items: center; gap: 5px;
+        }
+        .pill:hover { border-color: rgba(56, 189, 248, 0.65); color: #fff; }
+        .pill.on { background: rgba(56, 189, 248, 0.24); border-color: #38bdf8; color: #e0f2fe; }
+        .pill.ok { background: rgba(16, 185, 129, 0.18); border-color: rgba(52, 211, 153, 0.55); color: #6ee7b7; }
+        .pill.amber { background: rgba(251, 191, 36, 0.20); border-color: #fbbf24; color: #fde68a; }
+        .pill.danger { background: rgba(244, 63, 94, 0.18); border-color: rgba(244, 63, 94, 0.6); color: #fda4af; }
+        .pill.sm { padding: 5px 9px; font-size: 11px; }
+
+        .tabs { display: flex; gap: 6px; padding: 4px; border-radius: 14px; background: rgba(10, 16, 30, 0.88); border: 1px solid rgba(148, 163, 184, 0.15); }
+        .tab {
+          flex: 1; text-align: center; padding: 8px 10px; border-radius: 10px; border: none;
+          background: transparent; color: #94a3b8; font-size: 12px; font-weight: 700; cursor: pointer; transition: all 0.15s ease;
+        }
+        .tab.on { background: rgba(56, 189, 248, 0.22); color: #f8fafc; box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.55); }
+
+        .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 10px; }
+        .kpi {
+          padding: 11px 12px; border-radius: 14px; background: rgba(11, 18, 35, 0.85);
+          border: 1px solid rgba(148, 163, 184, 0.14); cursor: pointer;
+        }
+        .kpi-lbl { font-size: 11px; color: #94a3b8; font-weight: 600; }
+        .kpi-val { font-size: 16px; font-weight: 800; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #f8fafc; margin-top: 3px; }
+        .kpi-sub { font-size: 11px; color: #94a3b8; margin-top: 2px; }
+
+        .ctrl-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px; }
+        .ctrl-box {
+          display: flex; flex-direction: column; gap: 5px; padding: 10px 11px; border-radius: 13px;
+          background: rgba(11, 18, 35, 0.82); border: 1px solid rgba(148, 163, 184, 0.14);
+        }
+        .ctrl-lbl { font-size: 11px; font-weight: 600; color: #94a3b8; }
+        .d-sel, .d-time {
+          width: 100%; background: rgba(15, 23, 42, 0.96); border: 1px solid rgba(148, 163, 184, 0.25);
+          color: #f8fafc; border-radius: 9px; padding: 6px 8px; font-size: 12px; font-weight: 600;
+        }
+        .d-range { width: 100%; accent-color: #38bdf8; cursor: pointer; }
+
+        .srv-list { display: flex; flex-direction: column; gap: 10px; }
+        .srv-row {
+          display: flex; align-items: center; gap: 12px; padding: 11px 13px; border-radius: 14px;
+          background: rgba(11, 18, 35, 0.86); border: 1px solid rgba(148, 163, 184, 0.14);
+        }
+        .srv-mid { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; cursor: pointer; }
+        .m-head { display: flex; justify-content: space-between; font-size: 13px; font-weight: 700; }
+        .m-track { height: 8px; border-radius: 999px; background: rgba(30, 41, 59, 0.95); overflow: hidden; }
+        .m-fill { height: 100%; border-radius: 999px; transition: width 0.3s ease; }
+
+        .room-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+        .room-card {
+          padding: 13px; border-radius: 16px; background: rgba(11, 18, 35, 0.86);
+          border: 1px solid rgba(148, 163, 184, 0.15); display: flex; flex-direction: column; gap: 8px;
+        }
+        .room-head { font-size: 13px; font-weight: 800; color: #7dd3fc; }
+        .sw-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 8px; }
+
+        @keyframes spinLidar { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+        .spin-lidar { animation: spinLidar 1.6s linear infinite; transform-origin: 0px 0px; }
+        .spin-mop { animation: spinLidar 1.0s linear infinite; transform-origin: 0px 0px; }
+      </style>
+
+      <div class="wrap">
+        ${isRunning ? `<div class="prog-ribbon"><div class="prog-ribbon-fill" style="width:${Math.max(6, Math.min(100, prog || 100))}%;"></div></div>` : ""}
+
+        <div class="hero">
+          <div class="hw-stage" data-more-info="${this._esc(c.entity)}">
+            <svg width="96" height="100" viewBox="0 0 96 100">
+              <defs>
+                <radialGradient id="drBody" cx="45%" cy="38%" r="60%">
+                  <stop offset="0%" stop-color="#334155"/>
+                  <stop offset="70%" stop-color="#0f172a"/>
+                  <stop offset="100%" stop-color="#020617"/>
+                </radialGradient>
+              </defs>
+              <!-- Self-Wash Dock Silhouette behind Robot -->
+              <rect x="20" y="4" width="56" height="24" rx="6" fill="#0b1120" stroke="${isBaseBusy ? "#22d3ee" : "#334155"}" stroke-width="1.6"/>
+              <rect x="33" y="9" width="30" height="4" rx="2" fill="${isBaseBusy ? "#22d3ee" : "#475569"}"/>
+              <!-- Dreame S10 Circular Body -->
+              <circle cx="48" cy="58" r="34" fill="url(#drBody)" stroke="${isRunning ? "#38bdf8" : "#475569"}" stroke-width="2.4"/>
+              <circle cx="48" cy="58" r="29" fill="none" stroke="${isRunning ? "rgba(56,189,248,0.45)" : "rgba(148,163,184,0.16)"}" stroke-width="1.2"/>
+              <!-- Dual Rotating Mop Pads (Zero Wobble) -->
+              <g transform="translate(36, 73)">
+                <g class="${isCleaning ? "spin-mop" : ""}">
+                  <circle r="9" fill="#0e7490" fill-opacity="${isCleaning ? 0.5 : 0.2}" stroke="${isCleaning ? "#38bdf8" : "#334155"}" stroke-width="1.3" stroke-dasharray="4 3"/>
+                  <line x1="-6" y1="0" x2="6" y2="0" stroke="${isCleaning ? "#bae6fd" : "#475569"}" stroke-width="1.4"/>
+                </g>
+              </g>
+              <g transform="translate(60, 73)">
+                <g class="${isCleaning ? "spin-mop" : ""}">
+                  <circle r="9" fill="#0e7490" fill-opacity="${isCleaning ? 0.5 : 0.2}" stroke="${isCleaning ? "#38bdf8" : "#334155"}" stroke-width="1.3" stroke-dasharray="4 3"/>
+                  <line x1="-6" y1="0" x2="6" y2="0" stroke="${isCleaning ? "#bae6fd" : "#475569"}" stroke-width="1.4"/>
+                </g>
+              </g>
+              <!-- LiDAR Turret (Zero Wobble) -->
+              <circle cx="48" cy="50" r="11" fill="#020617" stroke="${isRunning ? "#7dd3fc" : "#64748b"}" stroke-width="2"/>
+              <g transform="translate(48, 50)">
+                <g class="${isRunning ? "spin-lidar" : ""}">
+                  <circle r="5" fill="#0f172a" stroke="#38bdf8" stroke-width="1.3"/>
+                  <line x1="0" y1="0" x2="9" y2="0" stroke="${isRunning ? "#38bdf8" : "#475569"}" stroke-width="2" stroke-linecap="round"/>
+                </g>
+              </g>
+              <!-- Front Bumper AI Sensor -->
+              <rect x="42" y="25" width="12" height="3" rx="1.5" fill="${isRunning ? "#34d399" : "#475569"}"/>
+            </svg>
+          </div>
+
+          <div class="hero-main">
+            <div class="hero-top">
+              <div>
+                <div class="title" data-more-info="${this._esc(c.entity)}">${this._esc(c.title)}</div>
+                <div class="sub">Status: <strong style="color:#e2e8f0;">${this._esc(statusTxt)}</strong> · Stacja: ${this._esc(baseSt)}</div>
+              </div>
+              <div class="row-flex">
+                ${hasProb
+                  ? `<span class="pill sm danger">⚠️ Błąd: ${this._esc(errTxt)}</span>`
+                  : hasMaint || lowConsumables > 0
+                  ? `<span class="pill sm amber">🔧 Serwis (${lowConsumables || "!"})</span>`
+                  : `<span class="pill sm ok">✓ OK</span>`}
+                ${isRunning
+                  ? `<span class="live-pill"><span class="live-dot"></span>${isCleaning ? `SPRZĄTA · ${Math.round(prog)}%` : "STACJA AKTYWNA"}</span>`
+                  : `<span class="idle-pill">W BAZIE · ${bat !== null ? `${Math.round(bat)}%` : "—"}</span>`}
+              </div>
+            </div>
+
+            <!-- Action Bar -->
+            <div class="row-flex">
+              <button class="pill ok" data-vac="start">▶ Start</button>
+              <button class="pill amber" data-vac="pause">⏸ Pauza</button>
+              <button class="pill danger" data-vac="stop">⏹ Stop</button>
+              <button class="pill on" data-vac="return_to_base">🏠 Do bazy</button>
+              <button class="pill" data-vac="locate">📍 Znajdź</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tabs -->
+        <div class="tabs">
+          <button class="tab ${this._tab === "control" ? "on" : ""}" data-tab="control">🤖 Sterowanie</button>
+          <button class="tab ${this._tab === "service" ? "on" : ""}" data-tab="service">🔧 Serwis${lowConsumables > 0 ? ` (${lowConsumables})` : ""}</button>
+          <button class="tab ${this._tab === "rooms" ? "on" : ""}" data-tab="rooms">🏠 Pokoje i AI</button>
+        </div>
+
+        ${this._tab === "control" ? `
+          <div class="kpi-grid">
+            <div class="kpi" data-more-info="${this._esc(c.battery)}">
+              <div class="kpi-lbl">Bateria</div>
+              <div class="kpi-val" style="color:${batColor};">${bat !== null ? `${Math.round(bat)}%` : "—"}</div>
+              <div class="m-track" style="margin-top:5px;"><div class="m-fill" style="width:${bat !== null ? Math.max(4, Math.min(100, bat)) : 0}%;background:${batColor};"></div></div>
+            </div>
+            <div class="kpi" data-more-info="${this._esc(c.current_room)}">
+              <div class="kpi-lbl">Pokój &amp; Postęp</div>
+              <div class="kpi-val">${this._esc(room)}</div>
+              <div class="kpi-sub">Postęp: ${Math.round(prog)}%</div>
+            </div>
+            <div class="kpi" data-more-info="${this._esc(c.cleaned_area)}">
+              <div class="kpi-lbl">Bieżący cykl</div>
+              <div class="kpi-val">${Number(area).toFixed(1)} m²</div>
+              <div class="kpi-sub">Czas: ${Math.round(mins)} min</div>
+            </div>
+            <div class="kpi" data-more-info="${this._esc(c.total_area)}">
+              <div class="kpi-lbl">Łącznie</div>
+              <div class="kpi-val">${Math.round(totArea)} m²</div>
+              <div class="kpi-sub">${this._esc(cnt)} cykli · ${this._esc(totTime)} · Mop: ${this._esc(mopInfo)}</div>
+            </div>
+          </div>
+
+          <div class="ctrl-grid">
+            ${this._selHtml("Tryb pracy", c.cleaning_mode)}
+            ${this._selHtml("Moc ssania", c.suction_level)}
+            ${this._selHtml("Ilość wody", c.water_volume)}
+            ${this._selHtml("Trasa sprzątania", c.cleaning_route)}
+            ${this._selHtml("Auto-opróżnianie", c.auto_empty_mode)}
+            ${this._selHtml("Aktywna mapa", c.selected_map)}
+            ${this._selHtml("Obrót mapy", c.map_rotation)}
+            <div class="ctrl-box">
+              <div class="m-head" style="font-size:11px;"><span class="ctrl-lbl">💧 Wilgotność mopa</span><span style="color:#38bdf8;font-family:monospace;">${Math.round(wetVal)} / ${wetMax}</span></div>
+              <input class="d-range" type="range" min="${wetMin}" max="${wetMax}" step="1" value="${wetVal}" data-num="${this._esc(c.wetness_level)}" />
+            </div>
+          </div>
+        ` : ""}
+
+        ${this._tab === "service" ? `
+          <div class="srv-list">
+            ${(c.consumables || [])
+              .map((item) => {
+                const v = numState(h, item.sensor, null);
+                const pct = v !== null ? Math.max(0, Math.min(100, Math.round(v))) : 0;
+                const col = v === null ? "#64748b" : pct <= 15 ? "#f43f5e" : pct < 35 ? "#fbbf24" : "#34d399";
+                const confirming = this._confirmReset === item.reset;
+                return `
+                  <div class="srv-row">
+                    <div class="srv-mid" data-more-info="${this._esc(item.sensor)}">
+                      <div class="m-head">
+                        <span>${item.icon || "🔧"} ${this._esc(item.label)}</span>
+                        <span style="font-family:monospace;color:${col};">${v !== null ? `${pct}%${pct <= 15 ? " ⚠️" : ""}` : "—"}</span>
+                      </div>
+                      <div class="m-track"><div class="m-fill" style="width:${v !== null ? Math.max(4, pct) : 0}%;background:${col};"></div></div>
+                    </div>
+                    <button class="pill sm ${confirming ? "danger" : ""}" data-reset-btn="${this._esc(item.reset)}">${confirming ? "Potwierdź ↺" : "↺ Reset"}</button>
+                  </div>
+                `;
+              })
+              .join("")}
+          </div>
+          <div class="row-flex">
+            <button class="pill sm amber" data-press="${this._esc(c.actions.clear_warning)}">🔕 Wyczyść ostrzeżenia</button>
+            <button class="pill sm on" data-press="${this._esc(c.actions.backup_map)}">💾 Kopia zapasowa mapy</button>
+            <button class="pill sm" data-press="${this._esc(c.actions.fast_mapping)}">🗺️ Szybkie mapowanie</button>
+          </div>
+        ` : ""}
+
+        ${this._tab === "rooms" ? `
+          <div class="room-grid">
+            ${(c.rooms || [])
+              .map((r) => {
+                const rName = strState(h, r.name, r.title);
+                return `
+                  <div class="room-card">
+                    <div class="room-head">🚪 ${this._esc(r.title)}${rName && rName !== r.title && rName !== "—" ? ` · ${this._esc(rName)}` : ""}</div>
+                    ${this._selHtml("Nazwa", r.name)}
+                    ${this._selHtml("Tryb", r.mode)}
+                    ${this._selHtml("Moc ssania", r.suction)}
+                    ${this._selHtml("Woda", r.water)}
+                    ${this._selHtml("Przejazdy", r.times)}
+                  </div>
+                `;
+              })
+              .join("")}
+          </div>
+
+          <div class="sw-grid">
+            ${(c.switches || [])
+              .map((sw) => {
+                const on = boolState(h, sw.entity);
+                return `<button class="pill sm ${on ? "on" : ""}" style="justify-content:space-between;" data-toggle="${this._esc(sw.entity)}"><span>${sw.icon || "⚙️"} ${this._esc(sw.label)}</span><strong>${on ? "WŁ" : "WYŁ"}</strong></button>`;
+              })
+              .join("")}
+          </div>
+
+          <div class="ctrl-grid">
+            <div class="ctrl-box">
+              <div class="m-head" style="font-size:11px;"><span class="ctrl-lbl">🔊 Głośność komunikatów</span><span style="color:#38bdf8;font-family:monospace;">${Math.round(volVal)}%</span></div>
+              <input class="d-range" type="range" min="${volMin}" max="${volMax}" step="5" value="${volVal}" data-num="${this._esc(c.volume)}" />
+            </div>
+            ${this._timeHtml("🌙 DND — początek", c.dnd_start)}
+            ${this._timeHtml("🌙 DND — koniec", c.dnd_end)}
+            ${this._timeHtml("⚡ Poza szczytem — start", c.off_peak_start)}
+            ${this._timeHtml("⚡ Poza szczytem — koniec", c.off_peak_end)}
+          </div>
+        ` : ""}
+      </div>
+    `;
+
+    this._bindEvents();
+  }
+
+  _bindEvents() {
+    const root = this.shadowRoot;
+    root.querySelectorAll("[data-more-info]").forEach((el) => {
+      el.addEventListener("click", () => openMoreInfo(this, el.getAttribute("data-more-info")));
+    });
+    root.querySelectorAll("[data-tab]").forEach((el) => {
+      el.addEventListener("click", () => {
+        this._tab = el.getAttribute("data-tab");
+        this._confirmReset = null;
+        this._render();
+      });
+    });
+    root.querySelectorAll("[data-vac]").forEach((el) => {
+      el.addEventListener("click", () => {
+        this._hass?.callService("vacuum", el.getAttribute("data-vac"), { entity_id: this._config.entity });
+      });
+    });
+    root.querySelectorAll("[data-sel]").forEach((el) => {
+      el.addEventListener("change", () => {
+        this._hass?.callService("select", "select_option", {
+          entity_id: el.getAttribute("data-sel"),
+          option: el.value,
+        });
+      });
+    });
+    root.querySelectorAll("[data-num]").forEach((el) => {
+      el.addEventListener("change", () => {
+        this._hass?.callService("number", "set_value", {
+          entity_id: el.getAttribute("data-num"),
+          value: Number(el.value),
+        });
+      });
+    });
+    root.querySelectorAll("[data-toggle]").forEach((el) => {
+      el.addEventListener("click", () => {
+        this._hass?.callService("homeassistant", "toggle", { entity_id: el.getAttribute("data-toggle") });
+      });
+    });
+    root.querySelectorAll("[data-press]").forEach((el) => {
+      el.addEventListener("click", () => {
+        this._hass?.callService("button", "press", { entity_id: el.getAttribute("data-press") });
+      });
+    });
+    root.querySelectorAll("[data-reset-btn]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const eid = el.getAttribute("data-reset-btn");
+        if (this._confirmReset === eid) {
+          this._confirmReset = null;
+          this._hass?.callService("button", "press", { entity_id: eid });
+          this._render();
+        } else {
+          this._confirmReset = eid;
+          this._render();
+        }
+      });
+    });
+    root.querySelectorAll("[data-time]").forEach((el) => {
+      el.addEventListener("change", () => {
+        const val = el.value.length === 5 ? `${el.value}:00` : el.value;
+        this._hass?.callService("time", "set_value", {
+          entity_id: el.getAttribute("data-time"),
+          time: val,
+        });
+      });
+    });
+  }
+}
+
+class AuroraDreameHubCardEditor extends HTMLElement {
+  setConfig(config) {
+    this._config = { ...config };
+    this._render();
+  }
+  _render() {
+    this.innerHTML = `
+      <div style="display:grid;gap:12px;padding:8px 0;">
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:13px;">Tytuł karty
+          <input id="title" type="text" value="${this._config.title || "Dreame S10 · Centrum Sprzątania"}" style="padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);" />
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:13px;">Encja robota (vacuum.*)
+          <input id="entity" type="text" value="${this._config.entity || "vacuum.s10"}" style="padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);font-family:monospace;" />
+        </label>
+      </div>
+    `;
+    ["title", "entity"].forEach((key) => {
+      this.querySelector(`#${key}`).addEventListener("change", (ev) => {
+        this._config = { ...this._config, [key]: ev.target.value };
+        this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: this._config }, bubbles: true, composed: true }));
+      });
+    });
+  }
+}
+
+/* ============================================================================
  * REGISTER CUSTOM ELEMENTS & HOME ASSISTANT CARD PICKER
  * ============================================================================ */
 if (!customElements.get("aurora-lwz-hub-card")) {
@@ -6917,6 +7527,12 @@ if (!customElements.get("aurora-miele-hub-card")) {
 if (!customElements.get("aurora-miele-hub-card-editor")) {
   customElements.define("aurora-miele-hub-card-editor", AuroraMieleHubCardEditor);
 }
+if (!customElements.get("aurora-dreame-hub-card")) {
+  customElements.define("aurora-dreame-hub-card", AuroraDreameHubCard);
+}
+if (!customElements.get("aurora-dreame-hub-card-editor")) {
+  customElements.define("aurora-dreame-hub-card-editor", AuroraDreameHubCardEditor);
+}
 
 window.customCards = window.customCards || [];
 window.customCards.push(
@@ -6966,6 +7582,12 @@ window.customCards.push(
     type: "aurora-miele-hub-card",
     name: "Aurora Miele AGD Hub (2.5D)",
     description: "Zmywarka AutoDos, Pralka TwinDos, Piekarnik Parowy, Płyta 6-polowa + Okap, Chłodziarka HydroBreeze i doradca PV.",
+    preview: true,
+  },
+  {
+    type: "aurora-dreame-hub-card",
+    name: "Aurora Dreame S10 Hub (2.5D)",
+    description: "Robot sprzątający Dreame 2.5D: sterowanie, postęp, serwis z bezpiecznym resetem, 4 pokoje, AI i DND.",
     preview: true,
   }
 );
