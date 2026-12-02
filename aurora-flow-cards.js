@@ -14,7 +14,7 @@
  *  - window.customIcons.aurora            (Custom SVG icon pack: aurora:lwz-unit, aurora:solax-pv, aurora:blinds, aurora:lights, etc.)
  */
 
-const CARD_VERSION = "1.8.2";
+const CARD_VERSION = "1.9.0";
 console.info(
   `%c AURORA-FLOW-CARDS %c v${CARD_VERSION} `,
   "color:#fff;background:#f97316;font-weight:700;padding:2px 6px;border-radius:4px 0 0 4px;",
@@ -46,6 +46,8 @@ const AURORA_ICONS = {
     "M3 3h18v18H3V3zm2 2v2h14V5H5zm0 4v2h14V9H5zm0 4v2h14v-2H5zm0 4v2h14v-2H5z",
   "lights":
     "M12 2a7 7 0 0 0-4 12.74V17a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2v-2.26A7 7 0 0 0 12 2zm-2 19h4v1a1 1 0 0 1-1 1h-2a1 1 0 0 1-1-1v-1zm2-17a5 5 0 0 1 2.7 9.21l-.7.45V17h-4v-3.34l-.7-.45A5 5 0 0 1 12 4z",
+  "miele":
+    "M5 2h14a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm1 3v3h12V5H6zm6 5a5 5 0 1 0 5 5 5 5 0 0 0-5-5zm0 2.5A2.5 2.5 0 1 1 9.5 15 2.5 2.5 0 0 1 12 12.5z",
 };
 
 window.customIcons = window.customIcons || {};
@@ -5514,6 +5516,668 @@ class AuroraLightsHubCardEditor extends HTMLElement {
 }
 
 /* ============================================================================
+ * 9. CARD 8: custom:aurora-miele-hub-card (v1.9.0)
+ * Spatial Obsidian + 2.5D Miele Kitchen & Laundry Hub
+ * Dishwasher AutoDos, Washer TwinDos (zero-wobble drum), Steam Oven Combi,
+ * 6-Zone Induction Hob + Hood, BioFresh HydroBreeze Fridge & SolaX PV Advisor.
+ * ============================================================================ */
+function auroraMieleStatePL(raw) {
+  const s = String(raw || "").toLowerCase();
+  const map = {
+    off: "Wyłączona",
+    on: "Włączona",
+    running: "Pracuje",
+    in_use: "Pracuje",
+    programmed: "Zaplanowana",
+    waiting_to_start: "Oczekuje",
+    pause: "Pauza",
+    finished: "Zakończona",
+    end_programmed: "Zakończona",
+    failure: "Awaria",
+    not_connected: "Niepołączona",
+    no_program: "—",
+    not_running: "Gotowa",
+    unknown: "—",
+    unavailable: "Offline",
+  };
+  return map[s] || raw || "—";
+}
+
+function auroraMieleActive(raw) {
+  const s = String(raw || "").toLowerCase();
+  return ["running", "in_use", "programmed", "waiting_to_start", "pause", "on"].includes(s);
+}
+
+function auroraHobStep(raw) {
+  const s = String(raw || "").toLowerCase();
+  if (!s || s === "unknown" || s === "unavailable" || s === "off") return 0;
+  if (s.includes("boost")) return "B";
+  const m = s.match(/(\d+)/);
+  return m ? Number(m[1]) : 0;
+}
+
+class AuroraMieleHubCard extends HTMLElement {
+  static getConfigElement() {
+    return document.createElement("aurora-miele-hub-card-editor");
+  }
+  static getStubConfig() {
+    return {
+      title: "Miele Kitchen & Laundry Hub",
+      pv_power_entity: "sensor.system_solax_developer_mppttotal_input_power_device_h34t10h7309001",
+      battery_soc_entity: "sensor.system_solax_developer_battery_soc_device_tp30ah806ad132",
+    };
+  }
+
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._lastSig = "";
+  }
+
+  setConfig(config) {
+    this._config = {
+      title: "Miele Kitchen & Laundry Hub",
+      pv_power_entity: "sensor.system_solax_developer_mppttotal_input_power_device_h34t10h7309001",
+      battery_soc_entity: "sensor.system_solax_developer_battery_soc_device_tp30ah806ad132",
+      dishwasher: {
+        state: "sensor.dishwasher",
+        power: "switch.dishwasher_power",
+        door: "binary_sensor.dishwasher_drzwi",
+        mobile_start: "binary_sensor.dishwasher_mobile_start",
+        problem: "binary_sensor.dishwasher_problem",
+        program: "sensor.dishwasher_program",
+        phase: "sensor.dishwasher_program_phase",
+        remaining: "sensor.dishwasher_remaining_time",
+        finish: "sensor.dishwasher_finish",
+        energy: "sensor.dishwasher_energy_consumption",
+        water: "sensor.dishwasher_water_consumption",
+        powerdisk: "sensor.dishwasher_powerdisk_level",
+        rinse_aid: "sensor.dishwasher_rinse_aid_level",
+        salt: "sensor.dishwasher_salt_level",
+      },
+      washer: {
+        state: "sensor.washing_machine",
+        power: "switch.washing_machine_power",
+        door: "binary_sensor.washing_machine_drzwi",
+        mobile_start: "binary_sensor.washing_machine_mobile_start",
+        problem: "binary_sensor.washing_machine_problem",
+        program: "sensor.washing_machine_program",
+        phase: "sensor.washing_machine_program_phase",
+        target_temp: "sensor.washing_machine_temperatura_docelowa",
+        spin: "sensor.washing_machine_spin_speed",
+        remaining: "sensor.washing_machine_remaining_time",
+        finish: "sensor.washing_machine_finish",
+        twindos_1: "sensor.washing_machine_twindos_1_level",
+        twindos_2: "sensor.washing_machine_twindos_2_level",
+      },
+      oven: {
+        state: "sensor.steam_oven_combi",
+        power: "switch.steam_oven_combi_power",
+        light: "light.steam_oven_combi_light",
+        door: "binary_sensor.steam_oven_combi_drzwi",
+        remote: "binary_sensor.steam_oven_combi_remote_control",
+        problem: "binary_sensor.steam_oven_combi_problem",
+        program: "sensor.steam_oven_combi_program",
+        temp: "sensor.steam_oven_combi_temperatura",
+        target_temp: "sensor.steam_oven_combi_temperatura_docelowa",
+        remaining: "sensor.steam_oven_combi_remaining_time",
+        descaling: "sensor.steam_oven_combi_descaling_cycles",
+      },
+      cooking: {
+        hob_state: "sensor.hob",
+        hob_problem: "binary_sensor.hob_problem",
+        plates: [
+          "sensor.hob_plate_1",
+          "sensor.hob_plate_2",
+          "sensor.hob_plate_3",
+          "sensor.hob_plate_4",
+          "sensor.hob_plate_5",
+          "sensor.hob_plate_6",
+        ],
+        hood_state: "sensor.hood",
+        hood_fan: "fan.hood_fan",
+        hood_light: "light.hood_light",
+        hood_ambient: "light.hood_ambient_light",
+      },
+      fridge: {
+        temp: "sensor.chlodziarka_1",
+        setpoint: "number.chlodziarka_1_setpoint",
+        hydrobreeze: "select.chlodziarka_1_hydrobreeze",
+        supercool: "switch.chlodziarka_1_supercool",
+        party: "switch.chlodziarka_1_partymode",
+        night: "switch.chlodziarka_1_nightmode",
+      },
+      ...config,
+    };
+    this._lastSig = "";
+    this._render();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    const sig = this._computeSig();
+    if (sig !== this._lastSig) {
+      this._lastSig = sig;
+      this._render();
+    }
+  }
+
+  getCardSize() {
+    return 10;
+  }
+
+  _allTrackedEntities() {
+    const c = this._config || {};
+    const list = [c.pv_power_entity, c.battery_soc_entity];
+    for (const grp of [c.dishwasher, c.washer, c.oven, c.cooking, c.fridge]) {
+      if (!grp) continue;
+      for (const v of Object.values(grp)) {
+        if (Array.isArray(v)) list.push(...v);
+        else if (typeof v === "string") list.push(v);
+      }
+    }
+    return list.filter(Boolean);
+  }
+
+  _computeSig() {
+    if (!this._hass || !this._config) return "";
+    return this._allTrackedEntities()
+      .map((eid) => `${eid}:${this._hass.states[eid]?.state ?? ""}`)
+      .join("|");
+  }
+
+  _esc(s) {
+    return String(s ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  _meterBar(label, val, entityId, lowThresh = 15) {
+    const hasVal = val !== null && val !== undefined && Number.isFinite(val);
+    const pct = hasVal ? Math.max(0, Math.min(100, Math.round(val))) : 0;
+    const isLow = hasVal && pct <= lowThresh;
+    const color = isLow ? "#f43f5e" : pct < 40 ? "#fbbf24" : "#38bdf8";
+    return `
+      <div class="m-row" data-more-info="${this._esc(entityId)}">
+        <div class="m-head">
+          <span class="m-lbl">${this._esc(label)}</span>
+          <span class="m-val ${isLow ? "low" : ""}">${hasVal ? `${pct}%${isLow ? " ⚠️" : ""}` : "—"}</span>
+        </div>
+        <div class="m-track"><div class="m-fill" style="width:${hasVal ? Math.max(4, pct) : 0}%;background:${color};"></div></div>
+      </div>
+    `;
+  }
+
+  _render() {
+    if (!this._config) return;
+    const h = this._hass;
+    const c = this._config;
+
+    // Dishwasher
+    const dCfg = c.dishwasher;
+    const dRaw = strState(h, dCfg.state, "off");
+    const dRun = auroraMieleActive(dRaw);
+    const dDoor = boolState(h, dCfg.door);
+    const dMob = boolState(h, dCfg.mobile_start);
+    const dProg = auroraMieleStatePL(strState(h, dCfg.program, "—"));
+    const dPhase = auroraMieleStatePL(strState(h, dCfg.phase, "—"));
+    const dRem = strState(h, dCfg.remaining, "—");
+    const dFin = strState(h, dCfg.finish, "—");
+    const dKwh = strState(h, dCfg.energy, "—");
+    const dWat = strState(h, dCfg.water, "—");
+    const dDisk = numState(h, dCfg.powerdisk, null);
+    const dRinse = numState(h, dCfg.rinse_aid, null);
+    const dSalt = numState(h, dCfg.salt, null);
+
+    // Washer
+    const wCfg = c.washer;
+    const wRaw = strState(h, wCfg.state, "off");
+    const wRun = auroraMieleActive(wRaw);
+    const wDoor = boolState(h, wCfg.door);
+    const wMob = boolState(h, wCfg.mobile_start);
+    const wProg = auroraMieleStatePL(strState(h, wCfg.program, "—"));
+    const wPhase = auroraMieleStatePL(strState(h, wCfg.phase, "—"));
+    const wTemp = strState(h, wCfg.target_temp, "—");
+    const wSpin = strState(h, wCfg.spin, "—");
+    const wRem = strState(h, wCfg.remaining, "—");
+    const wFin = strState(h, wCfg.finish, "—");
+    const wT1 = numState(h, wCfg.twindos_1, null);
+    const wT2 = numState(h, wCfg.twindos_2, null);
+
+    // Steam Oven
+    const oCfg = c.oven;
+    const oRaw = strState(h, oCfg.state, "off");
+    const oRun = auroraMieleActive(oRaw);
+    const oLight = h?.states?.[oCfg.light]?.state === "on";
+    const oRemote = boolState(h, oCfg.remote);
+    const oProg = auroraMieleStatePL(strState(h, oCfg.program, "—"));
+    const oTemp = numState(h, oCfg.temp, null);
+    const oTarget = numState(h, oCfg.target_temp, null);
+    const oRem = strState(h, oCfg.remaining, "—");
+    const oDesc = numState(h, oCfg.descaling, 0);
+
+    // Cooking: Hob + Hood
+    const kCfg = c.cooking;
+    const plates = (kCfg.plates || []).map((eid) => ({
+      entity: eid,
+      step: auroraHobStep(strState(h, eid, "0")),
+    }));
+    const anyPlate = plates.some((p) => p.step !== 0);
+    const hoodFanOn = h?.states?.[kCfg.hood_fan]?.state === "on";
+    const hoodLightOn = h?.states?.[kCfg.hood_light]?.state === "on";
+    const hoodAmbOn = h?.states?.[kCfg.hood_ambient]?.state === "on";
+
+    // Fridge
+    const fCfg = c.fridge;
+    const fTemp = numState(h, fCfg.temp, null);
+    const fSet = numState(h, fCfg.setpoint, 6);
+    const fSetAttrs = h?.states?.[fCfg.setpoint]?.attributes || {};
+    const fMin = Number(fSetAttrs.min ?? 2);
+    const fMax = Number(fSetAttrs.max ?? 9);
+    const fHydroSt = h?.states?.[fCfg.hydrobreeze];
+    const fHydroVal = fHydroSt?.state || "—";
+    const fHydroOpts = Array.isArray(fHydroSt?.attributes?.options) ? fHydroSt.attributes.options : [];
+    const fSuper = boolState(h, fCfg.supercool);
+    const fParty = boolState(h, fCfg.party);
+    const fNight = boolState(h, fCfg.night);
+
+    // Alerts & PV Advisor
+    const alerts = [];
+    if (dSalt !== null && dSalt <= 15) alerts.push(`Sól (${Math.round(dSalt)}%)`);
+    if (dDisk !== null && dDisk <= 15) alerts.push(`PowerDisk (${Math.round(dDisk)}%)`);
+    if (dRinse !== null && dRinse <= 15) alerts.push(`Nabłyszczacz (${Math.round(dRinse)}%)`);
+    if (wT1 !== null && wT1 <= 15) alerts.push(`TwinDos 1 (${Math.round(wT1)}%)`);
+    if (wT2 !== null && wT2 <= 15) alerts.push(`TwinDos 2 (${Math.round(wT2)}%)`);
+
+    const pvW = numState(h, c.pv_power_entity, null);
+    const soc = numState(h, c.battery_soc_entity, null);
+    const pvGood = (pvW !== null && pvW >= 1500) || (soc !== null && soc >= 70);
+    const pvBadgeHtml =
+      pvW !== null || soc !== null
+        ? `<span class="pill ${pvGood ? "ok" : ""}">☀️ PV: ${pvW !== null ? `${(pvW / 1000).toFixed(1)} kW` : "—"}${soc !== null ? ` · Bat ${Math.round(soc)}%` : ""}${pvGood ? " · Dobry start" : ""}</span>`
+        : "";
+
+    this.shadowRoot.innerHTML = `
+      <style>
+        :host { display: block; font-family: var(--paper-font-body1_-_font-family, Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif); color: #f1f5f9; }
+        * { box-sizing: border-box; }
+        .wrap {
+          background:
+            radial-gradient(ellipse 80% 45% at 12% 0%, rgba(56, 189, 248, 0.12), transparent 58%),
+            radial-gradient(ellipse 75% 45% at 88% 0%, rgba(249, 115, 22, 0.11), transparent 55%),
+            linear-gradient(180deg, #060a15 0%, #040710 100%);
+          border: 1px solid rgba(148, 163, 184, 0.16);
+          border-radius: 22px; padding: 18px;
+          box-shadow: 0 20px 50px rgba(0,0,0,0.48), inset 0 1px 0 rgba(255,255,255,0.06);
+        }
+        .header {
+          display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+          padding-bottom: 14px; border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+        }
+        .brand { display: flex; align-items: center; gap: 12px; }
+        .brand-logo {
+          width: 48px; height: 42px; border-radius: 13px; display: flex; align-items: center; justify-content: center;
+          background: linear-gradient(135deg, rgba(225, 29, 72, 0.25), rgba(15, 23, 42, 0.9), rgba(56, 189, 248, 0.18));
+          border: 1px solid rgba(244, 63, 94, 0.4); font-weight: 900; font-size: 13px; letter-spacing: -0.03em; color: #fda4af;
+        }
+        .title { font-size: 18px; font-weight: 700; color: #f8fafc; line-height: 1.2; }
+        .subtitle { font-size: 12px; color: #94a3b8; margin-top: 2px; }
+        .row-flex { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+
+        .pill {
+          font-size: 12px; font-weight: 600; padding: 6px 10px; border-radius: 10px;
+          border: 1px solid rgba(148, 163, 184, 0.2); background: rgba(24, 34, 58, 0.8); color: #cbd5e1;
+          cursor: pointer; transition: all 0.15s ease; display: inline-flex; align-items: center; gap: 5px;
+        }
+        .pill:hover { border-color: rgba(56, 189, 248, 0.55); color: #fff; }
+        .pill.on { background: rgba(56, 189, 248, 0.2); border-color: #38bdf8; color: #e0f2fe; }
+        .pill.amber { background: rgba(251, 191, 36, 0.2); border-color: #fbbf24; color: #fde68a; }
+        .pill.danger { background: rgba(244, 63, 94, 0.16); border-color: rgba(244, 63, 94, 0.55); color: #fda4af; }
+        .pill.ok { background: rgba(16, 185, 129, 0.16); border-color: rgba(52, 211, 153, 0.5); color: #6ee7b7; }
+        .pill.sm { padding: 4px 8px; font-size: 11px; }
+
+        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 14px; margin-top: 16px; }
+        .card {
+          position: relative; background: rgba(11, 17, 33, 0.88); border-radius: 19px;
+          border: 1px solid rgba(148, 163, 184, 0.14); padding: 15px;
+          display: flex; flex-direction: column; gap: 13px; overflow: hidden; transition: all 0.2s ease;
+        }
+        .card.active {
+          border-color: var(--ac-border, rgba(56, 189, 248, 0.55));
+          box-shadow: 0 12px 32px rgba(0,0,0,0.42), 0 0 24px var(--ac-glow, rgba(56,189,248,0.18));
+        }
+        .card.active::before {
+          content: ""; position: absolute; top: 0; left: 0; right: 0; height: 3px;
+          background: linear-gradient(90deg, transparent, var(--ac-color, #38bdf8), transparent);
+        }
+        .card.warn { border-color: rgba(244, 63, 94, 0.48); }
+        .card.span2 { grid-column: span 2; }
+        @media (max-width: 760px) { .card.span2 { grid-column: span 1; } }
+
+        .c-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+        .c-left { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
+        .c-svg { flex-shrink: 0; cursor: pointer; }
+        .c-name { font-size: 15px; font-weight: 700; color: #f8fafc; cursor: pointer; }
+        .c-name:hover { color: #7dd3fc; }
+        .c-sub { font-size: 12px; color: #94a3b8; margin-top: 2px; }
+        .badge {
+          display: inline-block; margin-top: 6px; padding: 2px 8px; border-radius: 7px; font-size: 11px; font-weight: 700;
+          border: 1px solid rgba(148, 163, 184, 0.24); background: rgba(30, 41, 59, 0.8); color: #cbd5e1;
+        }
+        .badge.sky { background: rgba(56, 189, 248, 0.2); color: #7dd3fc; border-color: rgba(56, 189, 248, 0.45); }
+        .badge.ind { background: rgba(129, 140, 248, 0.2); color: #c7d2fe; border-color: rgba(129, 140, 248, 0.45); }
+        .badge.org { background: rgba(249, 115, 22, 0.2); color: #fdba74; border-color: rgba(249, 115, 22, 0.5); }
+        .badge.ok { background: rgba(16, 185, 129, 0.16); color: #6ee7b7; border-color: rgba(52, 211, 153, 0.4); }
+
+        .meters { display: flex; flex-direction: column; gap: 9px; padding-top: 10px; border-top: 1px solid rgba(148, 163, 184, 0.12); }
+        .m-row { display: flex; flex-direction: column; gap: 4px; cursor: pointer; }
+        .m-head { display: flex; justify-content: space-between; font-size: 12px; }
+        .m-lbl { color: #cbd5e1; font-weight: 500; }
+        .m-val { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; color: #f1f5f9; }
+        .m-val.low { color: #fb7185; }
+        .m-track { height: 7px; border-radius: 999px; background: rgba(30, 41, 59, 0.92); overflow: hidden; }
+        .m-fill { height: 100%; border-radius: 999px; transition: width 0.3s ease; }
+
+        .foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: #94a3b8; padding-top: 4px; }
+        .door-open { color: #fcd34d; font-weight: 600; }
+
+        .kpi-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding-top: 10px; border-top: 1px solid rgba(148, 163, 184, 0.12); }
+        .kpi-box { padding: 10px; border-radius: 12px; background: rgba(15, 23, 42, 0.78); border: 1px solid rgba(148, 163, 184, 0.12); cursor: pointer; }
+        .kpi-lbl { font-size: 11px; color: #94a3b8; }
+        .kpi-val { font-size: 15px; font-weight: 700; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #f8fafc; margin-top: 3px; }
+
+        .hob-glass {
+          display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; padding: 12px;
+          border-radius: 15px; background: #04070e; border: 1px solid rgba(148, 163, 184, 0.16);
+        }
+        @media (max-width: 600px) { .hob-glass { grid-template-columns: repeat(3, 1fr); } }
+        .hob-zone {
+          display: flex; flex-direction: column; align-items: center; padding: 8px 4px; border-radius: 12px;
+          border: 1px solid rgba(148, 163, 184, 0.14); background: rgba(15, 23, 42, 0.65); cursor: pointer;
+        }
+        .hob-zone.hot {
+          border-color: rgba(244, 63, 94, 0.65); background: rgba(244, 63, 94, 0.14);
+          box-shadow: 0 0 18px rgba(244, 63, 94, 0.25);
+        }
+        .hob-ring {
+          width: 40px; height: 40px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+          border: 2px solid #334155; font-family: monospace; font-weight: 700; font-size: 14px; color: #64748b;
+        }
+        .hob-zone.hot .hob-ring { border-color: #fb7185; color: #ffe4e6; background: rgba(244, 63, 94, 0.22); }
+        .hob-lbl { font-size: 11px; color: #94a3b8; margin-top: 5px; }
+
+        .fridge-big { font-size: 26px; font-weight: 900; font-family: monospace; color: #67e8f9; line-height: 1; }
+        .set-row {
+          display: flex; align-items: center; justify-content: space-between; padding: 9px 11px;
+          border-radius: 12px; background: rgba(15, 23, 42, 0.8); border: 1px solid rgba(148, 163, 184, 0.14);
+        }
+        .sel-box {
+          background: rgba(15, 23, 42, 0.92); border: 1px solid rgba(34, 211, 238, 0.45);
+          color: #67e8f9; border-radius: 8px; padding: 4px 8px; font-size: 12px; font-weight: 700; cursor: pointer;
+        }
+
+        @keyframes spinDrum { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+        .drum-spin { animation: spinDrum 1.6s linear infinite; transform-origin: 0px 0px; }
+        @keyframes wavePulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 0.95; } }
+        .water-pulse { animation: wavePulse 1.8s ease-in-out infinite; }
+      </style>
+
+      <div class="wrap">
+        <div class="header">
+          <div class="brand">
+            <div class="brand-logo">Miele</div>
+            <div>
+              <div class="title">${this._esc(c.title)}</div>
+              <div class="subtitle">Zmywarka AutoDos · Pralka TwinDos · Piekarnik Parowy · Płyta + Okap · Chłodziarka</div>
+            </div>
+          </div>
+          <div class="row-flex">
+            ${pvBadgeHtml}
+            ${alerts.length ? `<span class="pill danger">⚠️ Uzupełnij: ${this._esc(alerts.join(", "))}</span>` : `<span class="pill ok">✓ Materiały eksploatacyjne OK</span>`}
+          </div>
+        </div>
+
+        <div class="grid">
+          <!-- 1. ZMYWARKA -->
+          <div class="card ${dRun ? "active" : dSalt !== null && dSalt <= 15 ? "warn" : ""}" style="--ac-color:#38bdf8;--ac-border:rgba(56,189,248,0.55);--ac-glow:rgba(56,189,248,0.18);">
+            <div class="c-top">
+              <div class="c-left">
+                <svg class="c-svg" width="54" height="60" viewBox="0 0 56 62" data-more-info="${this._esc(dCfg.state)}">
+                  <defs><linearGradient id="mSteel" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#334155"/><stop offset="100%" stop-color="#0f172a"/></linearGradient></defs>
+                  <rect x="4" y="3" width="48" height="56" rx="7" fill="url(#mSteel)" stroke="${dRun ? "#38bdf8" : "#475569"}" stroke-width="1.6"/>
+                  <rect x="8" y="7" width="40" height="9" rx="2.5" fill="#020617"/>
+                  <rect x="13" y="10.5" width="16" height="2" rx="1" fill="${dRun ? "#38bdf8" : "#64748b"}"/>
+                  <circle cx="42" cy="11.5" r="2" fill="${dRun ? "#34d399" : "#475569"}"/>
+                  <rect x="10" y="20" width="36" height="33" rx="3" fill="#090f1e" stroke="#1e293b"/>
+                  ${dRun ? `<path d="M13 38 Q20 33 28 38 T43 38" fill="none" stroke="#38bdf8" stroke-width="2.2" class="water-pulse"/><path d="M13 44 Q20 39 28 44 T43 44" fill="none" stroke="#7dd3fc" stroke-width="1.8" class="water-pulse"/>` : `<line x1="15" y1="30" x2="41" y2="30" stroke="#334155" stroke-width="1.5" stroke-dasharray="3 3"/><line x1="15" y1="42" x2="41" y2="42" stroke="#334155" stroke-width="1.5" stroke-dasharray="3 3"/>`}
+                </svg>
+                <div>
+                  <div class="c-name" data-more-info="${this._esc(dCfg.state)}">Zmywarka AutoDos</div>
+                  <div class="c-sub">${this._esc(auroraMieleStatePL(dRaw))}${dRun && dProg !== "—" ? ` · ${this._esc(dProg)}` : ""}</div>
+                  <div class="row-flex" style="gap:5px;">
+                    <span class="badge ${dRun ? "sky" : ""}">${dRun ? `⏱ ${this._esc(dRem)}${dFin !== "—" ? ` (${this._esc(dFin)})` : ""}` : this._esc(dPhase)}</span>
+                    ${dMob ? `<span class="badge ok">MobileStart</span>` : ""}
+                  </div>
+                </div>
+              </div>
+              <button class="pill sm ${dRun ? "on" : ""}" data-toggle="${this._esc(dCfg.power)}" title="Zasilanie">⏻</button>
+            </div>
+            <div class="meters">
+              ${this._meterBar("PowerDisk (AutoDos)", dDisk, dCfg.powerdisk)}
+              ${this._meterBar("Nabłyszczacz", dRinse, dCfg.rinse_aid)}
+              ${this._meterBar("Sól regeneracyjna", dSalt, dCfg.salt)}
+            </div>
+            <div class="foot">
+              <span>⚡ ${this._esc(dKwh)} · 💧 ${this._esc(dWat)}</span>
+              <span class="${dDoor ? "door-open" : ""}">${dDoor ? "🚪 Drzwi otwarte" : "🔒 Zamknięta"}</span>
+            </div>
+          </div>
+
+          <!-- 2. PRALKA TWINDOS -->
+          <div class="card ${wRun ? "active" : (wT1 !== null && wT1 <= 15) || (wT2 !== null && wT2 <= 15) ? "warn" : ""}" style="--ac-color:#818cf8;--ac-border:rgba(129,140,248,0.55);--ac-glow:rgba(129,140,248,0.18);">
+            <div class="c-top">
+              <div class="c-left">
+                <svg class="c-svg" width="54" height="60" viewBox="0 0 56 62" data-more-info="${this._esc(wCfg.state)}">
+                  <rect x="4" y="3" width="48" height="56" rx="7" fill="url(#mSteel)" stroke="${wRun ? "#818cf8" : "#475569"}" stroke-width="1.6"/>
+                  <rect x="8" y="7" width="40" height="9" rx="2.5" fill="#020617"/>
+                  <circle cx="42" cy="11.5" r="2" fill="${wRun ? "#34d399" : "#475569"}"/>
+                  <circle cx="28" cy="38" r="15" fill="#070c18" stroke="#64748b" stroke-width="2.4"/>
+                  <g transform="translate(28,38)">
+                    <g class="${wRun ? "drum-spin" : ""}">
+                      <circle r="10.5" fill="none" stroke="${wRun ? "#818cf8" : "#334155"}" stroke-width="1.5" stroke-dasharray="6 4"/>
+                      <line x1="-8" y1="0" x2="8" y2="0" stroke="${wRun ? "#c7d2fe" : "#334155"}" stroke-width="1.8" stroke-linecap="round"/>
+                      <line x1="0" y1="-8" x2="0" y2="8" stroke="${wRun ? "#c7d2fe" : "#334155"}" stroke-width="1.8" stroke-linecap="round"/>
+                    </g>
+                  </g>
+                </svg>
+                <div>
+                  <div class="c-name" data-more-info="${this._esc(wCfg.state)}">Pralka TwinDos</div>
+                  <div class="c-sub">${this._esc(auroraMieleStatePL(wRaw))}${wRun && wProg !== "—" ? ` · ${this._esc(wProg)}` : ""}</div>
+                  <div class="row-flex" style="gap:5px;">
+                    <span class="badge ${wRun ? "ind" : ""}">${wRun ? `⏱ ${this._esc(wRem)}${wFin !== "—" ? ` (${this._esc(wFin)})` : ""}` : this._esc(wPhase)}</span>
+                    ${wRun && wTemp !== "—" ? `<span class="badge">${this._esc(wTemp)}°C · ${this._esc(wSpin)}</span>` : ""}
+                  </div>
+                </div>
+              </div>
+              <button class="pill sm ${wRun ? "on" : ""}" data-toggle="${this._esc(wCfg.power)}" title="Zasilanie">⏻</button>
+            </div>
+            <div class="meters">
+              ${this._meterBar("TwinDos 1 (UltraPhase 1)", wT1, wCfg.twindos_1)}
+              ${this._meterBar("TwinDos 2 (UltraPhase 2)", wT2, wCfg.twindos_2)}
+            </div>
+            <div class="foot">
+              <span>MobileStart: ${wMob ? "Aktywne" : "Wył."}</span>
+              <span class="${wDoor ? "door-open" : ""}">${wDoor ? "🚪 Drzwi otwarte" : "🔒 Zamknięta"}</span>
+            </div>
+          </div>
+
+          <!-- 3. PIEKARNIK PAROWY COMBI -->
+          <div class="card ${oRun || oLight ? "active" : ""}" style="--ac-color:#f97316;--ac-border:rgba(249,115,22,0.58);--ac-glow:rgba(249,115,22,0.2);">
+            <div class="c-top">
+              <div class="c-left">
+                <svg class="c-svg" width="54" height="60" viewBox="0 0 56 62" data-more-info="${this._esc(oCfg.state)}">
+                  <rect x="4" y="3" width="48" height="56" rx="7" fill="#090d16" stroke="${oRun ? "#f97316" : "#475569"}" stroke-width="1.6"/>
+                  <rect x="8" y="7" width="40" height="8" rx="2" fill="#020617"/>
+                  <rect x="13" y="18" width="30" height="2" rx="1" fill="#94a3b8"/>
+                  <rect x="9" y="23" width="38" height="30" rx="4" fill="${oRun || oLight ? "#fb923c" : "#0f172a"}" fill-opacity="${oRun ? 0.35 : oLight ? 0.24 : 1}" stroke="${oRun ? "#fb923c" : "#334155"}" stroke-width="1.4"/>
+                  <line x1="13" y1="36" x2="43" y2="36" stroke="${oRun ? "#fed7aa" : "#334155"}" stroke-width="1.6"/>
+                  <line x1="13" y1="44" x2="43" y2="44" stroke="${oRun ? "#fed7aa" : "#334155"}" stroke-width="1.6"/>
+                </svg>
+                <div>
+                  <div class="c-name" data-more-info="${this._esc(oCfg.state)}">Piekarnik Parowy</div>
+                  <div class="c-sub">${this._esc(auroraMieleStatePL(oRaw))}${oRun && oProg !== "—" ? ` · ${this._esc(oProg)}` : ""}</div>
+                  <div class="row-flex" style="gap:5px;">
+                    <span class="badge ${oRun ? "org" : ""}">${oRun ? `🔥 ${oTemp !== null ? `${oTemp}°C` : ""}${oTarget !== null ? ` / ${oTarget}°C` : ""}` : "STANDBY"}</span>
+                    ${oRemote ? `<span class="badge ok">Remote</span>` : ""}
+                  </div>
+                </div>
+              </div>
+              <div class="row-flex" style="gap:4px;">
+                <button class="pill sm ${oLight ? "amber" : ""}" data-toggle="${this._esc(oCfg.light)}" title="Światło komory">💡</button>
+                <button class="pill sm ${oRun ? "on" : ""}" data-toggle="${this._esc(oCfg.power)}" title="Zasilanie">⏻</button>
+              </div>
+            </div>
+            <div class="kpi-2">
+              <div class="kpi-box" data-more-info="${this._esc(oCfg.temp)}">
+                <div class="kpi-lbl">Temperatura / Czas</div>
+                <div class="kpi-val">${oTemp !== null ? `${oTemp}°C` : "—"}${oRun && oRem !== "—" ? ` · ${this._esc(oRem)}` : ""}</div>
+              </div>
+              <div class="kpi-box" data-more-info="${this._esc(oCfg.descaling)}">
+                <div class="kpi-lbl">Odkamienianie</div>
+                <div class="kpi-val" style="color:#6ee7b7;">${oDesc !== null ? `${Math.round(oDesc)} cykli` : "—"}</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 4. PŁYTA 6-POLOWA + OKAP -->
+          <div class="card span2 ${anyPlate || hoodFanOn ? "active" : ""}" style="--ac-color:#ef4444;--ac-border:rgba(239,68,68,0.52);--ac-glow:rgba(239,68,68,0.18);">
+            <div class="c-top">
+              <div>
+                <div class="c-name" data-more-info="${this._esc(kCfg.hob_state)}">Strefa Gotowania · Płyta 6-polowa &amp; Okap</div>
+                <div class="c-sub">Płyta: ${this._esc(auroraMieleStatePL(strState(h, kCfg.hob_state, "—")))} · Okap: ${this._esc(auroraMieleStatePL(strState(h, kCfg.hood_state, "—")))}</div>
+              </div>
+              <div class="row-flex">
+                <button class="pill sm ${hoodFanOn ? "on" : ""}" data-toggle="${this._esc(kCfg.hood_fan)}">🌀 Wyciąg ${hoodFanOn ? "WŁ" : "WYŁ"}</button>
+                <button class="pill sm ${hoodLightOn ? "amber" : ""}" data-toggle="${this._esc(kCfg.hood_light)}">💡 Robocze</button>
+                <button class="pill sm ${hoodAmbOn ? "on" : ""}" data-toggle="${this._esc(kCfg.hood_ambient)}">✨ Ambient</button>
+              </div>
+            </div>
+            <div class="hob-glass">
+              ${plates
+                .map(
+                  (p, idx) => `
+                <div class="hob-zone ${p.step !== 0 ? "hot" : ""}" data-more-info="${this._esc(p.entity)}">
+                  <div class="hob-ring">${this._esc(p.step)}</div>
+                  <span class="hob-lbl">Pole ${idx + 1}</span>
+                </div>
+              `
+                )
+                .join("")}
+            </div>
+          </div>
+
+          <!-- 5. CHŁODZIARKA HYDROBREEZE -->
+          <div class="card ${fSuper ? "active" : ""}" style="--ac-color:#22d3ee;--ac-border:rgba(34,211,238,0.55);--ac-glow:rgba(34,211,238,0.18);">
+            <div class="c-top">
+              <div>
+                <div class="c-name" data-more-info="${this._esc(fCfg.temp)}">Chłodziarka BioFresh</div>
+                <div class="c-sub">HydroBreeze · Zadana ${fSet !== null ? `${fSet}°C` : "—"}</div>
+              </div>
+              <div class="fridge-big">${fTemp !== null ? `${fTemp}°C` : "—"}</div>
+            </div>
+            <div class="set-row">
+              <span style="font-size:12px;color:#cbd5e1;font-weight:600;">Temperatura zadana</span>
+              <div class="row-flex" style="gap:6px;">
+                <button class="pill sm" data-num-step="-1" data-num-entity="${this._esc(fCfg.setpoint)}" data-num-val="${fSet}" data-num-min="${fMin}" data-num-max="${fMax}">−</button>
+                <span style="font-family:monospace;font-weight:700;color:#67e8f9;min-width:34px;text-align:center;">${fSet}°C</span>
+                <button class="pill sm" data-num-step="1" data-num-entity="${this._esc(fCfg.setpoint)}" data-num-val="${fSet}" data-num-min="${fMin}" data-num-max="${fMax}">+</button>
+              </div>
+            </div>
+            ${fHydroOpts.length ? `
+              <div class="set-row">
+                <span style="font-size:12px;color:#cbd5e1;font-weight:600;">HydroBreeze</span>
+                <select class="sel-box" data-sel="${this._esc(fCfg.hydrobreeze)}">
+                  ${fHydroOpts.map((o) => `<option value="${this._esc(o)}" ${o === fHydroVal ? "selected" : ""}>${this._esc(o)}</option>`).join("")}
+                </select>
+              </div>
+            ` : ""}
+            <div class="row-flex">
+              <button class="pill sm ${fSuper ? "on" : ""}" style="flex:1;justify-content:center;" data-toggle="${this._esc(fCfg.supercool)}">❄️ SuperCool</button>
+              <button class="pill sm ${fParty ? "amber" : ""}" style="flex:1;justify-content:center;" data-toggle="${this._esc(fCfg.party)}">🎉 Party</button>
+              <button class="pill sm ${fNight ? "on" : ""}" style="flex:1;justify-content:center;" data-toggle="${this._esc(fCfg.night)}">🌙 Night</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    this._bindEvents();
+  }
+
+  _bindEvents() {
+    const root = this.shadowRoot;
+    root.querySelectorAll("[data-more-info]").forEach((el) => {
+      el.addEventListener("click", () => openMoreInfo(this, el.getAttribute("data-more-info")));
+    });
+    root.querySelectorAll("[data-toggle]").forEach((el) => {
+      el.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        this._hass?.callService("homeassistant", "toggle", { entity_id: el.getAttribute("data-toggle") });
+      });
+    });
+    root.querySelectorAll("[data-num-step]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const eid = el.getAttribute("data-num-entity");
+        const cur = Number(el.getAttribute("data-num-val"));
+        const step = Number(el.getAttribute("data-num-step"));
+        const min = Number(el.getAttribute("data-num-min"));
+        const max = Number(el.getAttribute("data-num-max"));
+        const next = Math.max(min, Math.min(max, cur + step));
+        this._hass?.callService("number", "set_value", { entity_id: eid, value: next });
+      });
+    });
+    root.querySelectorAll("[data-sel]").forEach((el) => {
+      el.addEventListener("change", () => {
+        this._hass?.callService("select", "select_option", {
+          entity_id: el.getAttribute("data-sel"),
+          option: el.value,
+        });
+      });
+    });
+  }
+}
+
+class AuroraMieleHubCardEditor extends HTMLElement {
+  setConfig(config) {
+    this._config = { ...config };
+    this._render();
+  }
+  _render() {
+    this.innerHTML = `
+      <div style="display:grid;gap:12px;padding:8px 0;">
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:13px;">Tytuł karty
+          <input id="title" type="text" value="${this._config.title || "Miele Kitchen & Laundry Hub"}" style="padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);" />
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:13px;">Encja mocy PV (doradca startu)
+          <input id="pv_power_entity" type="text" value="${this._config.pv_power_entity || "sensor.system_solax_developer_mppttotal_input_power_device_h34t10h7309001"}" style="padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);font-family:monospace;" />
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:13px;">Encja SOC baterii TP30
+          <input id="battery_soc_entity" type="text" value="${this._config.battery_soc_entity || "sensor.system_solax_developer_battery_soc_device_tp30ah806ad132"}" style="padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);font-family:monospace;" />
+        </label>
+      </div>
+    `;
+    ["title", "pv_power_entity", "battery_soc_entity"].forEach((key) => {
+      this.querySelector(`#${key}`).addEventListener("change", (ev) => {
+        this._config = { ...this._config, [key]: ev.target.value };
+        this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: this._config }, bubbles: true, composed: true }));
+      });
+    });
+  }
+}
+
+/* ============================================================================
  * REGISTER CUSTOM ELEMENTS & HOME ASSISTANT CARD PICKER
  * ============================================================================ */
 if (!customElements.get("aurora-lwz-hub-card")) {
@@ -5557,6 +6221,12 @@ if (!customElements.get("aurora-lights-hub-card")) {
 }
 if (!customElements.get("aurora-lights-hub-card-editor")) {
   customElements.define("aurora-lights-hub-card-editor", AuroraLightsHubCardEditor);
+}
+if (!customElements.get("aurora-miele-hub-card")) {
+  customElements.define("aurora-miele-hub-card", AuroraMieleHubCard);
+}
+if (!customElements.get("aurora-miele-hub-card-editor")) {
+  customElements.define("aurora-miele-hub-card-editor", AuroraMieleHubCardEditor);
 }
 
 window.customCards = window.customCards || [];
@@ -5602,8 +6272,15 @@ window.customCards.push(
     name: "Aurora Lights Hub (Hue / Govee / Twinkly)",
     description: "Centrum oświetlenia z poświatą RGB/CCT, scenami, DreamView, Music Mode, Twinkly i harmonogramami Hue.",
     preview: true,
+  },
+  {
+    type: "aurora-miele-hub-card",
+    name: "Aurora Miele AGD Hub (2.5D)",
+    description: "Zmywarka AutoDos, Pralka TwinDos, Piekarnik Parowy, Płyta 6-polowa + Okap, Chłodziarka HydroBreeze i doradca PV.",
+    preview: true,
   }
 );
+
 
 
 
