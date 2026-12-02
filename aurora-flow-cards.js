@@ -1,7 +1,7 @@
 /**
- * Aurora Flow Cards for Home Assistant (v1.5.0)
+ * Aurora Flow Cards for Home Assistant (v1.10.0)
  * Modular Spatial Obsidian + Multi-Layer Aurora Ribbons cards & custom icons
- * Designed for Stiebel Eltron LWZ, Sencor SWS 12500, SolaX X3 + TP30 PV, Somfy Blinds & Hue/Govee/Twinkly Lights.
+ * Designed for Stiebel Eltron LWZ, Sencor SWS 12500, SolaX X3 + TP30 PV, Somfy Blinds, Hue/Govee/Twinkly Lights & Miele AGD.
  *
  * Registered components:
  *  - custom:aurora-lwz-hub-card           (Animated thermal & ventilation flow hub)
@@ -11,10 +11,11 @@
  *  - custom:aurora-solax-hub-card         (SolaX X3 + TP30 realistic 2.5D hardware hub + LWZ heat pump energy)
  *  - custom:aurora-blinds-hub-card        (2.5D Venetian Blinds & Covers hub with live slat tilt, presets & wind guard)
  *  - custom:aurora-lights-hub-card        (Unified Hue / Govee / Twinkly lighting hub with RGB glow, scenes & DreamView)
- *  - window.customIcons.aurora            (Custom SVG icon pack: aurora:lwz-unit, aurora:solax-pv, aurora:blinds, aurora:lights, etc.)
+ *  - custom:aurora-miele-hub-card         (Miele Kitchen & Laundry AGD + BioFresh Fridge 2.5D hardware hub v2)
+ *  - window.customIcons.aurora            (Custom SVG icon pack: aurora:lwz-unit, aurora:solax-pv, aurora:blinds, aurora:lights, aurora:miele, etc.)
  */
 
-const CARD_VERSION = "1.9.0";
+const CARD_VERSION = "1.10.0";
 console.info(
   `%c AURORA-FLOW-CARDS %c v${CARD_VERSION} `,
   "color:#fff;background:#f97316;font-weight:700;padding:2px 6px;border-radius:4px 0 0 4px;",
@@ -5516,10 +5517,12 @@ class AuroraLightsHubCardEditor extends HTMLElement {
 }
 
 /* ============================================================================
- * 9. CARD 8: custom:aurora-miele-hub-card (v1.9.0)
- * Spatial Obsidian + 2.5D Miele Kitchen & Laundry Hub
- * Dishwasher AutoDos, Washer TwinDos (zero-wobble drum), Steam Oven Combi,
- * 6-Zone Induction Hob + Hood, BioFresh HydroBreeze Fridge & SolaX PV Advisor.
+ * 9. CARD 8: custom:aurora-miele-hub-card (v1.10.0 — Visual v2)
+ * Spatial Obsidian + Elevated 2.5D Miele Kitchen & Laundry Hub
+ * Dramatic Standby vs Running contrast, breathing Aurora glow, 4px cycle
+ * progress ribbon, 112x116px animated hardware stages (Dishwasher AutoDos,
+ * Washer TwinDos zero-wobble drum, Steam Oven Combi, 6-Zone Induction Hob
+ * with concentric pulsing coils + Hood, BioFresh HydroBreeze Fridge) & SolaX PV.
  * ============================================================================ */
 function auroraMieleStatePL(raw) {
   const s = String(raw || "").toLowerCase();
@@ -5556,6 +5559,22 @@ function auroraHobStep(raw) {
   return m ? Number(m[1]) : 0;
 }
 
+function auroraMieleMins(raw) {
+  const s = String(raw || "").trim();
+  if (!s || s === "—" || s === "unknown" || s === "unavailable") return null;
+  const hm = s.match(/^(\d+):(\d{2})(?::\d{2})?$/);
+  if (hm) return Number(hm[1]) * 60 + Number(hm[2]);
+  const num = Number(s.replace(",", "."));
+  return Number.isFinite(num) && num >= 0 ? num : null;
+}
+
+function auroraMieleProgress(elapsedRaw, remRaw) {
+  const el = auroraMieleMins(elapsedRaw);
+  const rem = auroraMieleMins(remRaw);
+  if (el === null || rem === null || el + rem <= 0) return null;
+  return Math.max(2, Math.min(99, Math.round((el / (el + rem)) * 100)));
+}
+
 class AuroraMieleHubCard extends HTMLElement {
   static getConfigElement() {
     return document.createElement("aurora-miele-hub-card-editor");
@@ -5575,10 +5594,17 @@ class AuroraMieleHubCard extends HTMLElement {
   }
 
   setConfig(config) {
+    const cfg = config || {};
     this._config = {
-      title: "Miele Kitchen & Laundry Hub",
-      pv_power_entity: "sensor.system_solax_developer_mppttotal_input_power_device_h34t10h7309001",
-      battery_soc_entity: "sensor.system_solax_developer_battery_soc_device_tp30ah806ad132",
+      title: cfg.title || "Miele Kitchen & Laundry Hub",
+      pv_power_entity:
+        cfg.pv_power_entity !== undefined
+          ? cfg.pv_power_entity
+          : "sensor.system_solax_developer_mppttotal_input_power_device_h34t10h7309001",
+      battery_soc_entity:
+        cfg.battery_soc_entity !== undefined
+          ? cfg.battery_soc_entity
+          : "sensor.system_solax_developer_battery_soc_device_tp30ah806ad132",
       dishwasher: {
         state: "sensor.dishwasher",
         power: "switch.dishwasher_power",
@@ -5587,6 +5613,7 @@ class AuroraMieleHubCard extends HTMLElement {
         problem: "binary_sensor.dishwasher_problem",
         program: "sensor.dishwasher_program",
         phase: "sensor.dishwasher_program_phase",
+        elapsed: "sensor.dishwasher_elapsed_time",
         remaining: "sensor.dishwasher_remaining_time",
         finish: "sensor.dishwasher_finish",
         energy: "sensor.dishwasher_energy_consumption",
@@ -5594,6 +5621,7 @@ class AuroraMieleHubCard extends HTMLElement {
         powerdisk: "sensor.dishwasher_powerdisk_level",
         rinse_aid: "sensor.dishwasher_rinse_aid_level",
         salt: "sensor.dishwasher_salt_level",
+        ...(cfg.dishwasher || {}),
       },
       washer: {
         state: "sensor.washing_machine",
@@ -5605,10 +5633,12 @@ class AuroraMieleHubCard extends HTMLElement {
         phase: "sensor.washing_machine_program_phase",
         target_temp: "sensor.washing_machine_temperatura_docelowa",
         spin: "sensor.washing_machine_spin_speed",
+        elapsed: "sensor.washing_machine_elapsed_time",
         remaining: "sensor.washing_machine_remaining_time",
         finish: "sensor.washing_machine_finish",
         twindos_1: "sensor.washing_machine_twindos_1_level",
         twindos_2: "sensor.washing_machine_twindos_2_level",
+        ...(cfg.washer || {}),
       },
       oven: {
         state: "sensor.steam_oven_combi",
@@ -5620,8 +5650,11 @@ class AuroraMieleHubCard extends HTMLElement {
         program: "sensor.steam_oven_combi_program",
         temp: "sensor.steam_oven_combi_temperatura",
         target_temp: "sensor.steam_oven_combi_temperatura_docelowa",
+        elapsed: "sensor.steam_oven_combi_elapsed_time",
         remaining: "sensor.steam_oven_combi_remaining_time",
+        finish: "sensor.steam_oven_combi_finish",
         descaling: "sensor.steam_oven_combi_descaling_cycles",
+        ...(cfg.oven || {}),
       },
       cooking: {
         hob_state: "sensor.hob",
@@ -5638,6 +5671,7 @@ class AuroraMieleHubCard extends HTMLElement {
         hood_fan: "fan.hood_fan",
         hood_light: "light.hood_light",
         hood_ambient: "light.hood_ambient_light",
+        ...(cfg.cooking || {}),
       },
       fridge: {
         temp: "sensor.chlodziarka_1",
@@ -5646,8 +5680,8 @@ class AuroraMieleHubCard extends HTMLElement {
         supercool: "switch.chlodziarka_1_supercool",
         party: "switch.chlodziarka_1_partymode",
         night: "switch.chlodziarka_1_nightmode",
+        ...(cfg.fridge || {}),
       },
-      ...config,
     };
     this._lastSig = "";
     this._render();
@@ -5663,7 +5697,7 @@ class AuroraMieleHubCard extends HTMLElement {
   }
 
   getCardSize() {
-    return 10;
+    return 11;
   }
 
   _allTrackedEntities() {
@@ -5710,12 +5744,20 @@ class AuroraMieleHubCard extends HTMLElement {
     `;
   }
 
+  _ribbonHtml(running, pct) {
+    if (!running) return "";
+    if (pct !== null) {
+      return `<div class="prog-ribbon"><div class="prog-ribbon-fill" style="width:${pct}%;"></div></div>`;
+    }
+    return `<div class="prog-ribbon"><div class="prog-ribbon-indet"></div></div>`;
+  }
+
   _render() {
     if (!this._config) return;
     const h = this._hass;
     const c = this._config;
 
-    // Dishwasher
+    // 1. Dishwasher
     const dCfg = c.dishwasher;
     const dRaw = strState(h, dCfg.state, "off");
     const dRun = auroraMieleActive(dRaw);
@@ -5725,13 +5767,14 @@ class AuroraMieleHubCard extends HTMLElement {
     const dPhase = auroraMieleStatePL(strState(h, dCfg.phase, "—"));
     const dRem = strState(h, dCfg.remaining, "—");
     const dFin = strState(h, dCfg.finish, "—");
+    const dPct = dRun ? auroraMieleProgress(strState(h, dCfg.elapsed, ""), dRem) : null;
     const dKwh = strState(h, dCfg.energy, "—");
     const dWat = strState(h, dCfg.water, "—");
     const dDisk = numState(h, dCfg.powerdisk, null);
     const dRinse = numState(h, dCfg.rinse_aid, null);
     const dSalt = numState(h, dCfg.salt, null);
 
-    // Washer
+    // 2. Washer
     const wCfg = c.washer;
     const wRaw = strState(h, wCfg.state, "off");
     const wRun = auroraMieleActive(wRaw);
@@ -5743,10 +5786,13 @@ class AuroraMieleHubCard extends HTMLElement {
     const wSpin = strState(h, wCfg.spin, "—");
     const wRem = strState(h, wCfg.remaining, "—");
     const wFin = strState(h, wCfg.finish, "—");
+    const wPct = wRun ? auroraMieleProgress(strState(h, wCfg.elapsed, ""), wRem) : null;
     const wT1 = numState(h, wCfg.twindos_1, null);
     const wT2 = numState(h, wCfg.twindos_2, null);
+    const wLed1 = wT1 !== null && wT1 <= 15 ? "#f43f5e" : wT1 !== null && wT1 < 40 ? "#fbbf24" : "#38bdf8";
+    const wLed2 = wT2 !== null && wT2 <= 15 ? "#f43f5e" : wT2 !== null && wT2 < 40 ? "#fbbf24" : "#38bdf8";
 
-    // Steam Oven
+    // 3. Steam Oven Combi
     const oCfg = c.oven;
     const oRaw = strState(h, oCfg.state, "off");
     const oRun = auroraMieleActive(oRaw);
@@ -5756,20 +5802,23 @@ class AuroraMieleHubCard extends HTMLElement {
     const oTemp = numState(h, oCfg.temp, null);
     const oTarget = numState(h, oCfg.target_temp, null);
     const oRem = strState(h, oCfg.remaining, "—");
+    const oFin = strState(h, oCfg.finish, "—");
+    const oPct = oRun ? auroraMieleProgress(strState(h, oCfg.elapsed, ""), oRem) : null;
     const oDesc = numState(h, oCfg.descaling, 0);
 
-    // Cooking: Hob + Hood
+    // 4. Cooking: Hob + Hood
     const kCfg = c.cooking;
     const plates = (kCfg.plates || []).map((eid) => ({
       entity: eid,
       step: auroraHobStep(strState(h, eid, "0")),
     }));
-    const anyPlate = plates.some((p) => p.step !== 0);
+    const activePlates = plates.filter((p) => p.step !== 0).length;
     const hoodFanOn = h?.states?.[kCfg.hood_fan]?.state === "on";
     const hoodLightOn = h?.states?.[kCfg.hood_light]?.state === "on";
     const hoodAmbOn = h?.states?.[kCfg.hood_ambient]?.state === "on";
+    const cookingActive = activePlates > 0 || hoodFanOn;
 
-    // Fridge
+    // 5. Fridge BioFresh HydroBreeze
     const fCfg = c.fridge;
     const fTemp = numState(h, fCfg.temp, null);
     const fSet = numState(h, fCfg.setpoint, 6);
@@ -5782,6 +5831,7 @@ class AuroraMieleHubCard extends HTMLElement {
     const fSuper = boolState(h, fCfg.supercool);
     const fParty = boolState(h, fCfg.party);
     const fNight = boolState(h, fCfg.night);
+    const fMistOn = fSuper || (fHydroVal && !["off", "unknown", "unavailable", "—"].includes(String(fHydroVal).toLowerCase()));
 
     // Alerts & PV Advisor
     const alerts = [];
@@ -5799,80 +5849,173 @@ class AuroraMieleHubCard extends HTMLElement {
         ? `<span class="pill ${pvGood ? "ok" : ""}">☀️ PV: ${pvW !== null ? `${(pvW / 1000).toFixed(1)} kW` : "—"}${soc !== null ? ` · Bat ${Math.round(soc)}%` : ""}${pvGood ? " · Dobry start" : ""}</span>`
         : "";
 
+    const activeCount = [dRun, wRun, oRun, cookingActive, fSuper].filter(Boolean).length;
+
     this.shadowRoot.innerHTML = `
       <style>
         :host { display: block; font-family: var(--paper-font-body1_-_font-family, Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif); color: #f1f5f9; }
         * { box-sizing: border-box; }
+
         .wrap {
           background:
-            radial-gradient(ellipse 80% 45% at 12% 0%, rgba(56, 189, 248, 0.12), transparent 58%),
-            radial-gradient(ellipse 75% 45% at 88% 0%, rgba(249, 115, 22, 0.11), transparent 55%),
+            radial-gradient(ellipse 85% 45% at 12% -5%, rgba(14, 165, 233, 0.14), transparent 60%),
+            radial-gradient(ellipse 75% 45% at 88% 0%, rgba(249, 115, 22, 0.14), transparent 55%),
+            radial-gradient(ellipse 65% 50% at 50% 108%, rgba(129, 140, 248, 0.12), transparent 60%),
             linear-gradient(180deg, #060a15 0%, #040710 100%);
           border: 1px solid rgba(148, 163, 184, 0.16);
           border-radius: 22px; padding: 18px;
-          box-shadow: 0 20px 50px rgba(0,0,0,0.48), inset 0 1px 0 rgba(255,255,255,0.06);
+          box-shadow: 0 22px 55px rgba(0,0,0,0.52), inset 0 1px 0 rgba(255,255,255,0.06);
         }
+
         .header {
           display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
-          padding-bottom: 14px; border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+          padding-bottom: 15px; border-bottom: 1px solid rgba(148, 163, 184, 0.14);
         }
-        .brand { display: flex; align-items: center; gap: 12px; }
+        .brand { display: flex; align-items: center; gap: 13px; }
         .brand-logo {
-          width: 48px; height: 42px; border-radius: 13px; display: flex; align-items: center; justify-content: center;
-          background: linear-gradient(135deg, rgba(225, 29, 72, 0.25), rgba(15, 23, 42, 0.9), rgba(56, 189, 248, 0.18));
-          border: 1px solid rgba(244, 63, 94, 0.4); font-weight: 900; font-size: 13px; letter-spacing: -0.03em; color: #fda4af;
+          width: 48px; height: 46px; border-radius: 15px; display: flex; align-items: center; justify-content: center;
+          background: linear-gradient(135deg, rgba(225, 29, 72, 0.30), rgba(15, 23, 42, 0.94), rgba(56, 189, 248, 0.22));
+          border: 1px solid rgba(244, 63, 94, 0.45);
+          box-shadow: 0 0 20px rgba(244, 63, 94, 0.20);
+          font-weight: 900; font-size: 13px; letter-spacing: -0.03em; color: #fecdd3;
         }
-        .title { font-size: 18px; font-weight: 700; color: #f8fafc; line-height: 1.2; }
+        .title { font-size: 19px; font-weight: 700; color: #f8fafc; line-height: 1.2; }
         .subtitle { font-size: 12px; color: #94a3b8; margin-top: 2px; }
         .row-flex { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 
         .pill {
-          font-size: 12px; font-weight: 600; padding: 6px 10px; border-radius: 10px;
-          border: 1px solid rgba(148, 163, 184, 0.2); background: rgba(24, 34, 58, 0.8); color: #cbd5e1;
+          font-size: 12px; font-weight: 600; padding: 6px 11px; border-radius: 10px;
+          border: 1px solid rgba(148, 163, 184, 0.22); background: rgba(24, 34, 58, 0.82); color: #cbd5e1;
           cursor: pointer; transition: all 0.15s ease; display: inline-flex; align-items: center; gap: 5px;
         }
-        .pill:hover { border-color: rgba(56, 189, 248, 0.55); color: #fff; }
-        .pill.on { background: rgba(56, 189, 248, 0.2); border-color: #38bdf8; color: #e0f2fe; }
-        .pill.amber { background: rgba(251, 191, 36, 0.2); border-color: #fbbf24; color: #fde68a; }
+        .pill:hover { border-color: rgba(56, 189, 248, 0.6); color: #fff; }
+        .pill.on { background: rgba(56, 189, 248, 0.22); border-color: #38bdf8; color: #e0f2fe; }
+        .pill.amber { background: rgba(251, 191, 36, 0.20); border-color: #fbbf24; color: #fde68a; }
         .pill.danger { background: rgba(244, 63, 94, 0.16); border-color: rgba(244, 63, 94, 0.55); color: #fda4af; }
         .pill.ok { background: rgba(16, 185, 129, 0.16); border-color: rgba(52, 211, 153, 0.5); color: #6ee7b7; }
         .pill.sm { padding: 4px 8px; font-size: 11px; }
 
-        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 14px; margin-top: 16px; }
-        .card {
-          position: relative; background: rgba(11, 17, 33, 0.88); border-radius: 19px;
-          border: 1px solid rgba(148, 163, 184, 0.14); padding: 15px;
-          display: flex; flex-direction: column; gap: 13px; overflow: hidden; transition: all 0.2s ease;
-        }
-        .card.active {
-          border-color: var(--ac-border, rgba(56, 189, 248, 0.55));
-          box-shadow: 0 12px 32px rgba(0,0,0,0.42), 0 0 24px var(--ac-glow, rgba(56,189,248,0.18));
-        }
-        .card.active::before {
-          content: ""; position: absolute; top: 0; left: 0; right: 0; height: 3px;
-          background: linear-gradient(90deg, transparent, var(--ac-color, #38bdf8), transparent);
-        }
-        .card.warn { border-color: rgba(244, 63, 94, 0.48); }
-        .card.span2 { grid-column: span 2; }
-        @media (max-width: 760px) { .card.span2 { grid-column: span 1; } }
+        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 16px; margin-top: 16px; }
 
-        .c-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
-        .c-left { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
-        .c-svg { flex-shrink: 0; cursor: pointer; }
-        .c-name { font-size: 15px; font-weight: 700; color: #f8fafc; cursor: pointer; }
+        /* STANDBY vs RUNNING DRAMATIC CONTRAST */
+        .app-card {
+          position: relative;
+          background: rgba(9, 14, 27, 0.82);
+          border-radius: 22px;
+          border: 1px solid rgba(148, 163, 184, 0.12);
+          padding: 17px;
+          overflow: hidden;
+          transition: transform 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease, opacity 0.25s ease;
+          display: flex; flex-direction: column; gap: 14px;
+        }
+        .app-card.is-idle { opacity: 0.86; }
+        .app-card.is-idle:hover { opacity: 1; border-color: rgba(148, 163, 184, 0.28); }
+        .app-card.warn { border-color: rgba(244, 63, 94, 0.48); }
+
+        .app-card.is-running {
+          opacity: 1;
+          background: linear-gradient(165deg, rgba(17, 26, 48, 0.96) 0%, rgba(9, 15, 30, 0.96) 100%);
+          border: 1.5px solid var(--ac-border, rgba(56, 189, 248, 0.78));
+          box-shadow:
+            0 18px 46px rgba(0, 0, 0, 0.56),
+            0 0 34px var(--ac-glow, rgba(56, 189, 248, 0.28)),
+            inset 0 1px 0 rgba(255, 255, 255, 0.10);
+          animation: cardBreathe 3.2s ease-in-out infinite;
+        }
+        .app-card.is-running::before {
+          content: ""; position: absolute; inset: 0; pointer-events: none;
+          background: radial-gradient(circle 195px at 78px 90px, var(--ac-halo, rgba(56, 189, 248, 0.24)), transparent 72%);
+        }
+        @keyframes cardBreathe {
+          0%, 100% { box-shadow: 0 18px 46px rgba(0,0,0,0.56), 0 0 24px var(--ac-glow, rgba(56,189,248,0.22)); }
+          50% { box-shadow: 0 20px 52px rgba(0,0,0,0.6), 0 0 42px var(--ac-glow-hi, rgba(56,189,248,0.44)); }
+        }
+        .app-card.span2 { grid-column: span 2; }
+        @media (max-width: 780px) { .app-card.span2 { grid-column: span 1; } }
+
+        /* Top 4px cycle progress ribbon */
+        .prog-ribbon {
+          position: absolute; top: 0; left: 0; right: 0; height: 4px;
+          background: rgba(15, 23, 42, 0.85); overflow: hidden;
+        }
+        .prog-ribbon-fill {
+          height: 100%;
+          background: linear-gradient(90deg, var(--ac-dim, #0284c7), var(--ac-color, #38bdf8), #ffffff);
+          box-shadow: 0 0 14px var(--ac-color, #38bdf8);
+          transition: width 0.4s ease;
+        }
+        .prog-ribbon-indet {
+          height: 100%; width: 45%;
+          background: linear-gradient(90deg, transparent, var(--ac-color, #38bdf8), #ffffff, transparent);
+          box-shadow: 0 0 14px var(--ac-color, #38bdf8);
+          animation: ribbonSlide 2.4s ease-in-out infinite;
+        }
+        @keyframes ribbonSlide {
+          0% { transform: translateX(-100%); }
+          100% { transform: translateX(320%); }
+        }
+
+        .c-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; position: relative; z-index: 1; }
+        .c-name { font-size: 16px; font-weight: 700; color: #f8fafc; cursor: pointer; line-height: 1.25; }
         .c-name:hover { color: #7dd3fc; }
         .c-sub { font-size: 12px; color: #94a3b8; margin-top: 2px; }
-        .badge {
-          display: inline-block; margin-top: 6px; padding: 2px 8px; border-radius: 7px; font-size: 11px; font-weight: 700;
-          border: 1px solid rgba(148, 163, 184, 0.24); background: rgba(30, 41, 59, 0.8); color: #cbd5e1;
-        }
-        .badge.sky { background: rgba(56, 189, 248, 0.2); color: #7dd3fc; border-color: rgba(56, 189, 248, 0.45); }
-        .badge.ind { background: rgba(129, 140, 248, 0.2); color: #c7d2fe; border-color: rgba(129, 140, 248, 0.45); }
-        .badge.org { background: rgba(249, 115, 22, 0.2); color: #fdba74; border-color: rgba(249, 115, 22, 0.5); }
-        .badge.ok { background: rgba(16, 185, 129, 0.16); color: #6ee7b7; border-color: rgba(52, 211, 153, 0.4); }
 
-        .meters { display: flex; flex-direction: column; gap: 9px; padding-top: 10px; border-top: 1px solid rgba(148, 163, 184, 0.12); }
-        .m-row { display: flex; flex-direction: column; gap: 4px; cursor: pointer; }
+        /* Live beacon & Idle pill */
+        .live-pill {
+          display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;
+          font-size: 11px; font-weight: 800; letter-spacing: 0.04em; white-space: nowrap;
+          background: var(--ac-badge-bg, rgba(56, 189, 248, 0.24));
+          border: 1px solid var(--ac-color, #38bdf8); color: #ffffff;
+          box-shadow: 0 0 14px var(--ac-glow, rgba(56, 189, 248, 0.4));
+        }
+        .live-dot {
+          width: 7px; height: 7px; border-radius: 50%; background: #ffffff; box-shadow: 0 0 8px #ffffff;
+          animation: dotPulse 1.2s ease-in-out infinite;
+        }
+        @keyframes dotPulse {
+          0%, 100% { transform: scale(1); opacity: 1; }
+          50% { transform: scale(1.45); opacity: 0.55; }
+        }
+        .idle-pill {
+          display: inline-flex; align-items: center; padding: 4px 10px; border-radius: 999px;
+          font-size: 11px; font-weight: 700; white-space: nowrap;
+          background: rgba(30, 41, 59, 0.72); border: 1px solid rgba(148, 163, 184, 0.2); color: #94a3b8;
+        }
+
+        /* Elevated 2.5D Hardware Stage */
+        .c-body { display: flex; align-items: center; gap: 15px; position: relative; z-index: 1; }
+        @media (max-width: 420px) { .c-body { flex-direction: column; align-items: stretch; } }
+        .hw-stage {
+          width: 112px; height: 116px; border-radius: 18px;
+          display: flex; align-items: center; justify-content: center;
+          background: radial-gradient(circle at 50% 45%, rgba(30, 41, 59, 0.55), rgba(4, 7, 16, 0.92));
+          border: 1px solid rgba(148, 163, 184, 0.16);
+          flex-shrink: 0; position: relative; z-index: 1; cursor: pointer;
+          transition: all 0.25s ease;
+        }
+        .app-card.is-running .hw-stage {
+          background: radial-gradient(circle at 50% 50%, var(--ac-stage, rgba(56, 189, 248, 0.26)), rgba(4, 7, 16, 0.92) 78%);
+          border-color: var(--ac-border, rgba(56, 189, 248, 0.65));
+          box-shadow: 0 0 24px var(--ac-glow, rgba(56, 189, 248, 0.3)), inset 0 0 16px var(--ac-glow, rgba(56, 189, 248, 0.16));
+        }
+
+        .c-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+
+        .status-box {
+          padding: 10px 12px; border-radius: 13px;
+          background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(148, 163, 184, 0.14);
+          font-size: 12px; color: #94a3b8; cursor: pointer;
+        }
+        .status-box.live {
+          background: var(--ac-box-bg, rgba(56, 189, 248, 0.14));
+          border-color: var(--ac-border, rgba(56, 189, 248, 0.4));
+        }
+        .sb-lbl { font-size: 11px; font-weight: 600; color: var(--ac-color, #7dd3fc); }
+        .sb-big { font-size: 20px; font-weight: 900; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #ffffff; line-height: 1.2; margin-top: 2px; }
+        .sb-sub { font-size: 11px; color: #cbd5e1; margin-top: 2px; }
+
+        .meters { display: flex; flex-direction: column; gap: 7px; }
+        .m-row { display: flex; flex-direction: column; gap: 3px; cursor: pointer; }
         .m-head { display: flex; justify-content: space-between; font-size: 12px; }
         .m-lbl { color: #cbd5e1; font-weight: 500; }
         .m-val { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; color: #f1f5f9; }
@@ -5880,48 +6023,64 @@ class AuroraMieleHubCard extends HTMLElement {
         .m-track { height: 7px; border-radius: 999px; background: rgba(30, 41, 59, 0.92); overflow: hidden; }
         .m-fill { height: 100%; border-radius: 999px; transition: width 0.3s ease; }
 
-        .foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: #94a3b8; padding-top: 4px; }
+        .foot {
+          display: flex; align-items: center; justify-content: space-between; gap: 8px;
+          font-size: 12px; color: #94a3b8; padding-top: 8px; border-top: 1px solid rgba(148, 163, 184, 0.10);
+          position: relative; z-index: 1;
+        }
         .door-open { color: #fcd34d; font-weight: 600; }
 
-        .kpi-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding-top: 10px; border-top: 1px solid rgba(148, 163, 184, 0.12); }
-        .kpi-box { padding: 10px; border-radius: 12px; background: rgba(15, 23, 42, 0.78); border: 1px solid rgba(148, 163, 184, 0.12); cursor: pointer; }
-        .kpi-lbl { font-size: 11px; color: #94a3b8; }
-        .kpi-val { font-size: 15px; font-weight: 700; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #f8fafc; margin-top: 3px; }
-
+        /* 6-zone induction cooktop */
         .hob-glass {
-          display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; padding: 12px;
-          border-radius: 15px; background: #04070e; border: 1px solid rgba(148, 163, 184, 0.16);
+          display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; padding: 14px;
+          border-radius: 16px; background: #03050c; border: 1px solid rgba(148, 163, 184, 0.16);
+          position: relative; z-index: 1;
         }
-        @media (max-width: 600px) { .hob-glass { grid-template-columns: repeat(3, 1fr); } }
+        @media (max-width: 640px) { .hob-glass { grid-template-columns: repeat(3, 1fr); } }
         .hob-zone {
-          display: flex; flex-direction: column; align-items: center; padding: 8px 4px; border-radius: 12px;
-          border: 1px solid rgba(148, 163, 184, 0.14); background: rgba(15, 23, 42, 0.65); cursor: pointer;
+          display: flex; flex-direction: column; align-items: center; justify-content: center;
+          padding: 9px 6px; border-radius: 13px; cursor: pointer; transition: all 0.2s ease;
+          border: 1px solid rgba(148, 163, 184, 0.14); background: rgba(15, 23, 42, 0.5);
         }
         .hob-zone.hot {
-          border-color: rgba(244, 63, 94, 0.65); background: rgba(244, 63, 94, 0.14);
-          box-shadow: 0 0 18px rgba(244, 63, 94, 0.25);
+          border-color: rgba(244, 63, 94, 0.75); background: rgba(244, 63, 94, 0.14);
+          box-shadow: 0 0 24px rgba(244, 63, 94, 0.35);
         }
-        .hob-ring {
-          width: 40px; height: 40px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
-          border: 2px solid #334155; font-family: monospace; font-weight: 700; font-size: 14px; color: #64748b;
-        }
-        .hob-zone.hot .hob-ring { border-color: #fb7185; color: #ffe4e6; background: rgba(244, 63, 94, 0.22); }
-        .hob-lbl { font-size: 11px; color: #94a3b8; margin-top: 5px; }
+        .hob-lbl { font-size: 11px; font-weight: 600; color: #64748b; margin-top: 3px; }
+        .hob-zone.hot .hob-lbl { color: #fecdd3; }
 
-        .fridge-big { font-size: 26px; font-weight: 900; font-family: monospace; color: #67e8f9; line-height: 1; }
+        /* Fridge controls */
+        .fridge-big { font-size: 24px; font-weight: 900; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #67e8f9; line-height: 1; }
         .set-row {
-          display: flex; align-items: center; justify-content: space-between; padding: 9px 11px;
+          display: flex; align-items: center; justify-content: space-between; padding: 8px 10px;
           border-radius: 12px; background: rgba(15, 23, 42, 0.8); border: 1px solid rgba(148, 163, 184, 0.14);
         }
         .sel-box {
-          background: rgba(15, 23, 42, 0.92); border: 1px solid rgba(34, 211, 238, 0.45);
+          background: rgba(15, 23, 42, 0.94); border: 1px solid rgba(34, 211, 238, 0.45);
           color: #67e8f9; border-radius: 8px; padding: 4px 8px; font-size: 12px; font-weight: 700; cursor: pointer;
         }
 
-        @keyframes spinDrum { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
-        .drum-spin { animation: spinDrum 1.6s linear infinite; transform-origin: 0px 0px; }
-        @keyframes wavePulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 0.95; } }
-        .water-pulse { animation: wavePulse 1.8s ease-in-out infinite; }
+        /* Zero-wobble axial animations */
+        @keyframes spinFast { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+        @keyframes spinSlow { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+        .spin-drum { animation: spinFast 1.3s linear infinite; transform-origin: 0px 0px; }
+        .spin-spray { animation: spinSlow 2.0s linear infinite; transform-origin: 0px 0px; }
+        .spin-oven-fan { animation: spinFast 1.1s linear infinite; transform-origin: 0px 0px; }
+
+        @keyframes riseFade {
+          0% { transform: translateY(6px); opacity: 0; }
+          40% { opacity: 0.95; }
+          100% { transform: translateY(-10px); opacity: 0; }
+        }
+        .rise-1 { animation: riseFade 1.8s ease-out infinite; }
+        .rise-2 { animation: riseFade 1.8s ease-out 0.6s infinite; }
+        .rise-3 { animation: riseFade 1.8s ease-out 1.2s infinite; }
+
+        @keyframes heatPulse {
+          0%, 100% { opacity: 0.55; transform: scale(0.97); }
+          50% { opacity: 1; transform: scale(1.03); }
+        }
+        .coil-hot { animation: heatPulse 1.5s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
       </style>
 
       <div class="wrap">
@@ -5930,7 +6089,7 @@ class AuroraMieleHubCard extends HTMLElement {
             <div class="brand-logo">Miele</div>
             <div>
               <div class="title">${this._esc(c.title)}</div>
-              <div class="subtitle">Zmywarka AutoDos · Pralka TwinDos · Piekarnik Parowy · Płyta + Okap · Chłodziarka</div>
+              <div class="subtitle">${activeCount > 0 ? `Aktywne urządzenia: ${activeCount} · ` : "Wszystkie urządzenia w spoczynku · "}Zmywarka · Pralka · Piekarnik · Płyta + Okap · Chłodziarka</div>
             </div>
           </div>
           <div class="row-flex">
@@ -5940,35 +6099,71 @@ class AuroraMieleHubCard extends HTMLElement {
         </div>
 
         <div class="grid">
-          <!-- 1. ZMYWARKA -->
-          <div class="card ${dRun ? "active" : dSalt !== null && dSalt <= 15 ? "warn" : ""}" style="--ac-color:#38bdf8;--ac-border:rgba(56,189,248,0.55);--ac-glow:rgba(56,189,248,0.18);">
-            <div class="c-top">
-              <div class="c-left">
-                <svg class="c-svg" width="54" height="60" viewBox="0 0 56 62" data-more-info="${this._esc(dCfg.state)}">
-                  <defs><linearGradient id="mSteel" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#334155"/><stop offset="100%" stop-color="#0f172a"/></linearGradient></defs>
-                  <rect x="4" y="3" width="48" height="56" rx="7" fill="url(#mSteel)" stroke="${dRun ? "#38bdf8" : "#475569"}" stroke-width="1.6"/>
-                  <rect x="8" y="7" width="40" height="9" rx="2.5" fill="#020617"/>
-                  <rect x="13" y="10.5" width="16" height="2" rx="1" fill="${dRun ? "#38bdf8" : "#64748b"}"/>
-                  <circle cx="42" cy="11.5" r="2" fill="${dRun ? "#34d399" : "#475569"}"/>
-                  <rect x="10" y="20" width="36" height="33" rx="3" fill="#090f1e" stroke="#1e293b"/>
-                  ${dRun ? `<path d="M13 38 Q20 33 28 38 T43 38" fill="none" stroke="#38bdf8" stroke-width="2.2" class="water-pulse"/><path d="M13 44 Q20 39 28 44 T43 44" fill="none" stroke="#7dd3fc" stroke-width="1.8" class="water-pulse"/>` : `<line x1="15" y1="30" x2="41" y2="30" stroke="#334155" stroke-width="1.5" stroke-dasharray="3 3"/><line x1="15" y1="42" x2="41" y2="42" stroke="#334155" stroke-width="1.5" stroke-dasharray="3 3"/>`}
+          <!-- 1. ZMYWARKA AUTODOS -->
+          <div class="app-card ${dRun ? "is-running" : "is-idle"} ${!dRun && dSalt !== null && dSalt <= 15 ? "warn" : ""}" style="--ac-color:#38bdf8;--ac-dim:#0284c7;--ac-border:rgba(56,189,248,0.75);--ac-glow:rgba(56,189,248,0.28);--ac-glow-hi:rgba(56,189,248,0.46);--ac-halo:rgba(56,189,248,0.22);--ac-stage:rgba(14,165,233,0.28);--ac-badge-bg:rgba(14,165,233,0.28);--ac-box-bg:rgba(14,165,233,0.14);">
+            ${this._ribbonHtml(dRun, dPct)}
+
+            <div class="c-head">
+              <div>
+                <div class="c-name" data-more-info="${this._esc(dCfg.state)}">Zmywarka AutoDos</div>
+                <div class="c-sub">${dRun ? `${this._esc(dProg)}${dPhase !== "—" ? ` · ${this._esc(dPhase)}` : ""}` : `${this._esc(auroraMieleStatePL(dRaw))} · ${dDoor ? "Drzwi uchylone" : "Zamknięta"}`}</div>
+              </div>
+              <div class="row-flex" style="gap:5px;flex-wrap:nowrap;">
+                ${dRun ? `<span class="live-pill"><span class="live-dot"></span>PRACUJE${dPct !== null ? ` · ${dPct}%` : ""}</span>` : `<span class="idle-pill">STANDBY</span>`}
+                <button class="pill sm ${dRun ? "on" : ""}" data-toggle="${this._esc(dCfg.power)}" title="Zasilanie">⏻</button>
+              </div>
+            </div>
+
+            <div class="c-body">
+              <div class="hw-stage" data-more-info="${this._esc(dCfg.state)}">
+                <svg width="94" height="100" viewBox="0 0 94 100">
+                  <defs>
+                    <linearGradient id="dwBody" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#334155"/><stop offset="100%" stop-color="#0b1120"/></linearGradient>
+                    <linearGradient id="dwWater" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#38bdf8" stop-opacity="0.45"/><stop offset="100%" stop-color="#0369a1" stop-opacity="0.12"/></linearGradient>
+                  </defs>
+                  <rect x="8" y="4" width="78" height="92" rx="10" fill="url(#dwBody)" stroke="${dRun ? "#38bdf8" : "#475569"}" stroke-width="2"/>
+                  <rect x="13" y="9" width="68" height="15" rx="4" fill="#020617"/>
+                  <rect x="20" y="15" width="26" height="3" rx="1.5" fill="${dRun ? "#38bdf8" : "#475569"}"/>
+                  <circle cx="68" cy="16.5" r="3" fill="${dRun ? "#34d399" : "#475569"}"/>
+                  <rect x="15" y="29" width="64" height="59" rx="6" fill="${dRun ? "url(#dwWater)" : "#070c18"}" stroke="${dRun ? "#38bdf8" : "#1e293b"}" stroke-width="1.4"/>
+                  <line x1="21" y1="45" x2="73" y2="45" stroke="${dRun ? "#7dd3fc" : "#334155"}" stroke-width="1.6"/>
+                  <line x1="21" y1="74" x2="73" y2="74" stroke="${dRun ? "#7dd3fc" : "#334155"}" stroke-width="1.6"/>
+                  <path d="M27 45 v-9 m8 9 v-10 m8 10 v-9 m14 9 v-11 m7 11 v-9" stroke="${dRun ? "#bae6fd" : "#334155"}" stroke-width="2" stroke-linecap="round"/>
+                  <g transform="translate(47, 59)">
+                    <g class="${dRun ? "spin-spray" : ""}">
+                      <line x1="-18" y1="0" x2="18" y2="0" stroke="${dRun ? "#e0f2fe" : "#475569"}" stroke-width="3" stroke-linecap="round"/>
+                      <circle r="3.5" fill="${dRun ? "#38bdf8" : "#64748b"}"/>
+                    </g>
+                  </g>
+                  ${dRun ? `
+                    <circle cx="30" cy="64" r="2.2" fill="#bae6fd" class="rise-1"/>
+                    <circle cx="52" cy="68" r="2.6" fill="#7dd3fc" class="rise-2"/>
+                    <circle cx="64" cy="62" r="2.0" fill="#e0f2fe" class="rise-3"/>
+                  ` : ""}
                 </svg>
-                <div>
-                  <div class="c-name" data-more-info="${this._esc(dCfg.state)}">Zmywarka AutoDos</div>
-                  <div class="c-sub">${this._esc(auroraMieleStatePL(dRaw))}${dRun && dProg !== "—" ? ` · ${this._esc(dProg)}` : ""}</div>
-                  <div class="row-flex" style="gap:5px;">
-                    <span class="badge ${dRun ? "sky" : ""}">${dRun ? `⏱ ${this._esc(dRem)}${dFin !== "—" ? ` (${this._esc(dFin)})` : ""}` : this._esc(dPhase)}</span>
-                    ${dMob ? `<span class="badge ok">MobileStart</span>` : ""}
+              </div>
+
+              <div class="c-info">
+                ${dRun ? `
+                  <div class="status-box live" data-more-info="${this._esc(dCfg.remaining)}">
+                    <div class="sb-lbl">Pozostały czas</div>
+                    <div class="sb-big">${this._esc(dRem)}</div>
+                    <div class="sb-sub">${dFin !== "—" ? `Koniec: <strong>${this._esc(dFin)}</strong> · ` : ""}${this._esc(dKwh)} · ${this._esc(dWat)}</div>
                   </div>
+                ` : `
+                  <div class="status-box" data-more-info="${this._esc(dCfg.state)}">
+                    <div>Gotowa do uruchomienia</div>
+                    <div style="color:${dMob ? "#6ee7b7" : "#94a3b8"};font-weight:600;margin-top:2px;">${dMob ? "● MobileStart aktywny" : "○ MobileStart wyłączony"}</div>
+                  </div>
+                `}
+                <div class="meters">
+                  ${this._meterBar("PowerDisk", dDisk, dCfg.powerdisk)}
+                  ${this._meterBar("Nabłyszczacz", dRinse, dCfg.rinse_aid)}
+                  ${this._meterBar("Sól regeneracyjna", dSalt, dCfg.salt)}
                 </div>
               </div>
-              <button class="pill sm ${dRun ? "on" : ""}" data-toggle="${this._esc(dCfg.power)}" title="Zasilanie">⏻</button>
             </div>
-            <div class="meters">
-              ${this._meterBar("PowerDisk (AutoDos)", dDisk, dCfg.powerdisk)}
-              ${this._meterBar("Nabłyszczacz", dRinse, dCfg.rinse_aid)}
-              ${this._meterBar("Sól regeneracyjna", dSalt, dCfg.salt)}
-            </div>
+
             <div class="foot">
               <span>⚡ ${this._esc(dKwh)} · 💧 ${this._esc(dWat)}</span>
               <span class="${dDoor ? "door-open" : ""}">${dDoor ? "🚪 Drzwi otwarte" : "🔒 Zamknięta"}</span>
@@ -5976,37 +6171,68 @@ class AuroraMieleHubCard extends HTMLElement {
           </div>
 
           <!-- 2. PRALKA TWINDOS -->
-          <div class="card ${wRun ? "active" : (wT1 !== null && wT1 <= 15) || (wT2 !== null && wT2 <= 15) ? "warn" : ""}" style="--ac-color:#818cf8;--ac-border:rgba(129,140,248,0.55);--ac-glow:rgba(129,140,248,0.18);">
-            <div class="c-top">
-              <div class="c-left">
-                <svg class="c-svg" width="54" height="60" viewBox="0 0 56 62" data-more-info="${this._esc(wCfg.state)}">
-                  <rect x="4" y="3" width="48" height="56" rx="7" fill="url(#mSteel)" stroke="${wRun ? "#818cf8" : "#475569"}" stroke-width="1.6"/>
-                  <rect x="8" y="7" width="40" height="9" rx="2.5" fill="#020617"/>
-                  <circle cx="42" cy="11.5" r="2" fill="${wRun ? "#34d399" : "#475569"}"/>
-                  <circle cx="28" cy="38" r="15" fill="#070c18" stroke="#64748b" stroke-width="2.4"/>
-                  <g transform="translate(28,38)">
-                    <g class="${wRun ? "drum-spin" : ""}">
-                      <circle r="10.5" fill="none" stroke="${wRun ? "#818cf8" : "#334155"}" stroke-width="1.5" stroke-dasharray="6 4"/>
-                      <line x1="-8" y1="0" x2="8" y2="0" stroke="${wRun ? "#c7d2fe" : "#334155"}" stroke-width="1.8" stroke-linecap="round"/>
-                      <line x1="0" y1="-8" x2="0" y2="8" stroke="${wRun ? "#c7d2fe" : "#334155"}" stroke-width="1.8" stroke-linecap="round"/>
+          <div class="app-card ${wRun ? "is-running" : "is-idle"} ${!wRun && ((wT1 !== null && wT1 <= 15) || (wT2 !== null && wT2 <= 15)) ? "warn" : ""}" style="--ac-color:#818cf8;--ac-dim:#4f46e5;--ac-border:rgba(129,140,248,0.78);--ac-glow:rgba(129,140,248,0.30);--ac-glow-hi:rgba(129,140,248,0.48);--ac-halo:rgba(129,140,248,0.24);--ac-stage:rgba(99,102,241,0.30);--ac-badge-bg:rgba(99,102,241,0.32);--ac-box-bg:rgba(99,102,241,0.16);">
+            ${this._ribbonHtml(wRun, wPct)}
+
+            <div class="c-head">
+              <div>
+                <div class="c-name" data-more-info="${this._esc(wCfg.state)}">Pralka TwinDos</div>
+                <div class="c-sub">${wRun ? `${this._esc(wProg)}${wPhase !== "—" ? ` · ${this._esc(wPhase)}` : ""}` : `${this._esc(auroraMieleStatePL(wRaw))} · ${wDoor ? "Drzwi uchylone" : "Zamknięta"}`}</div>
+              </div>
+              <div class="row-flex" style="gap:5px;flex-wrap:nowrap;">
+                ${wRun ? `<span class="live-pill"><span class="live-dot"></span>PRACUJE${wPct !== null ? ` · ${wPct}%` : ""}</span>` : `<span class="idle-pill">STANDBY</span>`}
+                <button class="pill sm ${wRun ? "on" : ""}" data-toggle="${this._esc(wCfg.power)}" title="Zasilanie">⏻</button>
+              </div>
+            </div>
+
+            <div class="c-body">
+              <div class="hw-stage" data-more-info="${this._esc(wCfg.state)}">
+                <svg width="94" height="100" viewBox="0 0 94 100">
+                  <defs>
+                    <linearGradient id="wmBody" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#334155"/><stop offset="100%" stop-color="#0b1120"/></linearGradient>
+                    <radialGradient id="wmDrum" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#1e1b4b"/><stop offset="100%" stop-color="#050814"/></radialGradient>
+                  </defs>
+                  <rect x="8" y="4" width="78" height="92" rx="10" fill="url(#wmBody)" stroke="${wRun ? "#818cf8" : "#475569"}" stroke-width="2"/>
+                  <rect x="13" y="9" width="68" height="15" rx="4" fill="#020617"/>
+                  <rect x="18" y="13" width="16" height="7" rx="2" fill="#1e293b"/>
+                  <circle cx="52" cy="16.5" r="4" fill="#1e293b" stroke="${wRun ? "#818cf8" : "#475569"}" stroke-width="1.5"/>
+                  <circle cx="71" cy="16.5" r="2.8" fill="${wRun ? "#34d399" : "#475569"}"/>
+                  <circle cx="47" cy="57" r="26" fill="#070c18" stroke="${wRun ? "#a5b4fc" : "#64748b"}" stroke-width="3.5"/>
+                  <circle cx="47" cy="57" r="21" fill="url(#wmDrum)"/>
+                  ${wRun ? `<path d="M27 61 Q37 54 47 61 T67 61 A21 21 0 0 1 27 61 Z" fill="#38bdf8" opacity="0.45"/>` : ""}
+                  <g transform="translate(47, 57)">
+                    <g class="${wRun ? "spin-drum" : ""}">
+                      <circle r="17" fill="none" stroke="${wRun ? "#818cf8" : "#334155"}" stroke-width="2" stroke-dasharray="9 5"/>
+                      <path d="M-15 0 L-7 0 M7 0 L15 0 M0 -15 L0 -7 M0 7 L0 15" stroke="${wRun ? "#e0e7ff" : "#475569"}" stroke-width="2.4" stroke-linecap="round"/>
+                      <circle r="3.5" fill="${wRun ? "#818cf8" : "#475569"}"/>
                     </g>
                   </g>
+                  <path d="M32 45 A19 19 0 0 1 56 41" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" opacity="0.28"/>
+                  <rect x="22" y="88" width="18" height="3" rx="1.5" fill="${wLed1}"/>
+                  <rect x="54" y="88" width="18" height="3" rx="1.5" fill="${wLed2}"/>
                 </svg>
-                <div>
-                  <div class="c-name" data-more-info="${this._esc(wCfg.state)}">Pralka TwinDos</div>
-                  <div class="c-sub">${this._esc(auroraMieleStatePL(wRaw))}${wRun && wProg !== "—" ? ` · ${this._esc(wProg)}` : ""}</div>
-                  <div class="row-flex" style="gap:5px;">
-                    <span class="badge ${wRun ? "ind" : ""}">${wRun ? `⏱ ${this._esc(wRem)}${wFin !== "—" ? ` (${this._esc(wFin)})` : ""}` : this._esc(wPhase)}</span>
-                    ${wRun && wTemp !== "—" ? `<span class="badge">${this._esc(wTemp)}°C · ${this._esc(wSpin)}</span>` : ""}
+              </div>
+
+              <div class="c-info">
+                ${wRun ? `
+                  <div class="status-box live" data-more-info="${this._esc(wCfg.remaining)}">
+                    <div class="sb-lbl">Pozostały czas</div>
+                    <div class="sb-big">${this._esc(wRem)}</div>
+                    <div class="sb-sub">${wFin !== "—" ? `Koniec: <strong>${this._esc(wFin)}</strong>` : ""}${wTemp !== "—" ? ` · ${this._esc(wTemp)}°C` : ""}${wSpin !== "—" ? ` · ${this._esc(wSpin)}` : ""}</div>
                   </div>
+                ` : `
+                  <div class="status-box" data-more-info="${this._esc(wCfg.state)}">
+                    <div>Gotowa do prania</div>
+                    <div style="color:${wDoor ? "#fcd34d" : "#6ee7b7"};font-weight:600;margin-top:2px;">${wDoor ? "🚪 Drzwi uchylone" : "● Zamknięta · gotowa"}</div>
+                  </div>
+                `}
+                <div class="meters">
+                  ${this._meterBar("TwinDos 1 (UltraPhase 1)", wT1, wCfg.twindos_1)}
+                  ${this._meterBar("TwinDos 2 (UltraPhase 2)", wT2, wCfg.twindos_2)}
                 </div>
               </div>
-              <button class="pill sm ${wRun ? "on" : ""}" data-toggle="${this._esc(wCfg.power)}" title="Zasilanie">⏻</button>
             </div>
-            <div class="meters">
-              ${this._meterBar("TwinDos 1 (UltraPhase 1)", wT1, wCfg.twindos_1)}
-              ${this._meterBar("TwinDos 2 (UltraPhase 2)", wT2, wCfg.twindos_2)}
-            </div>
+
             <div class="foot">
               <span>MobileStart: ${wMob ? "Aktywne" : "Wył."}</span>
               <span class="${wDoor ? "door-open" : ""}">${wDoor ? "🚪 Drzwi otwarte" : "🔒 Zamknięta"}</span>
@@ -6014,99 +6240,165 @@ class AuroraMieleHubCard extends HTMLElement {
           </div>
 
           <!-- 3. PIEKARNIK PAROWY COMBI -->
-          <div class="card ${oRun || oLight ? "active" : ""}" style="--ac-color:#f97316;--ac-border:rgba(249,115,22,0.58);--ac-glow:rgba(249,115,22,0.2);">
-            <div class="c-top">
-              <div class="c-left">
-                <svg class="c-svg" width="54" height="60" viewBox="0 0 56 62" data-more-info="${this._esc(oCfg.state)}">
-                  <rect x="4" y="3" width="48" height="56" rx="7" fill="#090d16" stroke="${oRun ? "#f97316" : "#475569"}" stroke-width="1.6"/>
-                  <rect x="8" y="7" width="40" height="8" rx="2" fill="#020617"/>
-                  <rect x="13" y="18" width="30" height="2" rx="1" fill="#94a3b8"/>
-                  <rect x="9" y="23" width="38" height="30" rx="4" fill="${oRun || oLight ? "#fb923c" : "#0f172a"}" fill-opacity="${oRun ? 0.35 : oLight ? 0.24 : 1}" stroke="${oRun ? "#fb923c" : "#334155"}" stroke-width="1.4"/>
-                  <line x1="13" y1="36" x2="43" y2="36" stroke="${oRun ? "#fed7aa" : "#334155"}" stroke-width="1.6"/>
-                  <line x1="13" y1="44" x2="43" y2="44" stroke="${oRun ? "#fed7aa" : "#334155"}" stroke-width="1.6"/>
-                </svg>
-                <div>
-                  <div class="c-name" data-more-info="${this._esc(oCfg.state)}">Piekarnik Parowy</div>
-                  <div class="c-sub">${this._esc(auroraMieleStatePL(oRaw))}${oRun && oProg !== "—" ? ` · ${this._esc(oProg)}` : ""}</div>
-                  <div class="row-flex" style="gap:5px;">
-                    <span class="badge ${oRun ? "org" : ""}">${oRun ? `🔥 ${oTemp !== null ? `${oTemp}°C` : ""}${oTarget !== null ? ` / ${oTarget}°C` : ""}` : "STANDBY"}</span>
-                    ${oRemote ? `<span class="badge ok">Remote</span>` : ""}
-                  </div>
-                </div>
+          <div class="app-card ${oRun || oLight ? "is-running" : "is-idle"}" style="--ac-color:#f97316;--ac-dim:#c2410c;--ac-border:rgba(249,115,22,0.80);--ac-glow:rgba(249,115,22,0.30);--ac-glow-hi:rgba(249,115,22,0.52);--ac-halo:rgba(249,115,22,0.26);--ac-stage:rgba(234,88,12,0.34);--ac-badge-bg:rgba(234,88,12,0.32);--ac-box-bg:rgba(234,88,12,0.16);">
+            ${this._ribbonHtml(oRun, oPct)}
+
+            <div class="c-head">
+              <div>
+                <div class="c-name" data-more-info="${this._esc(oCfg.state)}">Piekarnik Parowy Combi</div>
+                <div class="c-sub">${oRun ? this._esc(oProg) : `${this._esc(auroraMieleStatePL(oRaw))}${oRemote ? " · Remote OK" : ""}`}</div>
               </div>
-              <div class="row-flex" style="gap:4px;">
-                <button class="pill sm ${oLight ? "amber" : ""}" data-toggle="${this._esc(oCfg.light)}" title="Światło komory">💡</button>
+              <div class="row-flex" style="gap:5px;flex-wrap:nowrap;">
+                ${oRun ? `<span class="live-pill"><span class="live-dot"></span>${oTemp !== null ? `${Math.round(oTemp)}°C` : "PRACUJE"}</span>` : `<span class="idle-pill">STANDBY</span>`}
                 <button class="pill sm ${oRun ? "on" : ""}" data-toggle="${this._esc(oCfg.power)}" title="Zasilanie">⏻</button>
               </div>
             </div>
-            <div class="kpi-2">
-              <div class="kpi-box" data-more-info="${this._esc(oCfg.temp)}">
-                <div class="kpi-lbl">Temperatura / Czas</div>
-                <div class="kpi-val">${oTemp !== null ? `${oTemp}°C` : "—"}${oRun && oRem !== "—" ? ` · ${this._esc(oRem)}` : ""}</div>
+
+            <div class="c-body">
+              <div class="hw-stage" data-more-info="${this._esc(oCfg.state)}">
+                <svg width="94" height="100" viewBox="0 0 94 100">
+                  <defs>
+                    <radialGradient id="ovenFire" cx="50%" cy="55%" r="55%">
+                      <stop offset="0%" stop-color="#fde047" stop-opacity="0.72"/>
+                      <stop offset="55%" stop-color="#f97316" stop-opacity="0.48"/>
+                      <stop offset="100%" stop-color="#7c2d12" stop-opacity="0.2"/>
+                    </radialGradient>
+                  </defs>
+                  <rect x="8" y="4" width="78" height="92" rx="10" fill="#090d16" stroke="${oRun ? "#fb923c" : "#475569"}" stroke-width="2"/>
+                  <rect x="13" y="9" width="68" height="13" rx="3" fill="#020617"/>
+                  <rect x="33" y="14" width="28" height="3" rx="1.5" fill="${oRun ? "#fb923c" : "#475569"}"/>
+                  <rect x="20" y="26" width="54" height="4" rx="2" fill="#cbd5e1"/>
+                  <rect x="15" y="34" width="64" height="53" rx="6" fill="${oRun || oLight ? "url(#ovenFire)" : "#050811"}" stroke="${oRun ? "#fdba74" : "#1e293b"}" stroke-width="1.5"/>
+                  <g transform="translate(47, 56)">
+                    <g class="${oRun ? "spin-oven-fan" : ""}">
+                      <circle r="11" fill="none" stroke="${oRun ? "#fed7aa" : "#1e293b"}" stroke-width="1.4" stroke-dasharray="5 3"/>
+                      <line x1="-8" y1="0" x2="8" y2="0" stroke="${oRun ? "#fef08a" : "#334155"}" stroke-width="2" stroke-linecap="round"/>
+                      <line x1="0" y1="-8" x2="0" y2="8" stroke="${oRun ? "#fef08a" : "#334155"}" stroke-width="2" stroke-linecap="round"/>
+                    </g>
+                  </g>
+                  <line x1="20" y1="62" x2="74" y2="62" stroke="${oRun ? "#ffedd5" : "#334155"}" stroke-width="2"/>
+                  <line x1="20" y1="75" x2="74" y2="75" stroke="${oRun ? "#ffedd5" : "#334155"}" stroke-width="2"/>
+                  ${oRun ? `
+                    <path d="M30 72 Q27 65 30 58" fill="none" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round" class="rise-1"/>
+                    <path d="M62 72 Q65 65 62 58" fill="none" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round" class="rise-2"/>
+                  ` : ""}
+                </svg>
               </div>
-              <div class="kpi-box" data-more-info="${this._esc(oCfg.descaling)}">
-                <div class="kpi-lbl">Odkamienianie</div>
-                <div class="kpi-val" style="color:#6ee7b7;">${oDesc !== null ? `${Math.round(oDesc)} cykli` : "—"}</div>
+
+              <div class="c-info">
+                ${oRun ? `
+                  <div class="status-box live" data-more-info="${this._esc(oCfg.temp)}">
+                    <div class="sb-lbl">Nagrzewanie${oTarget !== null ? ` · Zadana ${Math.round(oTarget)}°C` : ""}</div>
+                    <div class="sb-big">${oTemp !== null ? `${Math.round(oTemp)}°C` : "—"}${oRem !== "—" ? ` · ${this._esc(oRem)}` : ""}</div>
+                    ${oFin !== "—" ? `<div class="sb-sub">Koniec: <strong>${this._esc(oFin)}</strong></div>` : ""}
+                  </div>
+                ` : `
+                  <div class="status-box" data-more-info="${this._esc(oCfg.temp)}">
+                    <div>Komora ${oTemp !== null ? `(${Math.round(oTemp)}°C)` : "zimna"}</div>
+                    <div style="color:${oRemote ? "#6ee7b7" : "#94a3b8"};font-weight:600;margin-top:2px;">${oRemote ? "● Zdalne sterowanie OK" : "○ Zdalne sterowanie wył."}</div>
+                  </div>
+                `}
+                <div class="row-flex" style="justify-content:space-between;">
+                  <button class="pill sm ${oLight ? "amber" : ""}" style="flex:1;justify-content:center;" data-toggle="${this._esc(oCfg.light)}">💡 Światło</button>
+                  <span style="font-size:12px;color:#6ee7b7;font-family:monospace;font-weight:700;cursor:pointer;padding:0 6px;" data-more-info="${this._esc(oCfg.descaling)}">Odkam.: ${oDesc !== null ? Math.round(oDesc) : "—"}</span>
+                </div>
               </div>
             </div>
           </div>
 
-          <!-- 4. PŁYTA 6-POLOWA + OKAP -->
-          <div class="card span2 ${anyPlate || hoodFanOn ? "active" : ""}" style="--ac-color:#ef4444;--ac-border:rgba(239,68,68,0.52);--ac-glow:rgba(239,68,68,0.18);">
-            <div class="c-top">
+          <!-- 4. STREFA GOTOWANIA: PŁYTA 6-POLOWA + OKAP -->
+          <div class="app-card span2 ${cookingActive ? "is-running" : "is-idle"}" style="--ac-color:#f43f5e;--ac-dim:#be123c;--ac-border:rgba(244,63,94,0.75);--ac-glow:rgba(244,63,94,0.28);--ac-glow-hi:rgba(244,63,94,0.48);--ac-halo:rgba(244,63,94,0.22);--ac-badge-bg:rgba(225,29,72,0.32);">
+            ${this._ribbonHtml(cookingActive, null)}
+
+            <div class="c-head">
               <div>
                 <div class="c-name" data-more-info="${this._esc(kCfg.hob_state)}">Strefa Gotowania · Płyta 6-polowa &amp; Okap</div>
-                <div class="c-sub">Płyta: ${this._esc(auroraMieleStatePL(strState(h, kCfg.hob_state, "—")))} · Okap: ${this._esc(auroraMieleStatePL(strState(h, kCfg.hood_state, "—")))}</div>
+                <div class="c-sub">${cookingActive ? `Aktywne pola: ${activePlates} · Okap: ${hoodFanOn ? "Wyciąg pracuje" : this._esc(auroraMieleStatePL(strState(h, kCfg.hood_state, "—")))}` : `Płyta: ${this._esc(auroraMieleStatePL(strState(h, kCfg.hob_state, "—")))} · Okap: ${this._esc(auroraMieleStatePL(strState(h, kCfg.hood_state, "—")))}`}</div>
               </div>
               <div class="row-flex">
+                ${cookingActive ? `<span class="live-pill"><span class="live-dot"></span>GOTOWANIE</span>` : `<span class="idle-pill">STANDBY</span>`}
                 <button class="pill sm ${hoodFanOn ? "on" : ""}" data-toggle="${this._esc(kCfg.hood_fan)}">🌀 Wyciąg ${hoodFanOn ? "WŁ" : "WYŁ"}</button>
                 <button class="pill sm ${hoodLightOn ? "amber" : ""}" data-toggle="${this._esc(kCfg.hood_light)}">💡 Robocze</button>
                 <button class="pill sm ${hoodAmbOn ? "on" : ""}" data-toggle="${this._esc(kCfg.hood_ambient)}">✨ Ambient</button>
               </div>
             </div>
+
             <div class="hob-glass">
               ${plates
-                .map(
-                  (p, idx) => `
-                <div class="hob-zone ${p.step !== 0 ? "hot" : ""}" data-more-info="${this._esc(p.entity)}">
-                  <div class="hob-ring">${this._esc(p.step)}</div>
-                  <span class="hob-lbl">Pole ${idx + 1}</span>
-                </div>
-              `
-                )
+                .map((p, idx) => {
+                  const hot = p.step !== 0;
+                  return `
+                    <div class="hob-zone ${hot ? "hot" : ""}" data-more-info="${this._esc(p.entity)}">
+                      <svg width="56" height="56" viewBox="0 0 56 56">
+                        ${hot ? `<circle cx="28" cy="28" r="24" fill="#f43f5e" opacity="0.22" class="coil-hot"/>` : ""}
+                        <circle cx="28" cy="28" r="20" fill="none" stroke="${hot ? "#fb7185" : "#334155"}" stroke-width="2" stroke-dasharray="${hot ? "none" : "4 4"}"/>
+                        <circle cx="28" cy="28" r="13" fill="none" stroke="${hot ? "#fda4af" : "#1e293b"}" stroke-width="1.6"/>
+                        <text x="28" y="33" text-anchor="middle" fill="${hot ? "#ffffff" : "#64748b"}" font-size="15" font-weight="800" font-family="monospace">${this._esc(p.step)}</text>
+                      </svg>
+                      <span class="hob-lbl">Pole ${idx + 1}</span>
+                    </div>
+                  `;
+                })
                 .join("")}
             </div>
           </div>
 
-          <!-- 5. CHŁODZIARKA HYDROBREEZE -->
-          <div class="card ${fSuper ? "active" : ""}" style="--ac-color:#22d3ee;--ac-border:rgba(34,211,238,0.55);--ac-glow:rgba(34,211,238,0.18);">
-            <div class="c-top">
+          <!-- 5. CHŁODZIARKA BIOFRESH HYDROBREEZE -->
+          <div class="app-card ${fSuper ? "is-running" : "is-idle"}" style="--ac-color:#22d3ee;--ac-dim:#0891b2;--ac-border:rgba(34,211,238,0.75);--ac-glow:rgba(34,211,238,0.28);--ac-glow-hi:rgba(34,211,238,0.46);--ac-halo:rgba(34,211,238,0.22);--ac-stage:rgba(6,182,212,0.28);--ac-badge-bg:rgba(8,145,178,0.32);">
+            ${this._ribbonHtml(fSuper, null)}
+
+            <div class="c-head">
               <div>
                 <div class="c-name" data-more-info="${this._esc(fCfg.temp)}">Chłodziarka BioFresh</div>
-                <div class="c-sub">HydroBreeze · Zadana ${fSet !== null ? `${fSet}°C` : "—"}</div>
+                <div class="c-sub">HydroBreeze: <strong style="color:#67e8f9;text-transform:uppercase;">${this._esc(fHydroVal)}</strong></div>
               </div>
-              <div class="fridge-big">${fTemp !== null ? `${fTemp}°C` : "—"}</div>
+              ${fSuper ? `<span class="live-pill"><span class="live-dot"></span>SUPERCOOL</span>` : `<span class="fridge-big">${fTemp !== null ? `${fTemp}°C` : "—"}</span>`}
             </div>
-            <div class="set-row">
-              <span style="font-size:12px;color:#cbd5e1;font-weight:600;">Temperatura zadana</span>
-              <div class="row-flex" style="gap:6px;">
-                <button class="pill sm" data-num-step="-1" data-num-entity="${this._esc(fCfg.setpoint)}" data-num-val="${fSet}" data-num-min="${fMin}" data-num-max="${fMax}">−</button>
-                <span style="font-family:monospace;font-weight:700;color:#67e8f9;min-width:34px;text-align:center;">${fSet}°C</span>
-                <button class="pill sm" data-num-step="1" data-num-entity="${this._esc(fCfg.setpoint)}" data-num-val="${fSet}" data-num-min="${fMin}" data-num-max="${fMax}">+</button>
+
+            <div class="c-body">
+              <div class="hw-stage" data-more-info="${this._esc(fCfg.temp)}">
+                <svg width="94" height="100" viewBox="0 0 94 100">
+                  <defs>
+                    <linearGradient id="frBody" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#334155"/><stop offset="100%" stop-color="#0b1120"/></linearGradient>
+                  </defs>
+                  <rect x="20" y="4" width="54" height="92" rx="9" fill="url(#frBody)" stroke="${fSuper ? "#22d3ee" : "#475569"}" stroke-width="2"/>
+                  <line x1="22" y1="62" x2="72" y2="62" stroke="#1e293b" stroke-width="2"/>
+                  <rect x="65" y="24" width="3" height="22" rx="1.5" fill="#94a3b8"/>
+                  <rect x="65" y="70" width="3" height="14" rx="1.5" fill="#94a3b8"/>
+                  <rect x="33" y="14" width="28" height="16" rx="4" fill="#020617" stroke="${fSuper ? "#22d3ee" : "#334155"}"/>
+                  <text x="47" y="26" text-anchor="middle" fill="#67e8f9" font-size="11" font-weight="800" font-family="monospace">${fTemp !== null ? `${fTemp}°C` : "—"}</text>
+                  <rect x="26" y="68" width="34" height="20" rx="4" fill="#22d3ee" opacity="${fMistOn ? 0.28 : 0.10}"/>
+                  ${fMistOn ? `
+                    <circle cx="34" cy="80" r="2.2" fill="#a5f3fc" class="rise-1"/>
+                    <circle cx="44" cy="82" r="2.6" fill="#67e8f9" class="rise-2"/>
+                    <circle cx="54" cy="79" r="2.0" fill="#cffafe" class="rise-3"/>
+                  ` : ""}
+                </svg>
               </div>
-            </div>
-            ${fHydroOpts.length ? `
-              <div class="set-row">
-                <span style="font-size:12px;color:#cbd5e1;font-weight:600;">HydroBreeze</span>
-                <select class="sel-box" data-sel="${this._esc(fCfg.hydrobreeze)}">
-                  ${fHydroOpts.map((o) => `<option value="${this._esc(o)}" ${o === fHydroVal ? "selected" : ""}>${this._esc(o)}</option>`).join("")}
-                </select>
+
+              <div class="c-info">
+                <div class="set-row">
+                  <span style="font-size:12px;color:#cbd5e1;font-weight:600;">Zadana</span>
+                  <div class="row-flex" style="gap:5px;">
+                    <button class="pill sm" data-num-step="-1" data-num-entity="${this._esc(fCfg.setpoint)}" data-num-val="${fSet}" data-num-min="${fMin}" data-num-max="${fMax}">−</button>
+                    <span style="font-family:monospace;font-weight:700;color:#67e8f9;min-width:32px;text-align:center;">${fSet}°C</span>
+                    <button class="pill sm" data-num-step="1" data-num-entity="${this._esc(fCfg.setpoint)}" data-num-val="${fSet}" data-num-min="${fMin}" data-num-max="${fMax}">+</button>
+                  </div>
+                </div>
+                ${fHydroOpts.length ? `
+                  <div class="set-row">
+                    <span style="font-size:12px;color:#cbd5e1;font-weight:600;">HydroBreeze</span>
+                    <select class="sel-box" data-sel="${this._esc(fCfg.hydrobreeze)}">
+                      ${fHydroOpts.map((o) => `<option value="${this._esc(o)}" ${o === fHydroVal ? "selected" : ""}>${this._esc(o)}</option>`).join("")}
+                    </select>
+                  </div>
+                ` : ""}
+                <div class="row-flex">
+                  <button class="pill sm ${fSuper ? "on" : ""}" style="flex:1;justify-content:center;" data-toggle="${this._esc(fCfg.supercool)}">❄️ Super</button>
+                  <button class="pill sm ${fParty ? "amber" : ""}" style="flex:1;justify-content:center;" data-toggle="${this._esc(fCfg.party)}">🎉 Party</button>
+                  <button class="pill sm ${fNight ? "on" : ""}" style="flex:1;justify-content:center;" data-toggle="${this._esc(fCfg.night)}">🌙 Night</button>
+                </div>
               </div>
-            ` : ""}
-            <div class="row-flex">
-              <button class="pill sm ${fSuper ? "on" : ""}" style="flex:1;justify-content:center;" data-toggle="${this._esc(fCfg.supercool)}">❄️ SuperCool</button>
-              <button class="pill sm ${fParty ? "amber" : ""}" style="flex:1;justify-content:center;" data-toggle="${this._esc(fCfg.party)}">🎉 Party</button>
-              <button class="pill sm ${fNight ? "on" : ""}" style="flex:1;justify-content:center;" data-toggle="${this._esc(fCfg.night)}">🌙 Night</button>
             </div>
           </div>
         </div>
