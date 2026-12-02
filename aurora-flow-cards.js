@@ -14,7 +14,7 @@
  *  - window.customIcons.aurora            (Custom SVG icon pack: aurora:lwz-unit, aurora:solax-pv, aurora:blinds, aurora:lights, etc.)
  */
 
-const CARD_VERSION = "1.5.0";
+const CARD_VERSION = "1.5.1";
 console.info(
   `%c AURORA-FLOW-CARDS %c v${CARD_VERSION} `,
   "color:#fff;background:#f97316;font-weight:700;padding:2px 6px;border-radius:4px 0 0 4px;",
@@ -4317,7 +4317,7 @@ class AuroraLightsHubCard extends HTMLElement {
     root.querySelectorAll("[data-auto-toggle], [data-sw-toggle]").forEach((el) => {
       el.addEventListener("click", () => {
         const eid = el.getAttribute("data-auto-toggle") || el.getAttribute("data-sw-toggle");
-        this._hass?.callService("switch", "toggle", { entity_id: eid });
+        this._hass?.callService("homeassistant", "toggle", { entity_id: eid });
       });
     });
     root.querySelectorAll("[data-scene-select]").forEach((el) => {
