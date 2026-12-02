@@ -14,7 +14,7 @@
  *  - window.customIcons.aurora            (Custom SVG icon pack: aurora:lwz-unit, aurora:solax-pv, aurora:blinds, aurora:lights, etc.)
  */
 
-const CARD_VERSION = "1.8.0";
+const CARD_VERSION = "1.8.1";
 console.info(
   `%c AURORA-FLOW-CARDS %c v${CARD_VERSION} `,
   "color:#fff;background:#f97316;font-weight:700;padding:2px 6px;border-radius:4px 0 0 4px;",
@@ -4913,8 +4913,12 @@ class AuroraLightsHubCard extends HTMLElement {
       const entity = typeof p === "string" ? p : p.entity;
       const st = this._hass?.states?.[entity];
       const attrs = st?.attributes || {};
+      const isTime = entity.startsWith("input_datetime.");
+      const rawTime = String(st?.state || "23:00:00");
       return {
         entity,
+        isTime,
+        timeVal: rawTime.length >= 5 ? rawTime.slice(0, 5) : "23:00",
         name: (typeof p === "object" && p.name) || attrs.friendly_name || entity,
         val: Number(st?.state ?? 0),
         min: Number(attrs.min ?? 0),
@@ -5012,10 +5016,18 @@ class AuroraLightsHubCard extends HTMLElement {
 
           ${params.length ? `
             <div class="cfg-box">
-              <div class="cfg-title">🎛️ Parametry i Przesunięcia</div>
+              <div class="cfg-title">🎛️ Parametry, Godziny i Przesunięcia</div>
               ${params
-                .map(
-                  (p) => `
+                .map((p) =>
+                  p.isTime
+                    ? `
+                <div class="param-row" style="flex-direction:row;align-items:center;justify-content:space-between;gap:10px;">
+                  <span style="font-size:12.5px;">${this._esc(p.name)}</span>
+                  <input ${p.missing ? "disabled" : ""} type="time" value="${this._esc(p.timeVal)}" data-time-input="${this._esc(p.entity)}"
+                    style="background:rgba(15,23,42,0.92);border:1px solid rgba(56,189,248,0.45);color:#7dd3fc;border-radius:8px;padding:4px 8px;font-size:13px;font-weight:700;font-family:monospace;cursor:pointer;" />
+                </div>
+              `
+                    : `
                 <div class="param-row">
                   <div class="param-head">
                     <span>${this._esc(p.name)}</span>
@@ -5418,6 +5430,18 @@ class AuroraLightsHubCard extends HTMLElement {
         this._hass?.callService("input_number", "set_value", { entity_id: eid, value: Number(el.value) });
       });
       el.addEventListener("pointerup", () => { this._dragging = false; });
+    });
+
+    root.querySelectorAll("[data-time-input]").forEach((el) => {
+      el.addEventListener("change", () => {
+        const eid = el.getAttribute("data-time-input");
+        if (el.value) {
+          this._hass?.callService("input_datetime", "set_datetime", {
+            entity_id: eid,
+            time: `${el.value}:00`,
+          });
+        }
+      });
     });
   }
 }
