@@ -4,10 +4,11 @@
 
 Modułowy zestaw nowoczesnych kart Home Assistant w estetyce **Spatial Obsidian + Multi-Layer Aurora Ribbons + realistyczne urządzenia 2.5D SVG** (zero zewnętrznych zależności, czysty ES Module / Web Components).
 
-## Zawartość paczki (`v1.12.0`)
+## Zawartość paczki (`v1.13.0`)
 
 | Karta | Przeznaczenie | Przykładowy YAML |
 | --- | --- | --- |
+| `custom:aurora-home-hub-card` | **Dom — Centrum Dowodzenia (Fuzja 1+3)** — okrągły medalion ze zdjęciem domu (`/local/dom.jpg`), pasek biegnących/zakończonych procesów i alertów, 6 skrzydeł systemów + dolny dok świateł, TV Sony i pogody | [dom-aurora-dashboard.yaml](examples/dom-aurora-dashboard.yaml) |
 | `custom:aurora-lwz-hub-card` | Pompa ciepła + rekuperacja **Stiebel Eltron LWZ**, animowane przepływy CO/CWU, wirniki bez bicia | [pompa-neon-aurora-dashboard.yaml](examples/pompa-neon-aurora-dashboard.yaml) |
 | `custom:aurora-lwz-analytics-card` | Statystyki wielookresowe (`24h / 7d / 30d / 12m`), COP/SCOP i krzywa sprawności wg temp. zewnętrznej | [pompa-neon-aurora-dashboard.yaml](examples/pompa-neon-aurora-dashboard.yaml) |
 | `custom:aurora-weather-hub-card` | Stacja **Sencor SWS 12500**, centralna grafika 2.5D stanu pogody (9 scen) nad różą wiatrów + korelacja zachmurzenia z PV | [pogoda-sencor-sws12500-dashboard.yaml](examples/pogoda-sencor-sws12500-dashboard.yaml) |
