@@ -14,7 +14,7 @@
  *  - window.customIcons.aurora            (Custom SVG icon pack: aurora:lwz-unit, aurora:solax-pv, aurora:blinds, aurora:lights, etc.)
  */
 
-const CARD_VERSION = "1.6.0";
+const CARD_VERSION = "1.7.0";
 console.info(
   `%c AURORA-FLOW-CARDS %c v${CARD_VERSION} `,
   "color:#fff;background:#f97316;font-weight:700;padding:2px 6px;border-radius:4px 0 0 4px;",
@@ -3906,6 +3906,7 @@ class AuroraLightsHubCard extends HTMLElement {
     this._lastSig = "";
     this._editingPresetId = null;
     this._copiedFlash = false;
+    this._expandedLights = new Set();
   }
 
   setConfig(config) {
@@ -4083,6 +4084,8 @@ class AuroraLightsHubCard extends HTMLElement {
     const name = item.name || attrs.friendly_name || slug;
     const fixture = auroraGuessFixture(entity, item.fixture);
 
+    const subLights = this._discoverSubLights(item, st, slug);
+
     return {
       entity,
       name,
@@ -4100,7 +4103,74 @@ class AuroraLightsHubCard extends HTMLElement {
       dvOn,
       musicSwitch,
       musicOn,
+      subLights,
     };
+  }
+
+  _discoverSubLights(item, st, slug) {
+    const hass = this._hass;
+    if (!hass) return [];
+    let rawList = [];
+
+    if (Array.isArray(item.sub_lights) && item.sub_lights.length > 0) {
+      rawList = item.sub_lights.map((s, idx) =>
+        typeof s === "string" ? { entity: s, name: `Punkt ${idx + 1}` } : s
+      );
+    } else if (Array.isArray(st?.attributes?.entity_id) && st.attributes.entity_id.length > 1) {
+      // Philips Hue zone/group members
+      rawList = st.attributes.entity_id.map((eid, idx) => {
+        const subSt = hass.states[eid];
+        const fn = subSt?.attributes?.friendly_name || eid.replace(/^light\./, "");
+        const m = fn.match(/(\d+)\s*$/);
+        const shortName = fn.toLowerCase().includes("post") || fn.toLowerCase().includes("pedestal")
+          ? `Słupek ${m ? m[1] : idx + 1}`
+          : fn;
+        return { entity: eid, name: shortName };
+      });
+    } else {
+      // Govee multi-head / segment sub-lights: light.<slug>_segment_<N>
+      const prefix = `light.${slug}_segment_`;
+      const segIds = Object.keys(hass.states)
+        .filter((k) => k.startsWith(prefix))
+        .sort((a, b) => {
+          const na = parseInt(a.slice(prefix.length), 10) || 0;
+          const nb = parseInt(b.slice(prefix.length), 10) || 0;
+          return na - nb;
+        });
+      if (segIds.length > 0) {
+        rawList = segIds.map((eid) => {
+          const num = eid.slice(prefix.length);
+          return { entity: eid, name: segIds.length <= 6 ? `Reflektor ${num}` : `Seg ${num}`, num };
+        });
+      }
+    }
+
+    return rawList.map((entry, idx) => {
+      const subSt = hass.states[entry.entity];
+      const raw = subSt?.state || "unavailable";
+      const offline = !subSt || raw === "unavailable" || raw === "unknown";
+      const on = !offline && raw === "on";
+      const attrs = subSt?.attributes || {};
+      const modes = Array.isArray(attrs.supported_color_modes) ? attrs.supported_color_modes : [];
+      const supportsBri = modes.some((m) => m !== "onoff") || attrs.brightness !== undefined;
+      const supportsColor = modes.some((m) => ["rgb", "rgbw", "rgbww", "hs", "xy"].includes(m));
+      const bri = on
+        ? Number.isFinite(Number(attrs.brightness))
+          ? Math.max(1, Math.round((Number(attrs.brightness) / 255) * 100))
+          : 100
+        : 0;
+      return {
+        entity: entry.entity,
+        name: entry.name || attrs.friendly_name || `Punkt ${idx + 1}`,
+        num: entry.num || String(idx + 1),
+        offline,
+        on,
+        bri,
+        color: auroraLightHex(subSt),
+        supportsBri,
+        supportsColor,
+      };
+    });
   }
 
   _computeSig() {
@@ -4113,6 +4183,7 @@ class AuroraLightsHubCard extends HTMLElement {
       this._hideOffline ? "1" : "0",
       this._editingPresetId || "",
       this._copiedFlash ? "1" : "0",
+      [...this._expandedLights].sort().join(","),
     ];
     for (const z of zones) {
       for (const it of z.entities) {
@@ -4131,6 +4202,12 @@ class AuroraLightsHubCard extends HTMLElement {
         if (this._hass.states[dvId]) parts.push(`d:${this._hass.states[dvId].state}`);
         const muId = it.music_switch || `switch.${slug}_music_mode`;
         if (this._hass.states[muId]) parts.push(`u:${this._hass.states[muId].state}`);
+        if (this._expandedLights.has(it.entity)) {
+          const subs = this._discoverSubLights(it, st, slug);
+          for (const sl of subs) {
+            parts.push(`sub:${sl.entity}:${sl.on ? 1 : 0}:${sl.bri}:${sl.color}`);
+          }
+        }
       }
     }
     for (const a of [...(this._config.aurora_automations || []), ...(this._config.automations || [])]) {
@@ -4382,6 +4459,43 @@ class AuroraLightsHubCard extends HTMLElement {
         .help-card h3 { margin: 0; font-size: 14.5px; font-weight: 700; color: #fde68a; }
         .help-card ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: #cbd5e1; line-height: 1.5; }
         .help-card strong { color: #f8fafc; }
+        .sub-drawer {
+          margin-top: 2px; padding-top: 10px; border-top: 1px dashed rgba(148, 163, 184, 0.2);
+          display: flex; flex-direction: column; gap: 8px; position: relative; z-index: 1;
+        }
+        .sub-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 11px; color: #94a3b8; }
+        .sub-row {
+          display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 10px;
+          background: rgba(15, 23, 42, 0.78); border: 1px solid rgba(148, 163, 184, 0.14);
+        }
+        .sub-row.on { border-color: var(--sg-border, rgba(251, 191, 36, 0.45)); }
+        .sub-dot {
+          width: 24px; height: 24px; border-radius: 8px; flex-shrink: 0; cursor: pointer;
+          border: 1px solid rgba(148, 163, 184, 0.25); background: rgba(30, 41, 59, 0.9);
+          display: inline-flex; align-items: center; justify-content: center; font-size: 11px; color: #94a3b8;
+        }
+        .sub-row.on .sub-dot {
+          background: var(--sg-bg, rgba(251, 191, 36, 0.25)); border-color: var(--sg-color, #fbbf24);
+          color: #fff; box-shadow: 0 0 10px var(--sg-bg, rgba(251, 191, 36, 0.4));
+        }
+        .sub-info { flex: 1; min-width: 0; }
+        .sub-name-row { display: flex; align-items: center; justify-content: space-between; gap: 4px; font-size: 11.5px; }
+        .sub-name { color: #e2e8f0; font-weight: 600; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .sub-name:hover { color: #fcd34d; }
+        .sub-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); gap: 6px; }
+        .sub-tile {
+          position: relative; padding: 7px 4px; border-radius: 10px; text-align: center; cursor: pointer;
+          background: rgba(15, 23, 42, 0.8); border: 1px solid rgba(148, 163, 184, 0.16);
+          font-size: 11px; font-weight: 700; color: #94a3b8; transition: all 0.15s ease;
+        }
+        .sub-tile.on {
+          color: #fff; background: var(--sg-bg, rgba(251, 191, 36, 0.22));
+          border-color: var(--sg-color, #fbbf24); box-shadow: 0 0 10px var(--sg-bg, rgba(251, 191, 36, 0.35));
+        }
+        .sub-tile-pick {
+          position: absolute; top: 2px; right: 3px; font-size: 9px; opacity: 0.72; cursor: pointer;
+        }
+        .sub-tile-pick:hover { opacity: 1; transform: scale(1.2); }
         .empty {
           padding: 26px; text-align: center; color: #94a3b8; font-size: 13px;
           background: rgba(15, 23, 42, 0.55); border-radius: 14px; border: 1px dashed rgba(148, 163, 184, 0.2);
@@ -4508,7 +4622,80 @@ class AuroraLightsHubCard extends HTMLElement {
         ? `--glow-color:${l.color};--glow-dim:${auroraHexRgba(l.color, 0.44)};--glow-border:${auroraHexRgba(l.color, 0.54)};--glow-soft:${auroraHexRgba(l.color, 0.2)};--glow-spill:${auroraHexRgba(l.color, spillOp)};`
         : "";
     const dis = l.offline ? "disabled" : "";
-    const hasFooter = !l.offline && (l.sceneSelect || l.dvSwitch || l.musicSwitch || l.supportsColor);
+    const hasSubs = Array.isArray(l.subLights) && l.subLights.length > 0;
+    const expanded = hasSubs && this._expandedLights.has(l.entity);
+    const hasFooter = !l.offline && (l.sceneSelect || l.dvSwitch || l.musicSwitch || l.supportsColor || hasSubs);
+
+    let subDrawerHtml = "";
+    if (expanded) {
+      const compactGrid = l.subLights.length > 6;
+      const onSubs = l.subLights.filter((s) => s.on).length;
+      const body = compactGrid
+        ? `<div class="sub-grid">
+            ${l.subLights
+              .map((s) => {
+                const sv = s.on
+                  ? `--sg-color:${s.color};--sg-bg:${auroraHexRgba(s.color, 0.26)};`
+                  : "";
+                return `
+                  <div class="sub-tile ${s.on ? "on" : ""}" style="${sv}" data-toggle-light="${this._esc(s.entity)}" title="${this._esc(s.name)} — kliknij aby przełączyć">
+                    <span>#${this._esc(s.num)}</span>
+                    <span class="sub-tile-pick" data-more-info="${this._esc(s.entity)}" title="Kolor i jasność (${this._esc(s.name)})">🎨</span>
+                  </div>
+                `;
+              })
+              .join("")}
+          </div>`
+        : l.subLights
+            .map((s) => {
+              const sv = s.on
+                ? `--sg-color:${s.color};--sg-bg:${auroraHexRgba(s.color, 0.26)};--sg-border:${auroraHexRgba(s.color, 0.48)};--glow-color:${s.color};--glow-dim:${auroraHexRgba(s.color, 0.4)};--glow-soft:${auroraHexRgba(s.color, 0.2)};`
+                : "";
+              return `
+                <div class="sub-row ${s.on ? "on" : ""}" style="${sv}">
+                  <button class="sub-dot" data-toggle-light="${this._esc(s.entity)}" title="Włącz / Wyłącz ${this._esc(s.name)}">
+                    ${s.on ? "●" : "○"}
+                  </button>
+                  <div class="sub-info">
+                    <div class="sub-name-row">
+                      <span class="sub-name" data-more-info="${this._esc(s.entity)}" title="Otwórz pełny wybór koloru">${this._esc(s.name)}</span>
+                      <span class="l-pct ${s.offline ? "pct-dead" : s.on ? "pct-on" : "pct-off"}" style="font-size:11px;" data-bri-readout="${this._esc(s.entity)}">
+                        ${s.offline ? "OFF" : s.on ? (s.supportsBri ? `${s.bri}%` : "WŁ") : "WYŁ"}
+                      </span>
+                    </div>
+                    ${s.supportsBri && !s.offline ? `
+                      <div class="bri-track" style="height:7px;margin-top:4px;">
+                        <div class="bri-fill" data-bri-fill="${this._esc(s.entity)}" style="width:${s.on ? s.bri : 0}%"></div>
+                        <input type="range" min="1" max="100" value="${s.on ? s.bri : 1}" class="bri-sl" data-bri-slider="${this._esc(s.entity)}" />
+                      </div>
+                    ` : ""}
+                  </div>
+                  ${s.supportsColor && !s.offline ? `
+                    <div class="swatches" style="gap:3px;">
+                      ${swatches
+                        .slice(0, 3)
+                        .map((sw) => `<span class="sw" style="width:13px;height:13px;background:${sw.hex}" title="${sw.title}" data-color-entity="${this._esc(s.entity)}" data-rgb="${sw.rgb.join(",")}"></span>`)
+                        .join("")}
+                    </div>
+                  ` : ""}
+                </div>
+              `;
+            })
+            .join("");
+
+      subDrawerHtml = `
+        <div class="sub-drawer">
+          <div class="sub-head">
+            <span>Punkty (${onSubs}/${l.subLights.length} wł.) · kliknij nazwę/🎨 dla koloru</span>
+            <div class="row-flex" style="gap:4px;">
+              <button class="p-btn sm" style="padding:2px 6px;font-size:10px;" data-sub-all="on" data-parent="${this._esc(l.entity)}">Wł.</button>
+              <button class="p-btn sm" style="padding:2px 6px;font-size:10px;" data-sub-all="off" data-parent="${this._esc(l.entity)}">Wył.</button>
+            </div>
+          </div>
+          ${body}
+        </div>
+      `;
+    }
 
     return `
       <div class="l-card ${l.on ? "is-on" : ""} ${l.offline ? "is-offline" : ""}" style="${vars}">
@@ -4544,6 +4731,7 @@ class AuroraLightsHubCard extends HTMLElement {
               ` : ""}
               ${l.dvSwitch ? `<button class="p-btn sm ${l.dvOn ? "act-purple" : ""}" data-sw-toggle="${this._esc(l.dvSwitch)}">✨ DV</button>` : ""}
               ${l.musicSwitch ? `<button class="p-btn sm ${l.musicOn ? "act-cyan" : ""}" data-sw-toggle="${this._esc(l.musicSwitch)}">🎵</button>` : ""}
+              ${hasSubs ? `<button class="p-btn sm ${expanded ? "act-amber" : ""}" data-expand-sub="${this._esc(l.entity)}" title="Steruj pojedynczymi reflektorami / punktami">${expanded ? "▴" : "▾"} ${l.subLights.length} pkt</button>` : ""}
             </div>
             ${l.supportsColor ? `
               <div class="swatches">
@@ -4554,6 +4742,7 @@ class AuroraLightsHubCard extends HTMLElement {
             ` : ""}
           </div>
         ` : ""}
+        ${subDrawerHtml}
       </div>
     `;
   }
@@ -4824,7 +5013,30 @@ class AuroraLightsHubCard extends HTMLElement {
       });
     });
     root.querySelectorAll("[data-more-info]").forEach((el) => {
-      el.addEventListener("click", () => openMoreInfo(this, el.getAttribute("data-more-info")));
+      el.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        openMoreInfo(this, el.getAttribute("data-more-info"));
+      });
+    });
+    root.querySelectorAll("[data-expand-sub]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const eid = el.getAttribute("data-expand-sub");
+        if (this._expandedLights.has(eid)) this._expandedLights.delete(eid);
+        else this._expandedLights.add(eid);
+        this._lastSig = "";
+        this._render();
+      });
+    });
+    root.querySelectorAll("[data-sub-all]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const act = el.getAttribute("data-sub-all");
+        const parentId = el.getAttribute("data-parent");
+        const parent = allItems.find((x) => x.entity === parentId);
+        if (!parent || !parent.subLights?.length) return;
+        const ids = parent.subLights.filter((s) => !s.offline).map((s) => s.entity);
+        if (!ids.length) return;
+        this._hass?.callService("light", act === "on" ? "turn_on" : "turn_off", { entity_id: ids });
+      });
     });
     root.querySelectorAll("[data-toggle-light]").forEach((el) => {
       el.addEventListener("click", () => {
