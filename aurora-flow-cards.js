@@ -14,7 +14,7 @@
  *  - window.customIcons.aurora            (Custom SVG icon pack: aurora:lwz-unit, aurora:solax-pv, aurora:blinds, aurora:lights, etc.)
  */
 
-const CARD_VERSION = "1.8.1";
+const CARD_VERSION = "1.8.2";
 console.info(
   `%c AURORA-FLOW-CARDS %c v${CARD_VERSION} `,
   "color:#fff;background:#f97316;font-weight:700;padding:2px 6px;border-radius:4px 0 0 4px;",
@@ -4367,32 +4367,33 @@ class AuroraLightsHubCard extends HTMLElement {
         }
         .l-card:hover { background: rgba(16, 24, 46, 0.96); }
         .l-card.is-on {
-          border-color: var(--glow-border, rgba(251, 191, 36, 0.5));
-          box-shadow: 0 10px 28px rgba(0,0,0,0.4), 0 0 22px var(--glow-soft, rgba(251,191,36,0.16));
+          background: rgba(18, 28, 52, 0.94);
+          border-color: var(--glow-border, rgba(251, 191, 36, 0.62));
+          box-shadow: 0 12px 32px rgba(0,0,0,0.44), 0 0 26px var(--glow-soft, rgba(251,191,36,0.22));
         }
         .l-card.is-on::before {
           content: ""; position: absolute; inset: 0; pointer-events: none;
-          background: radial-gradient(circle 130px at 36px 38px, var(--glow-spill, rgba(251,191,36,0.15)), transparent 75%);
+          background: radial-gradient(circle 145px at 36px 38px, var(--glow-spill, rgba(251,191,36,0.2)), transparent 75%);
         }
         .l-card.is-on::after {
-          content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px;
+          content: ""; position: absolute; top: 0; left: 0; right: 0; height: 3px;
           background: linear-gradient(90deg, transparent, var(--glow-color, #fbbf24), transparent);
         }
-        .l-card.is-offline { opacity: 0.6; border-style: dashed; border-color: rgba(244, 63, 94, 0.35); }
+        .l-card.is-offline { opacity: 0.58; border-style: dashed; border-color: rgba(244, 63, 94, 0.35); }
 
         .l-top { display: flex; align-items: center; gap: 12px; position: relative; z-index: 1; }
         .fix-btn {
           width: 52px; height: 52px; border-radius: 14px; flex-shrink: 0; cursor: pointer;
           display: flex; align-items: center; justify-content: center;
-          border: 1px solid rgba(148, 163, 184, 0.18); background: rgba(15, 23, 42, 0.88);
+          border: 1px solid rgba(148, 163, 184, 0.22); background: rgba(15, 23, 42, 0.9);
           transition: all 0.18s ease; padding: 0;
         }
         .l-card.is-on .fix-btn {
-          border-color: var(--glow-border, rgba(251, 191, 36, 0.58));
-          box-shadow: 0 0 18px var(--glow-soft, rgba(251, 191, 36, 0.3)), inset 0 0 10px var(--glow-soft, rgba(251, 191, 36, 0.16));
+          border-color: var(--glow-border, rgba(251, 191, 36, 0.65));
+          box-shadow: 0 0 20px var(--glow-soft, rgba(251, 191, 36, 0.36)), inset 0 0 12px var(--glow-soft, rgba(251, 191, 36, 0.2));
         }
         .l-main { flex: 1; min-width: 0; }
-        .l-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+        .l-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
         .l-name {
           font-size: 14px; font-weight: 600; color: #f8fafc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
         }
@@ -4401,6 +4402,19 @@ class AuroraLightsHubCard extends HTMLElement {
         .pct-on { color: #fcd34d; }
         .pct-off { color: #64748b; }
         .pct-dead { color: #fb7185; }
+        .pwr-pill {
+          display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 999px;
+          font-size: 11.5px; font-weight: 700; cursor: pointer; flex-shrink: 0; transition: all 0.16s ease;
+          border: 1px solid rgba(148, 163, 184, 0.28); background: rgba(30, 41, 59, 0.85); color: #cbd5e1;
+        }
+        .pwr-pill:hover:not(:disabled) { border-color: rgba(251, 191, 36, 0.6); color: #fff; background: rgba(51, 65, 85, 0.95); }
+        .pwr-pill.on {
+          background: var(--glow-soft, rgba(251, 191, 36, 0.24));
+          border-color: var(--glow-color, #fbbf24);
+          color: #ffffff;
+          box-shadow: 0 0 14px var(--glow-soft, rgba(251, 191, 36, 0.38));
+        }
+        .pwr-pill.dead { border-color: rgba(244, 63, 94, 0.45); color: #fda4af; background: rgba(244, 63, 94, 0.14); cursor: not-allowed; }
 
         .bri-track {
           position: relative; height: 10px; border-radius: 999px; margin-top: 8px;
@@ -4781,9 +4795,10 @@ class AuroraLightsHubCard extends HTMLElement {
           <div class="l-main">
             <div class="l-head">
               <div class="l-name" data-more-info="${this._esc(l.entity)}" title="${this._esc(l.name)}">${this._esc(l.name)}</div>
-              <span class="l-pct ${l.offline ? "pct-dead" : l.on ? "pct-on" : "pct-off"}" data-bri-readout="${this._esc(l.entity)}">
-                ${l.offline ? "OFFLINE" : l.on ? (l.supportsBri ? `${l.bri}%` : "WŁ") : "WYŁ"}
-              </span>
+              <button ${dis} class="pwr-pill ${l.offline ? "dead" : l.on ? "on" : ""}" data-toggle-light="${this._esc(l.entity)}" title="Włącz / Wyłącz">
+                <span>${l.offline ? "!" : l.on ? "●" : "⏻"}</span>
+                <span data-bri-readout="${this._esc(l.entity)}">${l.offline ? "OFFLINE" : l.on ? (l.supportsBri ? `${l.bri}%` : "WŁ") : "Włącz"}</span>
+              </button>
             </div>
             ${l.supportsBri ? `
               <div class="bri-track">
@@ -4914,10 +4929,14 @@ class AuroraLightsHubCard extends HTMLElement {
       const st = this._hass?.states?.[entity];
       const attrs = st?.attributes || {};
       const isTime = entity.startsWith("input_datetime.");
+      const isSelect = entity.startsWith("input_select.") || entity.startsWith("select.");
       const rawTime = String(st?.state || "23:00:00");
       return {
         entity,
         isTime,
+        isSelect,
+        options: Array.isArray(attrs.options) ? attrs.options : [],
+        selectVal: String(st?.state || ""),
         timeVal: rawTime.length >= 5 ? rawTime.slice(0, 5) : "23:00",
         name: (typeof p === "object" && p.name) || attrs.friendly_name || entity,
         val: Number(st?.state ?? 0),
@@ -5025,6 +5044,16 @@ class AuroraLightsHubCard extends HTMLElement {
                   <span style="font-size:12.5px;">${this._esc(p.name)}</span>
                   <input ${p.missing ? "disabled" : ""} type="time" value="${this._esc(p.timeVal)}" data-time-input="${this._esc(p.entity)}"
                     style="background:rgba(15,23,42,0.92);border:1px solid rgba(56,189,248,0.45);color:#7dd3fc;border-radius:8px;padding:4px 8px;font-size:13px;font-weight:700;font-family:monospace;cursor:pointer;" />
+                </div>
+              `
+                    : p.isSelect
+                    ? `
+                <div class="param-row" style="flex-direction:row;align-items:center;justify-content:space-between;gap:10px;">
+                  <span style="font-size:12.5px;">${this._esc(p.name)}</span>
+                  <select ${p.missing ? "disabled" : ""} data-param-select="${this._esc(p.entity)}"
+                    style="background:rgba(15,23,42,0.92);border:1px solid rgba(56,189,248,0.45);color:#7dd3fc;border-radius:8px;padding:5px 8px;font-size:12px;font-weight:600;max-width:190px;cursor:pointer;">
+                    ${p.options.map((opt) => `<option value="${this._esc(opt)}" ${opt === p.selectVal ? "selected" : ""}>${this._esc(opt)}</option>`).join("")}
+                  </select>
                 </div>
               `
                     : `
@@ -5441,6 +5470,13 @@ class AuroraLightsHubCard extends HTMLElement {
             time: `${el.value}:00`,
           });
         }
+      });
+    });
+    root.querySelectorAll("[data-param-select]").forEach((el) => {
+      el.addEventListener("change", () => {
+        const eid = el.getAttribute("data-param-select");
+        const domain = eid.startsWith("input_select.") ? "input_select" : "select";
+        this._hass?.callService(domain, "select_option", { entity_id: eid, option: el.value });
       });
     });
   }
