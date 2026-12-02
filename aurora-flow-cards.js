@@ -1,5 +1,5 @@
 /**
- * Aurora Flow Cards for Home Assistant (v1.10.0)
+ * Aurora Flow Cards for Home Assistant (v1.11.0)
  * Modular Spatial Obsidian + Multi-Layer Aurora Ribbons cards & custom icons
  * Designed for Stiebel Eltron LWZ, Sencor SWS 12500, SolaX X3 + TP30 PV, Somfy Blinds, Hue/Govee/Twinkly Lights & Miele AGD.
  *
@@ -11,11 +11,11 @@
  *  - custom:aurora-solax-hub-card         (SolaX X3 + TP30 realistic 2.5D hardware hub + LWZ heat pump energy)
  *  - custom:aurora-blinds-hub-card        (2.5D Venetian Blinds & Covers hub with live slat tilt, presets & wind guard)
  *  - custom:aurora-lights-hub-card        (Unified Hue / Govee / Twinkly lighting hub with RGB glow, scenes & DreamView)
- *  - custom:aurora-miele-hub-card         (Miele Kitchen & Laundry AGD + BioFresh Fridge 2.5D hardware hub v2)
+ *  - custom:aurora-miele-hub-card         (Miele Kitchen & Laundry AGD + BioFresh Fridge 2.5D hub with App-style launcher)
  *  - window.customIcons.aurora            (Custom SVG icon pack: aurora:lwz-unit, aurora:solax-pv, aurora:blinds, aurora:lights, aurora:miele, etc.)
  */
 
-const CARD_VERSION = "1.10.0";
+const CARD_VERSION = "1.11.0";
 console.info(
   `%c AURORA-FLOW-CARDS %c v${CARD_VERSION} `,
   "color:#fff;background:#f97316;font-weight:700;padding:2px 6px;border-radius:4px 0 0 4px;",
@@ -5575,6 +5575,38 @@ function auroraMieleProgress(elapsedRaw, remRaw) {
   return Math.max(2, Math.min(99, Math.round((el / (el + rem)) * 100)));
 }
 
+const MIELE_DEFAULT_PROGRAMS = {
+  dishwasher: [
+    { id: 1, name: "ECO" },
+    { id: 2, name: "Automatyczny 45–65°C" },
+    { id: 3, name: "Intensywny 75°C" },
+    { id: 6, name: "QuickPowerWash 65°C" },
+    { id: 9, name: "Delikatny 45°C" },
+    { id: 13, name: "ExtraQuiet 40 dB" },
+  ],
+  washer: [
+    { id: 1, name: "Bawełna" },
+    { id: 3, name: "Tkaniny delikatne / Minimum Iron" },
+    { id: 4, name: "Delikatne" },
+    { id: 8, name: "Wełna" },
+    { id: 24, name: "Koszule" },
+    { id: 27, name: "Express 20" },
+    { id: 29, name: "Ciemne / Jeans" },
+    { id: 50, name: "QuickPowerWash" },
+    { id: 122, name: "ECO 40–60" },
+  ],
+  oven: [
+    { id: 1, name: "Termoobieg Plus" },
+    { id: 6, name: "Góra / Dół" },
+    { id: 7, name: "Pieczenie intensywne" },
+    { id: 13, name: "Grill" },
+    { id: 14, name: "Grill z termoobiegiem" },
+    { id: 19, name: "Gotowanie na parze" },
+    { id: 29, name: "Pieczenie parowe (Combi)" },
+    { id: 31, name: "Podgrzewanie parowe" },
+  ],
+};
+
 class AuroraMieleHubCard extends HTMLElement {
   static getConfigElement() {
     return document.createElement("aurora-miele-hub-card-editor");
@@ -5591,6 +5623,15 @@ class AuroraMieleHubCard extends HTMLElement {
     super();
     this.attachShadow({ mode: "open" });
     this._lastSig = "";
+    this._ui = {
+      drawer: null,
+      loading: {},
+      programs: {},
+      selectedProg: { dishwasher: 2, washer: 1, oven: 1 },
+      ovenTemp: 180,
+      ovenMins: 45,
+      toast: {},
+    };
   }
 
   setConfig(config) {
@@ -5606,8 +5647,12 @@ class AuroraMieleHubCard extends HTMLElement {
           ? cfg.battery_soc_entity
           : "sensor.system_solax_developer_battery_soc_device_tp30ah806ad132",
       dishwasher: {
+        device_id: "",
         state: "sensor.dishwasher",
         power: "switch.dishwasher_power",
+        start_button: "button.dishwasher_start",
+        pause_button: "button.dishwasher_pause",
+        stop_button: "button.dishwasher_stop",
         door: "binary_sensor.dishwasher_drzwi",
         mobile_start: "binary_sensor.dishwasher_mobile_start",
         problem: "binary_sensor.dishwasher_problem",
@@ -5624,8 +5669,12 @@ class AuroraMieleHubCard extends HTMLElement {
         ...(cfg.dishwasher || {}),
       },
       washer: {
+        device_id: "",
         state: "sensor.washing_machine",
         power: "switch.washing_machine_power",
+        start_button: "button.washing_machine_start",
+        pause_button: "button.washing_machine_pause",
+        stop_button: "button.washing_machine_stop",
         door: "binary_sensor.washing_machine_drzwi",
         mobile_start: "binary_sensor.washing_machine_mobile_start",
         problem: "binary_sensor.washing_machine_problem",
@@ -5641,8 +5690,12 @@ class AuroraMieleHubCard extends HTMLElement {
         ...(cfg.washer || {}),
       },
       oven: {
+        device_id: "",
         state: "sensor.steam_oven_combi",
         power: "switch.steam_oven_combi_power",
+        start_button: "button.steam_oven_combi_start",
+        pause_button: "button.steam_oven_combi_pause",
+        stop_button: "button.steam_oven_combi_stop",
         light: "light.steam_oven_combi_light",
         door: "binary_sensor.steam_oven_combi_drzwi",
         remote: "binary_sensor.steam_oven_combi_remote_control",
@@ -5697,7 +5750,7 @@ class AuroraMieleHubCard extends HTMLElement {
   }
 
   getCardSize() {
-    return 11;
+    return 12;
   }
 
   _allTrackedEntities() {
@@ -5705,9 +5758,10 @@ class AuroraMieleHubCard extends HTMLElement {
     const list = [c.pv_power_entity, c.battery_soc_entity];
     for (const grp of [c.dishwasher, c.washer, c.oven, c.cooking, c.fridge]) {
       if (!grp) continue;
-      for (const v of Object.values(grp)) {
+      for (const [k, v] of Object.entries(grp)) {
+        if (k === "device_id") continue;
         if (Array.isArray(v)) list.push(...v);
-        else if (typeof v === "string") list.push(v);
+        else if (typeof v === "string" && v) list.push(v);
       }
     }
     return list.filter(Boolean);
@@ -5715,9 +5769,12 @@ class AuroraMieleHubCard extends HTMLElement {
 
   _computeSig() {
     if (!this._hass || !this._config) return "";
-    return this._allTrackedEntities()
-      .map((eid) => `${eid}:${this._hass.states[eid]?.state ?? ""}`)
-      .join("|");
+    const fanPct = this._hass.states[this._config.cooking?.hood_fan]?.attributes?.percentage ?? "";
+    return (
+      this._allTrackedEntities()
+        .map((eid) => `${eid}:${this._hass.states[eid]?.state ?? ""}`)
+        .join("|") + `|hoodPct:${fanPct}`
+    );
   }
 
   _esc(s) {
@@ -5726,6 +5783,177 @@ class AuroraMieleHubCard extends HTMLElement {
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
+  }
+
+  _resolveDeviceId(stateEntity, explicitId) {
+    if (explicitId) return explicitId;
+    return this._hass?.entities?.[stateEntity]?.device_id || "";
+  }
+
+  _findButton(stateEntity, explicitBtn, kind) {
+    const h = this._hass;
+    if (!h) return null;
+    if (explicitBtn && h.states[explicitBtn]) return explicitBtn;
+    const devId = this._resolveDeviceId(stateEntity, "");
+    if (!devId || !h.entities) return explicitBtn || null;
+    const patterns = {
+      start: /start|uruchom|wzn/i,
+      pause: /pause|pauz|wstrzym/i,
+      stop: /stop|zatrzym|przerw/i,
+    };
+    const rx = patterns[kind];
+    for (const [eid, meta] of Object.entries(h.entities)) {
+      if (meta?.device_id === devId && eid.startsWith("button.") && rx.test(eid)) {
+        return eid;
+      }
+    }
+    return explicitBtn || null;
+  }
+
+  _actionBarHtml(appKey, cfg, isRunning, remoteReady) {
+    const h = this._hass;
+    const startBtn = this._findButton(cfg.state, cfg.start_button, "start");
+    const pauseBtn = this._findButton(cfg.state, cfg.pause_button, "pause");
+    const stopBtn = this._findButton(cfg.state, cfg.stop_button, "stop");
+    const isAvail = (eid) => eid && h?.states?.[eid] && h.states[eid].state !== "unavailable";
+    const open = this._ui.drawer === appKey;
+    return `
+      <div class="ctrl-bar">
+        <button class="pill sm ${isAvail(startBtn) ? "ok" : "muted"}" data-press="${this._esc(startBtn || "")}" data-app="${appKey}" title="${isAvail(startBtn) ? "Start / Wznów program" : "Wymaga aktywnego MobileStart lub wybranego programu"}">▶ Start</button>
+        <button class="pill sm ${isAvail(pauseBtn) ? "amber" : "muted"}" data-press="${this._esc(pauseBtn || "")}" data-app="${appKey}" title="Wstrzymaj program">⏸ Pauza</button>
+        <button class="pill sm ${isAvail(stopBtn) ? "danger" : "muted"}" data-press="${this._esc(stopBtn || "")}" data-app="${appKey}" title="Zatrzymaj program">⏹ Stop</button>
+        <button class="pill sm ${open ? "on" : ""}" style="margin-left:auto;" data-drawer="${appKey}">⚙️ Program ${open ? "▴" : "▾"}</button>
+      </div>
+    `;
+  }
+
+  _programDrawerHtml(appKey, cfg, remoteReady) {
+    if (this._ui.drawer !== appKey) return "";
+    const fetched = this._ui.programs[appKey];
+    const list = fetched && fetched.length ? fetched : MIELE_DEFAULT_PROGRAMS[appKey] || [];
+    const selId = this._ui.selectedProg[appKey] ?? list[0]?.id ?? 1;
+    const loading = !!this._ui.loading[appKey];
+    const toast = this._ui.toast[appKey];
+    const isOven = appKey === "oven";
+
+    return `
+      <div class="drawer">
+        <div class="drawer-head">
+          <span class="drawer-title">📱 Ustawienia i uruchomienie (${fetched ? `API: ${fetched.length} prog.` : "presety Miele"})</span>
+          <button class="pill sm" data-fetch-progs="${appKey}" ${loading ? "disabled" : ""}>${loading ? "⏳ Pobieram..." : "🔄 Pobierz z Miele"}</button>
+        </div>
+
+        ${!remoteReady ? `<div class="hint-warn">⚠️ Włącz <strong>MobileStart / Remote Control</strong> na urządzeniu (i zasilanie ⏻), aby zdalnie uruchomić program.</div>` : ""}
+
+        <div class="drawer-row">
+          <label class="d-lbl">Program</label>
+          <select class="d-sel" data-prog-sel="${appKey}">
+            ${list.map((p) => `<option value="${this._esc(p.id)}" ${Number(selId) === Number(p.id) ? "selected" : ""}>${this._esc(p.name)} (ID ${this._esc(p.id)})</option>`).join("")}
+          </select>
+          <input class="d-num" type="number" min="1" max="999" value="${this._esc(selId)}" data-prog-id="${appKey}" title="Własne Program ID" />
+        </div>
+
+        ${isOven ? `
+          <div class="drawer-col">
+            <div class="drawer-head">
+              <span class="d-lbl">Temperatura docelowa</span>
+              <span class="d-val">${this._ui.ovenTemp}°C</span>
+            </div>
+            <input class="d-range" type="range" min="30" max="250" step="5" value="${this._ui.ovenTemp}" data-oven-temp />
+            <div class="chip-row">
+              ${[100, 160, 180, 200, 220].map((t) => `<button class="chip ${this._ui.ovenTemp === t ? "on" : ""}" data-set-temp="${t}">${t === 100 ? "100°C Para" : `${t}°C`}</button>`).join("")}
+            </div>
+          </div>
+          <div class="drawer-col">
+            <div class="drawer-head">
+              <span class="d-lbl">Czas pieczenia / parowania</span>
+              <span class="d-val">${Math.floor(this._ui.ovenMins / 60)}h ${String(this._ui.ovenMins % 60).padStart(2, "0")}m</span>
+            </div>
+            <div class="chip-row">
+              ${[15, 30, 45, 60, 90].map((m) => `<button class="chip ${this._ui.ovenMins === m ? "on" : ""}" data-set-mins="${m}">${m >= 60 ? `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ""}` : `${m}m`}</button>`).join("")}
+              <input class="d-num" style="width:68px;" type="number" min="1" max="720" value="${this._ui.ovenMins}" data-oven-mins title="Czas w minutach" />
+            </div>
+          </div>
+        ` : ""}
+
+        <button class="launch-btn" data-launch="${appKey}">▶ Ustaw i uruchom program</button>
+
+        ${toast ? `<div class="toast ${toast.ok ? "ok" : "err"}">${this._esc(toast.msg)}</div>` : ""}
+      </div>
+    `;
+  }
+
+  async _fetchPrograms(appKey) {
+    const cfg = this._config?.[appKey];
+    if (!cfg || !this._hass) return;
+    const devId = this._resolveDeviceId(cfg.state, cfg.device_id);
+    if (!devId) {
+      this._ui.toast[appKey] = { ok: false, msg: "Nie znaleziono device_id — podaj je w YAML lub przeładuj integrację Miele." };
+      this._render();
+      return;
+    }
+    this._ui.loading[appKey] = true;
+    this._ui.toast[appKey] = null;
+    this._render();
+    try {
+      const res = await this._hass.callWS({
+        type: "call_service",
+        domain: "miele",
+        service: "get_programs",
+        service_data: { device_id: devId },
+        return_response: true,
+      });
+      const rawList = res?.response?.programs || res?.programs || [];
+      if (Array.isArray(rawList) && rawList.length) {
+        this._ui.programs[appKey] = rawList.map((p) => ({
+          id: p.program_id ?? p.id,
+          name: p.name || p.program_name || p.program || `Program ${p.program_id ?? p.id}`,
+        }));
+        this._ui.selectedProg[appKey] = this._ui.programs[appKey][0].id;
+        this._ui.toast[appKey] = { ok: true, msg: `Pobrano ${rawList.length} programów z urządzenia Miele.` };
+      } else {
+        this._ui.toast[appKey] = { ok: false, msg: "Urządzenie nie zwróciło listy (włącz zasilanie ⏻ i MobileStart)." };
+      }
+    } catch (e) {
+      this._ui.toast[appKey] = { ok: false, msg: `Błąd Miele API: ${e?.message || "włącz urządzenie i MobileStart"}` };
+    } finally {
+      this._ui.loading[appKey] = false;
+      this._render();
+    }
+  }
+
+  async _launchProgram(appKey) {
+    const cfg = this._config?.[appKey];
+    if (!cfg || !this._hass) return;
+    const devId = this._resolveDeviceId(cfg.state, cfg.device_id);
+    const progId = Number(this._ui.selectedProg[appKey] || 1);
+    if (!devId) {
+      this._ui.toast[appKey] = { ok: false, msg: "Brak device_id urządzenia w HA." };
+      this._render();
+      return;
+    }
+    try {
+      if (appKey === "oven") {
+        const hrs = String(Math.floor(this._ui.ovenMins / 60)).padStart(2, "0");
+        const mins = String(this._ui.ovenMins % 60).padStart(2, "0");
+        await this._hass.callService("miele", "set_program_oven", {
+          device_id: devId,
+          program_id: progId,
+          temperature: Number(this._ui.ovenTemp),
+          duration: `${hrs}:${mins}:00`,
+        });
+        this._ui.toast[appKey] = { ok: true, msg: `Wysłano: Program ${progId} · ${this._ui.ovenTemp}°C · ${hrs}:${mins}` };
+      } else {
+        await this._hass.callService("miele", "set_program", {
+          device_id: devId,
+          program_id: progId,
+        });
+        this._ui.toast[appKey] = { ok: true, msg: `Uruchomiono program ID ${progId}.` };
+      }
+    } catch (e) {
+      this._ui.toast[appKey] = { ok: false, msg: `Nie udało się uruchomić: ${e?.message || "sprawdź zasilanie i MobileStart"}` };
+    }
+    this._render();
   }
 
   _meterBar(label, val, entityId, lowThresh = 15) {
@@ -5814,6 +6042,8 @@ class AuroraMieleHubCard extends HTMLElement {
     }));
     const activePlates = plates.filter((p) => p.step !== 0).length;
     const hoodFanOn = h?.states?.[kCfg.hood_fan]?.state === "on";
+    const hoodPct = hoodFanOn ? Number(h?.states?.[kCfg.hood_fan]?.attributes?.percentage ?? 50) : 0;
+    const hoodStep = !hoodFanOn || hoodPct <= 0 ? 0 : hoodPct <= 30 ? 1 : hoodPct <= 60 ? 2 : hoodPct <= 85 ? 3 : 4;
     const hoodLightOn = h?.states?.[kCfg.hood_light]?.state === "on";
     const hoodAmbOn = h?.states?.[kCfg.hood_ambient]?.state === "on";
     const cookingActive = activePlates > 0 || hoodFanOn;
@@ -6081,6 +6311,73 @@ class AuroraMieleHubCard extends HTMLElement {
           50% { opacity: 1; transform: scale(1.03); }
         }
         .coil-hot { animation: heatPulse 1.5s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+
+        /* Miele App Action Bar & Program Drawer */
+        .pill.muted { opacity: 0.52; }
+        .pill.muted:hover { opacity: 0.9; }
+        .ctrl-bar {
+          display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+          padding-top: 10px; border-top: 1px solid rgba(148, 163, 184, 0.12);
+          position: relative; z-index: 1;
+        }
+        .drawer {
+          display: flex; flex-direction: column; gap: 10px; padding: 12px;
+          border-radius: 15px; background: rgba(4, 9, 22, 0.92);
+          border: 1px solid var(--ac-border, rgba(56, 189, 248, 0.45));
+          box-shadow: inset 0 1px 0 rgba(255,255,255,0.06);
+          position: relative; z-index: 1;
+        }
+        .drawer-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+        .drawer-title { font-size: 12px; font-weight: 700; color: #e2e8f0; }
+        .drawer-row { display: flex; align-items: center; gap: 8px; }
+        .drawer-col { display: flex; flex-direction: column; gap: 6px; }
+        .d-lbl { font-size: 11px; font-weight: 600; color: #94a3b8; white-space: nowrap; }
+        .d-val { font-size: 12px; font-weight: 800; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ac-color, #38bdf8); }
+        .d-sel {
+          flex: 1; min-width: 0; background: rgba(15, 23, 42, 0.96);
+          border: 1px solid rgba(148, 163, 184, 0.28); color: #f8fafc;
+          border-radius: 9px; padding: 6px 8px; font-size: 12px; font-weight: 600;
+        }
+        .d-num {
+          width: 62px; background: rgba(15, 23, 42, 0.96);
+          border: 1px solid rgba(148, 163, 184, 0.28); color: #f8fafc;
+          border-radius: 9px; padding: 6px 8px; font-size: 12px; font-family: monospace; text-align: center;
+        }
+        .d-range { width: 100%; accent-color: var(--ac-color, #f97316); cursor: pointer; }
+        .chip-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+        .chip {
+          font-size: 11px; font-weight: 700; padding: 4px 8px; border-radius: 8px;
+          border: 1px solid rgba(148, 163, 184, 0.22); background: rgba(24, 34, 58, 0.8); color: #cbd5e1;
+          cursor: pointer; transition: all 0.15s ease;
+        }
+        .chip.on { background: var(--ac-badge-bg, rgba(56, 189, 248, 0.26)); border-color: var(--ac-color, #38bdf8); color: #fff; }
+        .launch-btn {
+          width: 100%; padding: 9px 12px; border-radius: 11px; border: 1px solid var(--ac-color, #38bdf8);
+          background: linear-gradient(90deg, var(--ac-dim, #0284c7), var(--ac-color, #38bdf8));
+          color: #fff; font-size: 13px; font-weight: 800; letter-spacing: 0.02em; cursor: pointer;
+          box-shadow: 0 6px 20px var(--ac-glow, rgba(56, 189, 248, 0.32));
+          transition: filter 0.15s ease, transform 0.12s ease;
+        }
+        .launch-btn:hover { filter: brightness(1.1); }
+        .launch-btn:active { transform: scale(0.99); }
+        .hint-warn {
+          font-size: 11px; color: #fde68a; background: rgba(251, 191, 36, 0.12);
+          border: 1px solid rgba(251, 191, 36, 0.35); border-radius: 9px; padding: 7px 9px; line-height: 1.35;
+        }
+        .toast { font-size: 11px; font-weight: 600; border-radius: 9px; padding: 7px 9px; }
+        .toast.ok { background: rgba(16, 185, 129, 0.16); border: 1px solid rgba(52, 211, 153, 0.45); color: #6ee7b7; }
+        .toast.err { background: rgba(244, 63, 94, 0.16); border: 1px solid rgba(244, 63, 94, 0.45); color: #fda4af; }
+        .hood-steps {
+          display: inline-flex; align-items: center; gap: 3px; padding: 3px; border-radius: 10px;
+          background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(148, 163, 184, 0.2);
+        }
+        .hood-step {
+          font-size: 11px; font-weight: 800; padding: 4px 8px; border-radius: 7px; border: none;
+          background: transparent; color: #94a3b8; cursor: pointer; transition: all 0.15s ease;
+        }
+        .hood-step:hover { color: #fff; }
+        .hood-step.on { background: rgba(56, 189, 248, 0.28); color: #e0f2fe; box-shadow: 0 0 10px rgba(56, 189, 248, 0.3); }
+        .hood-step.boost.on { background: rgba(244, 63, 94, 0.35); color: #ffe4e6; box-shadow: 0 0 12px rgba(244, 63, 94, 0.4); }
       </style>
 
       <div class="wrap">
@@ -6168,6 +6465,8 @@ class AuroraMieleHubCard extends HTMLElement {
               <span>⚡ ${this._esc(dKwh)} · 💧 ${this._esc(dWat)}</span>
               <span class="${dDoor ? "door-open" : ""}">${dDoor ? "🚪 Drzwi otwarte" : "🔒 Zamknięta"}</span>
             </div>
+            ${this._actionBarHtml("dishwasher", dCfg, dRun, dMob)}
+            ${this._programDrawerHtml("dishwasher", dCfg, dMob)}
           </div>
 
           <!-- 2. PRALKA TWINDOS -->
@@ -6237,6 +6536,8 @@ class AuroraMieleHubCard extends HTMLElement {
               <span>MobileStart: ${wMob ? "Aktywne" : "Wył."}</span>
               <span class="${wDoor ? "door-open" : ""}">${wDoor ? "🚪 Drzwi otwarte" : "🔒 Zamknięta"}</span>
             </div>
+            ${this._actionBarHtml("washer", wCfg, wRun, wMob)}
+            ${this._programDrawerHtml("washer", wCfg, wMob)}
           </div>
 
           <!-- 3. PIEKARNIK PAROWY COMBI -->
@@ -6304,6 +6605,8 @@ class AuroraMieleHubCard extends HTMLElement {
                 </div>
               </div>
             </div>
+            ${this._actionBarHtml("oven", oCfg, oRun, oRemote)}
+            ${this._programDrawerHtml("oven", oCfg, oRemote)}
           </div>
 
           <!-- 4. STREFA GOTOWANIA: PŁYTA 6-POLOWA + OKAP -->
@@ -6313,11 +6616,17 @@ class AuroraMieleHubCard extends HTMLElement {
             <div class="c-head">
               <div>
                 <div class="c-name" data-more-info="${this._esc(kCfg.hob_state)}">Strefa Gotowania · Płyta 6-polowa &amp; Okap</div>
-                <div class="c-sub">${cookingActive ? `Aktywne pola: ${activePlates} · Okap: ${hoodFanOn ? "Wyciąg pracuje" : this._esc(auroraMieleStatePL(strState(h, kCfg.hood_state, "—")))}` : `Płyta: ${this._esc(auroraMieleStatePL(strState(h, kCfg.hob_state, "—")))} · Okap: ${this._esc(auroraMieleStatePL(strState(h, kCfg.hood_state, "—")))}`}</div>
+                <div class="c-sub">${cookingActive ? `Aktywne pola: ${activePlates} · Okap: ${hoodFanOn ? `Bieg ${hoodStep === 4 ? "Boost" : hoodStep}` : this._esc(auroraMieleStatePL(strState(h, kCfg.hood_state, "—")))}` : `Płyta: ${this._esc(auroraMieleStatePL(strState(h, kCfg.hob_state, "—")))} · Okap: ${this._esc(auroraMieleStatePL(strState(h, kCfg.hood_state, "—")))}`}</div>
               </div>
               <div class="row-flex">
                 ${cookingActive ? `<span class="live-pill"><span class="live-dot"></span>GOTOWANIE</span>` : `<span class="idle-pill">STANDBY</span>`}
-                <button class="pill sm ${hoodFanOn ? "on" : ""}" data-toggle="${this._esc(kCfg.hood_fan)}">🌀 Wyciąg ${hoodFanOn ? "WŁ" : "WYŁ"}</button>
+                <div class="hood-steps" title="Bieg wyciągu okapu">
+                  <button class="hood-step ${hoodStep === 0 ? "on" : ""}" data-hood-pct="0" data-hood-entity="${this._esc(kCfg.hood_fan)}">WYŁ</button>
+                  <button class="hood-step ${hoodStep === 1 ? "on" : ""}" data-hood-pct="25" data-hood-entity="${this._esc(kCfg.hood_fan)}">1</button>
+                  <button class="hood-step ${hoodStep === 2 ? "on" : ""}" data-hood-pct="50" data-hood-entity="${this._esc(kCfg.hood_fan)}">2</button>
+                  <button class="hood-step ${hoodStep === 3 ? "on" : ""}" data-hood-pct="75" data-hood-entity="${this._esc(kCfg.hood_fan)}">3</button>
+                  <button class="hood-step boost ${hoodStep === 4 ? "on" : ""}" data-hood-pct="100" data-hood-entity="${this._esc(kCfg.hood_fan)}">B</button>
+                </div>
                 <button class="pill sm ${hoodLightOn ? "amber" : ""}" data-toggle="${this._esc(kCfg.hood_light)}">💡 Robocze</button>
                 <button class="pill sm ${hoodAmbOn ? "on" : ""}" data-toggle="${this._esc(kCfg.hood_ambient)}">✨ Ambient</button>
               </div>
@@ -6436,6 +6745,94 @@ class AuroraMieleHubCard extends HTMLElement {
           entity_id: el.getAttribute("data-sel"),
           option: el.value,
         });
+      });
+    });
+    root.querySelectorAll("[data-press]").forEach((el) => {
+      el.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const eid = el.getAttribute("data-press");
+        const appKey = el.getAttribute("data-app");
+        if (!eid || !this._hass?.states?.[eid] || this._hass.states[eid].state === "unavailable") {
+          if (appKey) {
+            this._ui.drawer = appKey;
+            this._ui.toast[appKey] = { ok: false, msg: "Przycisk niedostępny — sprawdź zasilanie ⏻ i MobileStart na urządzeniu." };
+            this._render();
+          }
+          return;
+        }
+        this._hass.callService("button", "press", { entity_id: eid });
+      });
+    });
+    root.querySelectorAll("[data-drawer]").forEach((el) => {
+      el.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const appKey = el.getAttribute("data-drawer");
+        this._ui.drawer = this._ui.drawer === appKey ? null : appKey;
+        this._render();
+      });
+    });
+    root.querySelectorAll("[data-fetch-progs]").forEach((el) => {
+      el.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        this._fetchPrograms(el.getAttribute("data-fetch-progs"));
+      });
+    });
+    root.querySelectorAll("[data-prog-sel]").forEach((el) => {
+      el.addEventListener("change", () => {
+        const appKey = el.getAttribute("data-prog-sel");
+        this._ui.selectedProg[appKey] = Number(el.value);
+        this._render();
+      });
+    });
+    root.querySelectorAll("[data-prog-id]").forEach((el) => {
+      el.addEventListener("change", () => {
+        const appKey = el.getAttribute("data-prog-id");
+        this._ui.selectedProg[appKey] = Math.max(1, Number(el.value) || 1);
+      });
+    });
+    root.querySelectorAll("[data-oven-temp]").forEach((el) => {
+      el.addEventListener("input", () => {
+        this._ui.ovenTemp = Number(el.value);
+        const valEl = el.previousElementSibling?.querySelector(".d-val");
+        if (valEl) valEl.textContent = `${this._ui.ovenTemp}°C`;
+      });
+      el.addEventListener("change", () => this._render());
+    });
+    root.querySelectorAll("[data-set-temp]").forEach((el) => {
+      el.addEventListener("click", () => {
+        this._ui.ovenTemp = Number(el.getAttribute("data-set-temp"));
+        this._render();
+      });
+    });
+    root.querySelectorAll("[data-set-mins]").forEach((el) => {
+      el.addEventListener("click", () => {
+        this._ui.ovenMins = Number(el.getAttribute("data-set-mins"));
+        this._render();
+      });
+    });
+    root.querySelectorAll("[data-oven-mins]").forEach((el) => {
+      el.addEventListener("change", () => {
+        this._ui.ovenMins = Math.max(1, Math.min(720, Number(el.value) || 30));
+        this._render();
+      });
+    });
+    root.querySelectorAll("[data-launch]").forEach((el) => {
+      el.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        this._launchProgram(el.getAttribute("data-launch"));
+      });
+    });
+    root.querySelectorAll("[data-hood-pct]").forEach((el) => {
+      el.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const eid = el.getAttribute("data-hood-entity");
+        const pct = Number(el.getAttribute("data-hood-pct"));
+        if (!eid) return;
+        if (pct <= 0) {
+          this._hass?.callService("fan", "turn_off", { entity_id: eid });
+        } else {
+          this._hass?.callService("fan", "set_percentage", { entity_id: eid, percentage: pct });
+        }
       });
     });
   }
