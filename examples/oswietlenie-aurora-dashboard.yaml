@@ -17,17 +17,32 @@ views:
             solar_entity: sensor.weather_station_sws_12500_solar_irradiance
             mqtt_status_entity: sensor.govee_integration_mqtt_status
             hide_offline_default: true
-            automations:
+            aurora_automations:
               - entity: input_boolean.aurora_auto_smart_dusk
                 name: 🌇 Inteligentny zmierzch
+                desc: Włącza ogród i podjazd wg zachodu + przesunięcia lub zachmurzenia Sencor (W/m²)
               - entity: input_boolean.aurora_auto_lights_watchdog
                 name: 🛡️ Watchdog Hue/Govee
+                desc: Weryfikuje co 15 min po zmierzchu, ponawia po awarii sieci/MQTT i wysyła alert
               - entity: input_boolean.aurora_auto_goodnight_blinds
-                name: 🌙 Dobranoc (Rolety)
+                name: 🌙 Tryb Dobranoc (Rolety)
+                desc: Po zamknięciu rolet salonu po 20:00 wygasza ogród i zostawia ganek na 20%
               - entity: input_boolean.aurora_auto_eco_battery
-                name: 🔋 Eco TP30
+                name: 🔋 Ochrona baterii TP30 (Eco Noc)
+                desc: Po 22:30 przy niskim SOC baterii SolaX wyłącza reflektory Govee i Twinkly
               - entity: input_boolean.aurora_auto_welcome_home
-                name: 🏠 Powitanie
+                name: 🏠 Scena Powitanie
+                desc: Po powrocie do domu po zmroku rozjaśnia Podjazd i Ganek na 100% na 5 min
+            parameters:
+              - entity: input_number.aurora_dusk_offset_min
+                name: Przesunięcie od zachodu słońca
+              - entity: input_number.aurora_dusk_solar_threshold
+                name: Próg zachmurzenia Sencor
+              - entity: input_number.aurora_goodnight_delay_min
+                name: Opóźnienie wygaszania po roletach
+              - entity: input_number.aurora_eco_soc_threshold
+                name: Próg SOC baterii TP30 (Eco Noc)
+            automations:
               - entity: switch.hue_bridge_automation_ogrod_lampy
                 name: "Hue: Ogród"
               - entity: switch.hue_bridge_automation_oswietlenie_wejscie
@@ -40,195 +55,167 @@ views:
                 name: "Hue: Choinka"
             zones:
               - id: hue
-                name: Ogród & Elewacja (Philips Hue)
-                icon: 🌿
+                name: Ogród & Elewacja (Hue)
                 entities:
                   - entity: light.ogrod_ogrod
                     name: Ogród
-                    icon: 🌲
+                    fixture: post
                     scene_select: select.ogrod_ogrod_scene
                   - entity: light.taras_taras
                     name: Taras
-                    icon: 🏡
+                    fixture: post
                     scene_select: select.taras_taras_scene
                   - entity: light.podjazd_podjazd
                     name: Podjazd
-                    icon: 🚗
+                    fixture: post
                     scene_select: select.podjazd_podjazd_scene
                   - entity: light.ganek_ganek
                     name: Ganek
-                    icon: 🚪
+                    fixture: wall
                     scene_select: select.ganek_ganek_scene
                   - entity: light.balkony_balkony
                     name: Balkony
-                    icon: 🏛️
+                    fixture: wall
                     scene_select: select.balkony_balkony_scene
 
               - id: govee
-                name: Govee Zewnętrzne (RGBIC)
-                icon: 🌈
+                name: Govee Zewnętrzne
                 entities:
                   - entity: light.permanent_lights_2
                     name: Permanent Lights 2
-                    icon: ✨
+                    fixture: strip
                     scene_select: select.permanent_lights_2_scene
                     dreamview_switch: switch.permanent_lights_2_dreamview
                     music_switch: switch.permanent_lights_2_music_mode
                   - entity: light.outdoor_strip_light
                     name: Outdoor Strip Light
-                    icon: 〰️
+                    fixture: strip
                     scene_select: select.outdoor_strip_light_scene
                     music_switch: switch.outdoor_strip_light_music_mode
                   - entity: light.outdoor_spotlights
                     name: Outdoor Spotlights
-                    icon: 🔦
+                    fixture: spotlight
                     scene_select: select.outdoor_spotlights_scene
                     music_switch: switch.outdoor_spotlights_music_mode
                   - entity: light.flood_lights
                     name: Flood Lights 1
-                    icon: 💡
+                    fixture: flood
                     scene_select: select.flood_lights_scene
                     dreamview_switch: switch.flood_lights_dreamview
                     music_switch: switch.flood_lights_music_mode
                   - entity: light.flood_lights2
                     name: Flood Lights 2
-                    icon: 💡
+                    fixture: flood
                     scene_select: select.flood_lights2_scene
                     dreamview_switch: switch.flood_lights2_dreamview
                     music_switch: switch.flood_lights2_music_mode
                   - entity: light.flood_lights3
                     name: Flood Lights 3
-                    icon: 💡
+                    fixture: flood
                     scene_select: select.flood_lights3_scene
                     dreamview_switch: switch.flood_lights3_dreamview
                     music_switch: switch.flood_lights3_music_mode
                   - entity: light.triad_flood_light
                     name: Triad Flood Light
-                    icon: 🔆
+                    fixture: flood
                     scene_select: select.triad_flood_light_scene
                     dreamview_switch: switch.triad_flood_light_dreamview
                     music_switch: switch.triad_flood_light_music_mode
                   - entity: light.brzoza
                     name: Brzoza
-                    icon: 🌳
+                    fixture: tree
                     scene_select: select.brzoza_scene
                     music_switch: switch.brzoza_music_mode
 
               - id: twinkly
-                name: Twinkly · Elewacja i Garaż
-                icon: ✨
+                name: Twinkly Elewacja
                 entities:
                   - entity: light.ganek_wejscie
                     name: Twinkly Wejście
-                    icon: 🌟
+                    fixture: twinkly
                     scene_select: select.ganek_wejscie_mode
                   - entity: light.garaz_garaz1
                     name: Twinkly Garaż 1
-                    icon: 🌟
+                    fixture: twinkly
                     scene_select: select.garaz_garaz1_mode
                   - entity: light.garaz_garaz2
                     name: Twinkly Garaż 2
-                    icon: 🌟
+                    fixture: twinkly
                     scene_select: select.garaz_garaz2_mode
                   - entity: light.garaz_garaz3
                     name: Twinkly Garaż 3
-                    icon: 🌟
+                    fixture: twinkly
                     scene_select: select.garaz_garaz3_mode
                   - entity: light.garaz_garaz4
                     name: Twinkly Garaż 4
-                    icon: 🌟
+                    fixture: twinkly
                     scene_select: select.garaz_garaz4_mode
                   - entity: light.garaz_garaz5
                     name: Twinkly Garaż 5
-                    icon: 🌟
+                    fixture: twinkly
                     scene_select: select.garaz_garaz5_mode
                   - entity: light.garaz_garaz6
                     name: Twinkly Garaż 6
-                    icon: 🌟
+                    fixture: twinkly
                     scene_select: select.garaz_garaz6_mode
 
               - id: seasonal
-                name: Dekoracje Sezonowe & Choinki
-                icon: 🎄
+                name: Sezonowe & Choinki
                 entities:
                   - entity: light.chionka_salon_chionka_salon
                     name: Choinka Salon
-                    icon: 🎄
+                    fixture: tree
                     scene_select: select.chionka_salon_chionka_salon_scene
                   - entity: light.chionka_salon_festavia_string_wejscie
                     name: Festavia Wejście
-                    icon: ✨
+                    fixture: twinkly
                   - entity: light.balkony_choinka
                     name: Choinka Balkony
-                    icon: 🎄
+                    fixture: tree
                   - entity: light.balkony_festavia_string_choinka
                     name: Festavia Balkony
-                    icon: ✨
+                    fixture: twinkly
                   - entity: light.szopka
                     name: Szopka
-                    icon: ⭐
+                    fixture: star
                     scene_select: select.szopka_scene
                     music_switch: switch.szopka_music_mode
                   - entity: light.dynia
                     name: Dynia 1
-                    icon: 🎃
+                    fixture: pumpkin
                     scene_select: select.dynia_scene
                     music_switch: switch.dynia_music_mode
                   - entity: light.dynia2
                     name: Dynia 2
-                    icon: 🎃
+                    fixture: pumpkin
                     scene_select: select.dynia2_scene
                     music_switch: switch.dynia2_music_mode
                   - entity: light.szkielet
                     name: Szkielet
-                    icon: 💀
+                    fixture: pumpkin
                     scene_select: select.szkielet_scene
                     music_switch: switch.szkielet_music_mode
 
               - id: rooms
                 name: Pokoje & Wnętrze
-                icon: 🛋️
                 entities:
                   - entity: light.lampa_hania
                     name: Lampa Hania
-                    icon: 🛋️
+                    fixture: lamp
                     scene_select: select.lampa_hania_scene
                     music_switch: switch.lampa_hania_music_mode
                   - entity: light.lampa_julia
                     name: Lampa Julia
-                    icon: 🛋️
+                    fixture: lamp
                     scene_select: select.lampa_julia_scene
                     music_switch: switch.lampa_julia_music_mode
                   - entity: light.pokoj_goscinny_pokoj_goscinny
                     name: Pokój gościnny
-                    icon: 🛏️
+                    fixture: lamp
                     scene_select: select.pokoj_goscinny_pokoj_goscinny_scene
                   - entity: light.hood_light
                     name: Okap · Światło
-                    icon: 🍳
+                    fixture: hood
                   - entity: light.hood_ambient_light
                     name: Okap · Ambient
-                    icon: 🍳
-
-      - type: grid
-        column_span: 3
-        cards:
-          - type: custom:bubble-card
-            card_type: separator
-            name: Parametry Inteligentnego Zmierzchu i Automatyzacji
-            icon: mdi:tune-variant
-            grid_options:
-              columns: full
-          - type: entities
-            show_header_toggle: false
-            grid_options:
-              columns: full
-            entities:
-              - entity: input_number.aurora_dusk_offset_min
-                name: Przesunięcie od zachodu słońca (min)
-              - entity: input_number.aurora_dusk_solar_threshold
-                name: Próg zachmurzenia Sencor (W/m²)
-              - entity: input_number.aurora_goodnight_delay_min
-                name: Opóźnienie wygaszania po zamknięciu rolet (min)
-              - entity: input_number.aurora_eco_soc_threshold
-                name: Próg SOC baterii TP30 dla trybu Eco Noc (%)
+                    fixture: hood
