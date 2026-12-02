@@ -18,16 +18,26 @@ views:
             mqtt_status_entity: sensor.govee_integration_mqtt_status
             hide_offline_default: true
             automations:
+              - entity: input_boolean.aurora_auto_smart_dusk
+                name: 🌇 Inteligentny zmierzch
+              - entity: input_boolean.aurora_auto_lights_watchdog
+                name: 🛡️ Watchdog Hue/Govee
+              - entity: input_boolean.aurora_auto_goodnight_blinds
+                name: 🌙 Dobranoc (Rolety)
+              - entity: input_boolean.aurora_auto_eco_battery
+                name: 🔋 Eco TP30
+              - entity: input_boolean.aurora_auto_welcome_home
+                name: 🏠 Powitanie
               - entity: switch.hue_bridge_automation_ogrod_lampy
-                name: Ogród lampy
+                name: "Hue: Ogród"
               - entity: switch.hue_bridge_automation_oswietlenie_wejscie
-                name: Wejście
+                name: "Hue: Wejście"
               - entity: switch.hue_bridge_automation_balkony_rano
-                name: Balkony rano
+                name: "Hue: Balkony rano"
               - entity: switch.hue_bridge_automation_balkony_wieczor
-                name: Balkony wieczór
+                name: "Hue: Balkony wieczór"
               - entity: switch.hue_bridge_automation_choinka
-                name: Choinka
+                name: "Hue: Choinka"
             zones:
               - id: hue
                 name: Ogród & Elewacja (Philips Hue)
@@ -199,3 +209,26 @@ views:
                   - entity: light.hood_ambient_light
                     name: Okap · Ambient
                     icon: 🍳
+
+      - type: grid
+        column_span: 3
+        cards:
+          - type: custom:bubble-card
+            card_type: separator
+            name: Parametry Inteligentnego Zmierzchu i Automatyzacji
+            icon: mdi:tune-variant
+            grid_options:
+              columns: full
+          - type: entities
+            show_header_toggle: false
+            grid_options:
+              columns: full
+            entities:
+              - entity: input_number.aurora_dusk_offset_min
+                name: Przesunięcie od zachodu słońca (min)
+              - entity: input_number.aurora_dusk_solar_threshold
+                name: Próg zachmurzenia Sencor (W/m²)
+              - entity: input_number.aurora_goodnight_delay_min
+                name: Opóźnienie wygaszania po zamknięciu rolet (min)
+              - entity: input_number.aurora_eco_soc_threshold
+                name: Próg SOC baterii TP30 dla trybu Eco Noc (%)
