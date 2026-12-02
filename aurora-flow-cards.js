@@ -17,7 +17,7 @@
  *  - window.customIcons.aurora            (Custom SVG icon pack: aurora:lwz-unit, aurora:solax-pv, aurora:blinds, aurora:lights, aurora:miele, aurora:vacuum, etc.)
  */
 
-const CARD_VERSION = "1.13.0";
+const CARD_VERSION = "1.13.1";
 console.info(
   `%c AURORA-FLOW-CARDS %c v${CARD_VERSION} `,
   "color:#fff;background:#f97316;font-weight:700;padding:2px 6px;border-radius:4px 0 0 4px;",
@@ -7513,6 +7513,7 @@ class AuroraHomeHubCard extends HTMLElement {
     this._config = {
       title: cfg.title || "Dom · Centrum Dowodzenia",
       house_image: cfg.house_image || "",
+      house_nav: cfg.house_nav || "",
       weather: {
         entity: "weather.dom",
         out_temp: "sensor.weather_station_sws_12500_outside_temperature",
@@ -7520,6 +7521,7 @@ class AuroraHomeHubCard extends HTMLElement {
         humidity: "sensor.weather_station_sws_12500_outside_humidity",
         wind: "sensor.weather_station_sws_12500_wind_speed",
         pressure: "sensor.weather_station_sws_12500_barometric_pressure",
+        nav: "",
         ...(cfg.weather || {}),
       },
       energy: {
@@ -7985,7 +7987,7 @@ class AuroraHomeHubCard extends HTMLElement {
                   </g>
                 </svg>
 
-                <div class="medallion">
+                <div class="medallion" ${c.house_nav ? `data-nav="${this._esc(c.house_nav)}" style="cursor:pointer;"` : ""}>
                   ${usePhoto
                     ? `<img class="med-img" src="${this._esc(c.house_image)}" alt="Dom" id="houseImg" />`
                     : `<svg class="med-img" viewBox="0 0 240 240">
@@ -8070,7 +8072,7 @@ class AuroraHomeHubCard extends HTMLElement {
 
           <!-- Col 2: Media Sony 77" + Liebherr Fridge -->
           <div class="glass">
-            <div class="deck-title"><span>📺 ${this._esc(c.media.name)}</span><span class="pill sm ${mOn ? "on" : ""}">${mOn ? "WŁĄCZONY" : "STANDBY"}</span></div>
+            <div class="deck-title"><span ${c.media.nav ? `data-nav="${this._esc(c.media.nav)}" style="cursor:pointer;"` : ""}>📺 ${this._esc(c.media.name)}</span><span class="pill sm ${mOn ? "on" : ""}">${mOn ? "WŁĄCZONY" : "STANDBY"}</span></div>
             <div class="media-box">
               <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
                 <div style="min-width:0;">
@@ -8094,8 +8096,8 @@ class AuroraHomeHubCard extends HTMLElement {
 
           <!-- Col 3: Sencor Weather -->
           <div class="glass">
-            <div class="deck-title"><span>🌦️ Pogoda · Sencor SWS 12500</span><span style="font-size:11px;color:#94a3b8;">${this._esc(wState)}</span></div>
-            <div class="w-box" data-more-info="${this._esc(c.weather.entity)}">
+            <div class="deck-title"><span ${c.weather.nav ? `data-nav="${this._esc(c.weather.nav)}" style="cursor:pointer;"` : ""}>🌦️ Pogoda · Sencor SWS 12500</span><span style="font-size:11px;color:#94a3b8;">${this._esc(wState)}</span></div>
+            <div class="w-box" ${c.weather.nav ? `data-nav="${this._esc(c.weather.nav)}"` : `data-more-info="${this._esc(c.weather.entity)}"`}>
               <div>
                 <div style="font-size:28px;font-weight:900;font-family:monospace;color:#fff;line-height:1;">${outT !== null ? `${outT.toFixed(1)}°C` : "—"}</div>
                 <div style="font-size:11px;color:#94a3b8;margin-top:4px;">Wewnątrz: <strong style="color:#6ee7b7;">${inT !== null ? `${inT.toFixed(1)}°C` : "—"}</strong></div>
