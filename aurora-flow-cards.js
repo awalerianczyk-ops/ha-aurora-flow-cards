@@ -1,16 +1,17 @@
 /**
- * Aurora Flow Cards for Home Assistant (v1.1.0)
+ * Aurora Flow Cards for Home Assistant (v1.2.0)
  * Modular Spatial Obsidian + Multi-Layer Aurora Ribbons cards & custom icons
  * Designed for Stiebel Eltron LWZ (stiebel_eltron_isg) & Sencor SWS 12500 Weather Station.
  *
  * Registered components:
- *  - custom:aurora-lwz-hub-card       (Animated thermal & ventilation flow hub)
- *  - custom:aurora-lwz-analytics-card (Multi-period COP/SCOP & outdoor-temp analytics via HA Recorder)
- *  - custom:aurora-weather-hub-card   (Sencor SWS 12500 weather hub + 9 animated 2.5D weather scenes)
- *  - window.customIcons.aurora        (Custom SVG icon pack: aurora:lwz-unit, aurora:floor-heating, etc.)
+ *  - custom:aurora-lwz-hub-card         (Animated thermal & ventilation flow hub)
+ *  - custom:aurora-lwz-analytics-card   (Multi-period COP/SCOP & outdoor-temp analytics via HA Recorder)
+ *  - custom:aurora-weather-hub-card     (Sencor SWS 12500 hub with centered 2.5D weather icon above wind rose)
+ *  - custom:aurora-weather-analytics-card (Multi-period weather stats, extremes & insights via HA Recorder)
+ *  - window.customIcons.aurora          (Custom SVG icon pack: aurora:lwz-unit, aurora:floor-heating, etc.)
  */
 
-const CARD_VERSION = "1.1.0";
+const CARD_VERSION = "1.2.0";
 console.info(
   `%c AURORA-FLOW-CARDS %c v${CARD_VERSION} `,
   "color:#fff;background:#f97316;font-weight:700;padding:2px 6px;border-radius:4px 0 0 4px;",
@@ -1325,6 +1326,8 @@ class AuroraWeatherHubCard extends HTMLElement {
     return {
       title: "Stacja Sencor SWS 12500",
       entity_prefix: "weather_station_sws_12500_",
+      pv_power_entity: "",
+      pv_peak_kw: 10,
       gust_alert_threshold: 40,
       show_header: true,
     };
@@ -1334,6 +1337,8 @@ class AuroraWeatherHubCard extends HTMLElement {
     this._config = {
       title: "Stacja Sencor SWS 12500",
       entity_prefix: "weather_station_sws_12500_",
+      pv_power_entity: "",
+      pv_peak_kw: 10,
       gust_alert_threshold: 40,
       show_header: true,
       ...config,
@@ -1355,21 +1360,59 @@ class AuroraWeatherHubCard extends HTMLElement {
   }
 
   getCardSize() {
-    return 7;
+    return 8;
+  }
+
+  _estimateCloudCover(solar) {
+    const sunObj = this._hass && this._hass.states["sun.sun"];
+    const elev = sunObj && sunObj.attributes && typeof sunObj.attributes.elevation === "number"
+      ? sunObj.attributes.elevation : 35;
+    const isNight = (sunObj && sunObj.state === "below_horizon") || (elev <= 1 && (solar === null || solar < 15));
+    if (isNight) return { isNight: true, cloudPct: null, pvKw: null, source: "Noc" };
+
+    const clearFactor = Math.max(0.18, Math.sin((Math.max(5, elev) * Math.PI) / 180));
+    let cloudIrr = null;
+    if (solar !== null && solar >= 0) {
+      const expectedIrr = 950 * clearFactor;
+      const ratio = Math.min(1, solar / Math.max(80, expectedIrr));
+      cloudIrr = Math.round((1 - ratio) * 100);
+    }
+
+    let cloudPv = null;
+    let pvKw = null;
+    const pvEnt = this._config.pv_power_entity;
+    if (pvEnt && this._hass && this._hass.states[pvEnt]) {
+      const raw = parseFloat(this._hass.states[pvEnt].state);
+      if (Number.isFinite(raw)) {
+        const unit = (this._hass.states[pvEnt].attributes && this._hass.states[pvEnt].attributes.unit_of_measurement) || "W";
+        pvKw = unit.toLowerCase() === "w" ? raw / 1000 : raw;
+        const peak = Number(this._config.pv_peak_kw) || 10;
+        const expectedKw = peak * clearFactor * 0.85;
+        const ratio = Math.min(1, Math.max(0, pvKw) / Math.max(0.4, expectedKw));
+        cloudPv = Math.round((1 - ratio) * 100);
+      }
+    }
+
+    if (cloudPv !== null && cloudIrr !== null) {
+      return { isNight: false, cloudPct: Math.round(cloudPv * 0.6 + cloudIrr * 0.4), pvKw, source: "PV + SWS" };
+    }
+    if (cloudPv !== null) {
+      return { isNight: false, cloudPct: cloudPv, pvKw, source: "PV Solax" };
+    }
+    return { isNight: false, cloudPct: cloudIrr !== null ? cloudIrr : 50, pvKw: null, source: "SWS W/m²" };
   }
 
   _detectScene(temp, hum, dew, solar, rain, gust) {
-    const sunBelow = this._hass && this._hass.states["sun.sun"] && this._hass.states["sun.sun"].state === "below_horizon";
-    const isNight = sunBelow || (solar !== null && solar < 15);
-    if (rain > 3.5 && gust >= 35) return { id: "storm", label: "Burza / Ulewa", color: "#818cf8", glow: "rgba(99,102,241,0.22)", border: "rgba(129,140,248,0.52)" };
-    if (rain > 0 && temp !== null && temp <= 1.0) return { id: "snow", label: "Opady śniegu", color: "#67e8f9", glow: "rgba(34,211,238,0.22)", border: "rgba(103,232,249,0.48)" };
-    if (rain > 0) return { id: "rain", label: rain > 3.5 ? "Ulewa" : "Opady deszczu", color: "#60a5fa", glow: "rgba(59,130,246,0.22)", border: "rgba(96,165,250,0.48)" };
-    if (gust >= (Number(this._config.gust_alert_threshold) || 40)) return { id: "wind", label: "Wichura / Silny wiatr", color: "#2dd4bf", glow: "rgba(20,184,166,0.22)", border: "rgba(239,68,68,0.55)" };
-    if (hum !== null && dew !== null && temp !== null && hum >= 93 && temp - dew <= 1.2) return { id: "fog", label: "Mgła / Zamglenie", color: "#cbd5e1", glow: "rgba(148,163,184,0.18)", border: "rgba(203,213,225,0.36)" };
-    if (isNight) return { id: "night", label: "Pogodna noc", color: "#818cf8", glow: "rgba(99,102,241,0.18)", border: "rgba(129,140,248,0.4)" };
-    if (solar !== null && solar >= 450) return { id: "sunny", label: "Słonecznie / Bezchmurnie", color: "#fbbf24", glow: "rgba(245,158,11,0.19)", border: "rgba(251,191,36,0.44)" };
-    if (solar !== null && solar >= 150) return { id: "partly", label: "Częściowe zachmurzenie", color: "#38bdf8", glow: "rgba(56,189,248,0.16)", border: "rgba(56,189,248,0.38)" };
-    return { id: "cloudy", label: "Pochmurno", color: "#94a3b8", glow: "rgba(148,163,184,0.14)", border: "rgba(148,163,184,0.32)" };
+    const sky = this._estimateCloudCover(solar);
+    if (rain > 3.5 && gust >= 35) return { id: "storm", label: "Burza / Ulewa", color: "#818cf8", glow: "rgba(99,102,241,0.22)", border: "rgba(129,140,248,0.52)", sky };
+    if (rain > 0 && temp !== null && temp <= 1.0) return { id: "snow", label: "Opady śniegu", color: "#67e8f9", glow: "rgba(34,211,238,0.22)", border: "rgba(103,232,249,0.48)", sky };
+    if (rain > 0) return { id: "rain", label: rain > 3.5 ? "Ulewa" : "Opady deszczu", color: "#60a5fa", glow: "rgba(59,130,246,0.22)", border: "rgba(96,165,250,0.48)", sky };
+    if (gust >= (Number(this._config.gust_alert_threshold) || 40)) return { id: "wind", label: "Wichura / Silny wiatr", color: "#2dd4bf", glow: "rgba(20,184,166,0.22)", border: "rgba(239,68,68,0.55)", sky };
+    if (hum !== null && dew !== null && temp !== null && hum >= 93 && temp - dew <= 1.2) return { id: "fog", label: "Mgła / Zamglenie", color: "#cbd5e1", glow: "rgba(148,163,184,0.18)", border: "rgba(203,213,225,0.36)", sky };
+    if (sky.isNight) return { id: "night", label: "Pogodna noc", color: "#818cf8", glow: "rgba(99,102,241,0.18)", border: "rgba(129,140,248,0.4)", sky };
+    if (sky.cloudPct !== null && sky.cloudPct <= 25) return { id: "sunny", label: "Słonecznie / Bezchmurnie", color: "#fbbf24", glow: "rgba(245,158,11,0.19)", border: "rgba(251,191,36,0.44)", sky };
+    if (sky.cloudPct !== null && sky.cloudPct <= 68) return { id: "partly", label: "Częściowe zachmurzenie", color: "#38bdf8", glow: "rgba(56,189,248,0.16)", border: "rgba(56,189,248,0.38)", sky };
+    return { id: "cloudy", label: "Pochmurno", color: "#94a3b8", glow: "rgba(148,163,184,0.14)", border: "rgba(148,163,184,0.32)", sky };
   }
 
   _renderSkeleton() {
@@ -1470,7 +1513,6 @@ class AuroraWeatherHubCard extends HTMLElement {
         ${this._config.show_header !== false ? `
         <div class="header">
           <div class="h-left">
-            <div class="scene-box" id="scene-box"></div>
             <div>
               <h2 class="title">${this._config.title}</h2>
               <div class="badges">
@@ -1486,7 +1528,7 @@ class AuroraWeatherHubCard extends HTMLElement {
         </div>` : ""}
 
         <div class="svg-wrap">
-          <svg class="main" viewBox="0 0 1060 450">
+          <svg class="main" viewBox="0 0 1060 500">
             <defs>
               <filter id="glow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
               <filter id="glowWide" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="14"/></filter>
@@ -1500,39 +1542,49 @@ class AuroraWeatherHubCard extends HTMLElement {
               <clipPath id="rainClip"><rect x="10" y="14" width="38" height="72" rx="12"/></clipPath>
             </defs>
 
-            <!-- AURORA CONDUITS -->
-            <path d="M 310 118 C 365 118, 380 170, 424 190" class="conduit-outer" stroke-width="14"/>
-            <path d="M 310 118 C 365 118, 380 170, 424 190" class="aurora-bed" stroke="url(#gTemp)" stroke-width="10" opacity="0.26" filter="url(#glow)"/>
-            <path d="M 310 118 C 365 118, 380 170, 424 190" class="aurora-r1" stroke="url(#gTemp)" stroke-width="5.5" filter="url(#glow)" style="--dur:2.2s"/>
+            <!-- AURORA CONDUITS CONNECTING 4 ZONES TO WIND ROSE -->
+            <path d="M 310 140 C 365 140, 378 245, 424 272" class="conduit-outer" stroke-width="14"/>
+            <path d="M 310 140 C 365 140, 378 245, 424 272" class="aurora-bed" stroke="url(#gTemp)" stroke-width="10" opacity="0.26" filter="url(#glow)"/>
+            <path d="M 310 140 C 365 140, 378 245, 424 272" class="aurora-r1" stroke="url(#gTemp)" stroke-width="5.5" filter="url(#glow)" style="--dur:2.2s"/>
 
-            <path d="M 750 118 C 695 118, 680 170, 636 190" class="conduit-outer" stroke-width="14"/>
-            <path id="w-sun-bed" d="M 750 118 C 695 118, 680 170, 636 190" class="aurora-bed" stroke="url(#gSun)" stroke-width="10" opacity="0.28" filter="url(#glow)"/>
-            <path id="w-sun-r1" d="M 750 118 C 695 118, 680 170, 636 190" class="aurora-r1" stroke="url(#gSun)" stroke-width="5.5" filter="url(#glow)" style="--dur:1.8s"/>
+            <path d="M 750 140 C 695 140, 682 245, 636 272" class="conduit-outer" stroke-width="14"/>
+            <path id="w-sun-bed" d="M 750 140 C 695 140, 682 245, 636 272" class="aurora-bed" stroke="url(#gSun)" stroke-width="10" opacity="0.28" filter="url(#glow)"/>
+            <path id="w-sun-r1" d="M 750 140 C 695 140, 682 245, 636 272" class="aurora-r1" stroke="url(#gSun)" stroke-width="5.5" filter="url(#glow)" style="--dur:1.8s"/>
 
-            <path d="M 310 336 C 365 336, 380 280, 424 260" class="conduit-outer" stroke-width="14"/>
-            <path d="M 310 336 C 365 336, 380 280, 424 260" class="aurora-bed" stroke="url(#gPress)" stroke-width="10" opacity="0.24" filter="url(#glow)"/>
-            <path d="M 310 336 C 365 336, 380 280, 424 260" class="aurora-r1" stroke="url(#gPress)" stroke-width="5" filter="url(#glow)" style="--dur:2.4s"/>
+            <path d="M 310 380 C 365 380, 378 355, 412 345" class="conduit-outer" stroke-width="14"/>
+            <path d="M 310 380 C 365 380, 378 355, 412 345" class="aurora-bed" stroke="url(#gPress)" stroke-width="10" opacity="0.24" filter="url(#glow)"/>
+            <path d="M 310 380 C 365 380, 378 355, 412 345" class="aurora-r1" stroke="url(#gPress)" stroke-width="5" filter="url(#glow)" style="--dur:2.4s"/>
 
-            <path d="M 750 336 C 695 336, 680 280, 636 260" class="conduit-outer" stroke-width="14"/>
-            <path id="w-rain-bed" d="M 750 336 C 695 336, 680 280, 636 260" class="aurora-bed flow-off" stroke="url(#gRain)" stroke-width="11" opacity="0.32" filter="url(#glow)"/>
-            <path id="w-rain-r1" d="M 750 336 C 695 336, 680 280, 636 260" class="aurora-r1 flow-off" stroke="url(#gRain)" stroke-width="5.5" filter="url(#glow)" style="--dur:1.3s"/>
-            <path id="w-rain-c1" d="M 750 336 C 695 336, 680 280, 636 260" class="aurora-core flow-off" stroke-width="2" style="--dur:1.3s"/>
+            <path d="M 750 380 C 695 380, 682 355, 648 345" class="conduit-outer" stroke-width="14"/>
+            <path id="w-rain-bed" d="M 750 380 C 695 380, 682 355, 648 345" class="aurora-bed flow-off" stroke="url(#gRain)" stroke-width="11" opacity="0.32" filter="url(#glow)"/>
+            <path id="w-rain-r1" d="M 750 380 C 695 380, 682 355, 648 345" class="aurora-r1 flow-off" stroke="url(#gRain)" stroke-width="5.5" filter="url(#glow)" style="--dur:1.3s"/>
+            <path id="w-rain-c1" d="M 750 380 C 695 380, 682 355, 648 345" class="aurora-core flow-off" stroke-width="2" style="--dur:1.3s"/>
 
-            <!-- CENTER: 360° WIND COMPASS + ZERO-WOBBLE ANEMOMETER -->
-            <g class="clickable" data-entity="${e.wind_speed}" transform="translate(530, 225)">
-              <circle id="center-aura" cx="0" cy="0" r="140" fill="#38bdf8" fill-opacity="0.14" filter="url(#glowWide)" class="breath"/>
-              <circle cx="0" cy="0" r="130" fill="url(#glassCard)" stroke="url(#glassBorder)" stroke-width="1.8"/>
-              <circle cx="0" cy="0" r="112" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="1.2" stroke-dasharray="3 7"/>
-              <text x="0" y="-114" text-anchor="middle" font-size="12" font-weight="800" fill="#38bdf8">N</text>
-              <text x="117" y="4" text-anchor="middle" font-size="11" font-weight="700" fill="#94a3b8">E</text>
-              <text x="0" y="123" text-anchor="middle" font-size="11" font-weight="700" fill="#94a3b8">S</text>
-              <text x="-117" y="4" text-anchor="middle" font-size="11" font-weight="700" fill="#94a3b8">W</text>
+            <!-- TOP-CENTER HERO: PROMINENT ANIMATED 2.5D WEATHER CONDITION GRAPHIC ABOVE WIND ROSE -->
+            <g class="clickable" data-entity="${e.outside_temperature}" transform="translate(410, 6)">
+              <rect class="card-bg" width="240" height="156" rx="26" fill="url(#glassCard)" stroke="url(#glassBorder)" stroke-width="1.5"/>
+              <circle id="scene-aura" cx="120" cy="66" r="56" fill="#fbbf24" fill-opacity="0.16" filter="url(#glowWide)" class="breath"/>
+              <foreignObject x="54" y="4" width="132" height="122">
+                <div xmlns="http://www.w3.org/1999/xhtml" id="scene-box" style="width:132px;height:122px;display:flex;align-items:center;justify-content:center;"></div>
+              </foreignObject>
+              <text id="scene-label" x="120" y="142" text-anchor="middle" class="t-title" style="fill:#fde047">Ładowanie...</text>
+            </g>
+
+            <!-- CENTER-BOTTOM: 360° WIND COMPASS + ZERO-WOBBLE ANEMOMETER -->
+            <g class="clickable" data-entity="${e.wind_speed}" transform="translate(530, 334)">
+              <circle id="center-aura" cx="0" cy="0" r="144" fill="#38bdf8" fill-opacity="0.14" filter="url(#glowWide)" class="breath"/>
+              <circle cx="0" cy="0" r="134" fill="url(#glassCard)" stroke="url(#glassBorder)" stroke-width="1.8"/>
+              <circle cx="0" cy="0" r="115" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="1.2" stroke-dasharray="3 7"/>
+              <text x="0" y="-118" text-anchor="middle" font-size="12" font-weight="800" fill="#38bdf8">N</text>
+              <text x="120" y="4" text-anchor="middle" font-size="11" font-weight="700" fill="#94a3b8">E</text>
+              <text x="0" y="126" text-anchor="middle" font-size="11" font-weight="700" fill="#94a3b8">S</text>
+              <text x="-120" y="4" text-anchor="middle" font-size="11" font-weight="700" fill="#94a3b8">W</text>
               <g id="wind-needle" class="compass-needle">
-                <polygon id="needle-tip" points="0,-106 -7,-88 7,-88" fill="#2dd4bf" filter="url(#glow)"/>
+                <polygon id="needle-tip" points="0,-109 -7,-91 7,-91" fill="#2dd4bf" filter="url(#glow)"/>
               </g>
-              <circle cx="0" cy="0" r="86" fill="#050a14" fill-opacity="0.92" stroke="rgba(255,255,255,0.1)" stroke-width="1.5"/>
-              <circle id="wind-arc" cx="0" cy="0" r="86" fill="none" stroke="#2dd4bf" stroke-width="4" stroke-dasharray="0 540" stroke-linecap="round" transform="rotate(-90)" filter="url(#glow)"/>
-              <g transform="translate(0, -44)">
+              <circle cx="0" cy="0" r="88" fill="#050a14" fill-opacity="0.92" stroke="rgba(255,255,255,0.1)" stroke-width="1.5"/>
+              <circle id="wind-arc" cx="0" cy="0" r="88" fill="none" stroke="#2dd4bf" stroke-width="4" stroke-dasharray="0 553" stroke-linecap="round" transform="rotate(-90)" filter="url(#glow)"/>
+              <g transform="translate(0, -45)">
                 <circle cx="0" cy="0" r="19" fill="rgba(45,212,191,0.08)" stroke="rgba(45,212,191,0.3)" stroke-width="1.2"/>
                 <g id="anem" class="rotor-0 rotor-stop">
                   <g transform="rotate(0)"><line x1="0" y1="0" x2="0" y2="-13" stroke="#99f6e4" stroke-width="1.8"/><circle cx="0" cy="-14" r="3.4" fill="#2dd4bf"/></g>
@@ -1542,13 +1594,13 @@ class AuroraWeatherHubCard extends HTMLElement {
                 </g>
               </g>
               <text id="v-hero-t" x="0" y="10" text-anchor="middle" class="t-hero">—°C</text>
-              <text id="v-hero-w" x="0" y="34" text-anchor="middle" class="t-val" style="fill:#5eead4">Wiatr: —</text>
-              <text id="v-hero-g" x="0" y="54" text-anchor="middle" class="t-sub">Porywy: —</text>
+              <text id="v-hero-w" x="0" y="35" text-anchor="middle" class="t-val" style="fill:#5eead4">Wiatr: —</text>
+              <text id="v-hero-g" x="0" y="55" text-anchor="middle" class="t-sub">Porywy: —</text>
             </g>
 
             <!-- TOP-LEFT: OUTDOOR CLIMATE -->
-            <g class="clickable" data-entity="${e.outside_temperature}" transform="translate(18, 20)">
-              <rect class="card-bg" width="292" height="194" rx="26" fill="url(#glassCard)" stroke="url(#glassBorder)" stroke-width="1.5"/>
+            <g class="clickable" data-entity="${e.outside_temperature}" transform="translate(18, 36)">
+              <rect class="card-bg" width="292" height="198" rx="26" fill="url(#glassCard)" stroke="url(#glassBorder)" stroke-width="1.5"/>
               <g transform="translate(46, 52)">
                 <circle cx="0" cy="0" r="24" fill="#050a14" stroke="rgba(255,255,255,0.08)" stroke-width="3.5"/>
                 <circle id="hum-arc" cx="0" cy="0" r="24" fill="none" stroke="#38bdf8" stroke-width="3.5" stroke-dasharray="0 151" stroke-linecap="round" transform="rotate(-90)" filter="url(#glow)"/>
@@ -1559,13 +1611,13 @@ class AuroraWeatherHubCard extends HTMLElement {
               <text id="v-app-t" x="90" y="84" class="t-sub">Odczuwalna: —</text>
               <line x1="20" y1="104" x2="272" y2="104" stroke="rgba(255,255,255,0.08)"/>
               <text x="20" y="130" class="t-sub">Chłód wiatru</text><text id="v-chill" x="272" y="130" text-anchor="end" class="t-val" style="fill:#7dd3fc">—</text>
-              <text x="20" y="154" class="t-sub">Punkt rosy</text><text id="v-dew" x="272" y="154" text-anchor="end" class="t-val" style="fill:#93c5fd">—</text>
-              <text x="20" y="178" class="t-sub">Wilgotność zewn.</text><text id="v-hum-t" x="272" y="178" text-anchor="end" class="t-val" style="fill:#38bdf8">—</text>
+              <text x="20" y="155" class="t-sub">Punkt rosy</text><text id="v-dew" x="272" y="155" text-anchor="end" class="t-val" style="fill:#93c5fd">—</text>
+              <text x="20" y="180" class="t-sub">Wilgotność zewn.</text><text id="v-hum-t" x="272" y="180" text-anchor="end" class="t-val" style="fill:#38bdf8">—</text>
             </g>
 
             <!-- TOP-RIGHT: SUN & UV -->
-            <g class="clickable" data-entity="${e.solar_irradiance}" transform="translate(750, 20)">
-              <rect class="card-bg" width="292" height="194" rx="26" fill="url(#glassCard)" stroke="url(#glassBorder)" stroke-width="1.5"/>
+            <g class="clickable" data-entity="${e.solar_irradiance}" transform="translate(750, 36)">
+              <rect class="card-bg" width="292" height="198" rx="26" fill="url(#glassCard)" stroke="url(#glassBorder)" stroke-width="1.5"/>
               <g transform="translate(46, 52)">
                 <circle id="sun-orb" cx="0" cy="0" r="24" fill="#f59e0b" fill-opacity="0.2" filter="url(#glow)" class="s-breath"/>
                 <circle cx="0" cy="0" r="13" fill="#fbbf24" stroke="#fef08a" stroke-width="2"/>
@@ -1577,12 +1629,12 @@ class AuroraWeatherHubCard extends HTMLElement {
               <text x="20" y="128" class="t-sub">Skala UV (0 — 11+)</text><text id="v-uv-n" x="272" y="128" text-anchor="end" class="t-val" style="fill:#fbbf24">—</text>
               <rect x="20" y="140" width="252" height="10" rx="5" fill="url(#gTemp)" opacity="0.85"/>
               <circle id="uv-dot" cx="20" cy="145" r="7" fill="#ffffff" stroke="#0f172a" stroke-width="2.5" filter="url(#glow)"/>
-              <text x="20" y="176" class="t-sub">Nasłonecznienie</text><text id="v-sol-txt" x="272" y="176" text-anchor="end" class="t-val" style="fill:#4ade80">—</text>
+              <text x="20" y="178" class="t-sub">Nasłonecznienie</text><text id="v-sol-txt" x="272" y="178" text-anchor="end" class="t-val" style="fill:#4ade80">—</text>
             </g>
 
             <!-- BOTTOM-LEFT: PRESSURE -->
-            <g class="clickable" data-entity="${e.barometric_pressure}" transform="translate(18, 236)">
-              <rect class="card-bg" width="292" height="194" rx="26" fill="url(#glassCard)" stroke="url(#glassBorder)" stroke-width="1.5"/>
+            <g class="clickable" data-entity="${e.barometric_pressure}" transform="translate(18, 272)">
+              <rect class="card-bg" width="292" height="198" rx="26" fill="url(#glassCard)" stroke="url(#glassBorder)" stroke-width="1.5"/>
               <g transform="translate(48, 54)">
                 <circle cx="0" cy="0" r="24" fill="#050a14" stroke="rgba(255,255,255,0.08)" stroke-width="3.5"/>
                 <circle id="baro-arc" cx="0" cy="0" r="24" fill="none" stroke="#818cf8" stroke-width="3.5" stroke-dasharray="0 151" stroke-linecap="round" transform="rotate(-90)" filter="url(#glow)"/>
@@ -1592,13 +1644,13 @@ class AuroraWeatherHubCard extends HTMLElement {
               <text id="v-baro" x="90" y="64" class="t-big" style="fill:#a5b4fc">— hPa</text>
               <text id="v-baro-st" x="90" y="84" class="t-sub">Zakres: 970 — 1050 hPa</text>
               <line x1="20" y1="108" x2="272" y2="108" stroke="rgba(255,255,255,0.08)"/>
-              <text x="20" y="136" class="t-sub">Kierunek wiatru</text><text id="v-dir-t" x="272" y="136" text-anchor="end" class="t-val">—</text>
-              <text x="20" y="164" class="t-sub">Porywy wiatru</text><text id="v-gust-t" x="272" y="164" text-anchor="end" class="t-val">—</text>
+              <text x="20" y="138" class="t-sub">Kierunek wiatru</text><text id="v-dir-t" x="272" y="138" text-anchor="end" class="t-val">—</text>
+              <text x="20" y="166" class="t-sub">Porywy wiatru</text><text id="v-gust-t" x="272" y="166" text-anchor="end" class="t-val">—</text>
             </g>
 
             <!-- BOTTOM-RIGHT: RAIN GAUGE -->
-            <g class="clickable" data-entity="${e.daily_precipitation}" transform="translate(750, 236)">
-              <rect class="card-bg" width="292" height="194" rx="26" fill="url(#glassCard)" stroke="url(#glassBorder)" stroke-width="1.5"/>
+            <g class="clickable" data-entity="${e.daily_precipitation}" transform="translate(750, 272)">
+              <rect class="card-bg" width="292" height="198" rx="26" fill="url(#glassCard)" stroke="url(#glassBorder)" stroke-width="1.5"/>
               <g transform="translate(14, 14)">
                 <g id="rain-lines" class="hidden" stroke="#60a5fa" stroke-width="1.8" stroke-linecap="round">
                   <line x1="16" y1="6" x2="12" y2="18" class="r-drop"/>
@@ -1615,9 +1667,9 @@ class AuroraWeatherHubCard extends HTMLElement {
               <text id="v-rain" x="76" y="64" class="t-big" style="fill:#7dd3fc">— mm/h</text>
               <text id="v-rain-d" x="76" y="84" class="t-sub">Dziś: —</text>
               <line x1="20" y1="106" x2="272" y2="106" stroke="rgba(255,255,255,0.08)"/>
-              <text x="20" y="130" class="t-sub">Godzina / Tydzień</text><text id="v-rain-hw" x="272" y="130" text-anchor="end" class="t-val">—</text>
-              <text x="20" y="154" class="t-sub">Miesiąc / Rok</text><text id="v-rain-my" x="272" y="154" text-anchor="end" class="t-val">—</text>
-              <text x="20" y="178" class="t-sub">Status opadów</text><text id="v-rain-st" x="272" y="178" text-anchor="end" class="t-val" style="fill:#34d399">Sucho</text>
+              <text x="20" y="132" class="t-sub">Godzina / Tydzień</text><text id="v-rain-hw" x="272" y="132" text-anchor="end" class="t-val">—</text>
+              <text x="20" y="156" class="t-sub">Miesiąc / Rok</text><text id="v-rain-my" x="272" y="156" text-anchor="end" class="t-val">—</text>
+              <text x="20" y="180" class="t-sub">Status opadów</text><text id="v-rain-st" x="272" y="180" text-anchor="end" class="t-val" style="fill:#34d399">Sucho</text>
             </g>
           </svg>
         </div>
@@ -1656,19 +1708,25 @@ class AuroraWeatherHubCard extends HTMLElement {
     const gustLimit = Number(this._config.gust_alert_threshold) || 40;
     const isStorm = gust >= gustLimit;
 
-    // Auto-detected animated weather scene
+    // Auto-detected animated weather scene (correlated with PV + SWS irradiance)
     const scene = this._detectScene(temp, hum, dew, solar, rain, gust);
     const card = $("card");
     card.style.setProperty("--ambient-glow", scene.glow);
     card.style.setProperty("--stage-border", scene.border);
     $("center-aura").setAttribute("fill", scene.color);
+    if ($("scene-aura")) $("scene-aura").setAttribute("fill", scene.color);
+    if ($("scene-label")) {
+      $("scene-label").textContent = scene.label;
+      $("scene-label").style.fill = scene.color;
+    }
 
     if ($("scene-box") && this._lastScene !== scene.id) {
       this._lastScene = scene.id;
       $("scene-box").innerHTML = WEATHER_SCENE_SVGS[scene.id] || WEATHER_SCENE_SVGS.partly;
     }
     if ($("cond-pill")) {
-      $("cond-pill").textContent = scene.label;
+      const cloudBadge = scene.sky && scene.sky.cloudPct !== null ? ` · Zachm. ~${scene.sky.cloudPct}% (${scene.sky.source})` : "";
+      $("cond-pill").textContent = `${scene.label}${cloudBadge}`;
       $("cond-pill").style.color = scene.color;
       $("cond-pill").style.borderColor = scene.border;
       $("gust-pill").classList.toggle("hidden", !isStorm);
@@ -1681,7 +1739,7 @@ class AuroraWeatherHubCard extends HTMLElement {
     // Center compass & anemometer
     $("wind-needle").style.transform = `rotate(${dir}deg)`;
     $("needle-tip").setAttribute("fill", isStorm ? "#f87171" : "#2dd4bf");
-    $("wind-arc").setAttribute("stroke-dasharray", `${Math.min(540, Math.round((wind / 75) * 540))} 540`);
+    $("wind-arc").setAttribute("stroke-dasharray", `${Math.min(553, Math.round((wind / 75) * 553))} 553`);
     $("wind-arc").setAttribute("stroke", isStorm ? "#ef4444" : "#2dd4bf");
     const anem = $("anem");
     anem.classList.toggle("rotor-stop", wind < 0.5);
@@ -1703,13 +1761,18 @@ class AuroraWeatherHubCard extends HTMLElement {
     $("v-hum-t").textContent = fmt(hum, 0, "% RH");
     $("hum-arc").setAttribute("stroke-dasharray", `${hum !== null ? Math.round((hum / 100) * 151) : 0} 151`);
 
-    // Sun & UV
+    // Sun & UV + PV Cloud Correlation
     $("v-solar").textContent = `${fmt(solar, 0, " W/m²")}`;
     const uvTxt = uv < 3 ? "Niski" : uv < 6 ? "Umiark." : uv < 8 ? "Wysoki" : "B. wysoki";
     $("v-uv-l").textContent = `Indeks UV: ${fmt(uv, 1)} (${uvTxt})`;
     $("v-uv-n").textContent = `${fmt(uv, 1)} / 11`;
     $("uv-dot").setAttribute("cx", (20 + Math.min(1, uv / 11) * 252).toFixed(1));
-    $("v-sol-txt").textContent = solar >= 450 ? "Silne słońce" : solar >= 150 ? "Umiarkowane" : solar > 15 ? "Słabe" : "Noc / Brak";
+    if (scene.sky && !scene.sky.isNight && scene.sky.cloudPct !== null) {
+      const pvStr = scene.sky.pvKw !== null ? ` · PV ${scene.sky.pvKw.toFixed(1)}kW` : "";
+      $("v-sol-txt").textContent = `Zachm. ~${scene.sky.cloudPct}%${pvStr}`;
+    } else {
+      $("v-sol-txt").textContent = "Noc / Brak";
+    }
     $("sun-orb").setAttribute("fill-opacity", solar > 50 ? "0.28" : "0.05");
     ["w-sun-bed", "w-sun-r1"].forEach((id) => $(id).classList.toggle("flow-off", solar <= 40));
 
@@ -1752,15 +1815,458 @@ class AuroraWeatherHubCardEditor extends HTMLElement {
           <input id="entity_prefix" type="text" value="${this._config.entity_prefix || "weather_station_sws_12500_"}" style="padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);font-family:monospace;" />
         </label>
         <label style="display:flex;flex-direction:column;gap:4px;font-size:13px;">
+          Encja mocy PV (opcjonalnie, do korelacji zachmurzenia — np. sensor.solax_pv_power_total)
+          <input id="pv_power_entity" type="text" value="${this._config.pv_power_entity || ""}" style="padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);font-family:monospace;" />
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:13px;">
+          Moc szczytowa instalacji PV (kWp)
+          <input id="pv_peak_kw" type="number" step="0.5" value="${this._config.pv_peak_kw || 10}" style="padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);" />
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:13px;">
           Próg alertu porywów wiatru (km/h)
           <input id="gust_alert_threshold" type="number" value="${this._config.gust_alert_threshold || 40}" style="padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);" />
         </label>
       </div>
     `;
-    ["title", "entity_prefix", "gust_alert_threshold"].forEach((key) => {
+    ["title", "entity_prefix", "pv_power_entity", "pv_peak_kw", "gust_alert_threshold"].forEach((key) => {
       this.querySelector(`#${key}`).addEventListener("change", (ev) => {
-        const val = key === "gust_alert_threshold" ? Number(ev.target.value) : ev.target.value;
+        const val = key === "gust_alert_threshold" || key === "pv_peak_kw" ? Number(ev.target.value) : ev.target.value;
         this._config = { ...this._config, [key]: val };
+        this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: this._config }, bubbles: true, composed: true }));
+      });
+    });
+  }
+}
+
+/* ============================================================================
+ * 5. CARD 4: custom:aurora-weather-analytics-card
+ * Multi-Period Weather Statistics (24h / 7d / 30d / 12m), Extremes & PV/Cloud Insights
+ * ============================================================================ */
+class AuroraWeatherAnalyticsCard extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._config = {};
+    this._hass = null;
+    this._period = "week";
+    this._lastFetch = 0;
+    this._rendered = false;
+  }
+
+  static getConfigElement() {
+    return document.createElement("aurora-weather-analytics-card-editor");
+  }
+
+  static getStubConfig() {
+    return {
+      title: "Statystyki i Ekstrema Pogodowe",
+      entity_prefix: "weather_station_sws_12500_",
+      pv_power_entity: "",
+      pv_peak_kw: 10,
+      default_period: "week",
+    };
+  }
+
+  setConfig(config) {
+    this._config = {
+      title: "Statystyki i Ekstrema Pogodowe",
+      entity_prefix: "weather_station_sws_12500_",
+      pv_power_entity: "",
+      pv_peak_kw: 10,
+      default_period: "week",
+      ...config,
+    };
+    this._period = this._config.default_period || "week";
+    this._entities = {
+      ...defaultWeatherEntities(this._config.entity_prefix),
+      ...(this._config.entities || {}),
+    };
+    this._rendered = false;
+    this._renderSkeleton();
+    if (this._hass) this._refreshPeriod();
+  }
+
+  set hass(hass) {
+    const first = !this._hass;
+    this._hass = hass;
+    if (!this._rendered) this._renderSkeleton();
+    this._updateLiveInsights();
+    if (first || Date.now() - this._lastFetch > 300000) {
+      this._refreshPeriod();
+    }
+  }
+
+  getCardSize() {
+    return 8;
+  }
+
+  _renderSkeleton() {
+    this._rendered = true;
+    this.shadowRoot.innerHTML = `
+      <style>
+        :host { display: block; font-family: var(--paper-font-body1_-_font-family, system-ui, -apple-system, sans-serif); }
+        ha-card {
+          background: linear-gradient(165deg, #080d18 0%, #0d1526 100%) !important;
+          border: 1px solid rgba(255,255,255,0.09) !important;
+          border-radius: 26px !important;
+          box-shadow: 0 20px 55px rgba(0,0,0,0.48), inset 0 1px 0 rgba(255,255,255,0.09) !important;
+          padding: 18px;
+          color: #f8fafc;
+        }
+        .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+        .title { font-size: 16px; font-weight: 700; margin: 0; color: #fff; }
+        .sub { font-size: 12px; color: #94a3b8; margin-top: 2px; }
+        .tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; border-radius: 14px; background: rgba(15,23,42,0.9); border: 1px solid rgba(255,255,255,0.1); }
+        .tab {
+          cursor: pointer; border: 1px solid transparent; background: transparent; color: #cbd5e1;
+          font-size: 12px; font-weight: 600; padding: 6px 12px; border-radius: 10px; transition: all 0.2s;
+        }
+        .tab.active { background: rgba(56,189,248,0.22); border-color: rgba(56,189,248,0.45); color: #7dd3fc; }
+        .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 16px; }
+        .tile {
+          background: linear-gradient(155deg, rgba(255,255,255,0.05), rgba(15,23,42,0.7));
+          border: 1px solid rgba(255,255,255,0.08); border-radius: 16px; padding: 12px;
+        }
+        .k-lbl { font-size: 12px; color: #94a3b8; }
+        .k-val { font-size: 19px; font-weight: 800; margin-top: 4px; font-variant-numeric: tabular-nums; }
+        .k-sub { font-size: 11px; color: #94a3b8; margin-top: 2px; }
+        .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; margin-bottom: 14px; }
+        .chart-box {
+          background: linear-gradient(155deg, rgba(255,255,255,0.04), rgba(15,23,42,0.68));
+          border: 1px solid rgba(255,255,255,0.08); border-radius: 18px; padding: 14px;
+        }
+        .c-title { font-size: 13px; font-weight: 700; color: #fff; margin: 0 0 2px; }
+        .c-sub { font-size: 11px; color: #94a3b8; margin-bottom: 8px; }
+        .svg-scroll { width: 100%; overflow-x: auto; }
+        svg { width: 100%; min-width: 340px; height: auto; display: block; }
+        .insights { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+        .ins-chip {
+          background: rgba(15,23,42,0.82); border: 1px solid rgba(255,255,255,0.09);
+          border-radius: 14px; padding: 10px 12px; font-size: 12px;
+        }
+        .ins-chip strong { display: block; margin-top: 3px; font-size: 13px; }
+      </style>
+
+      <ha-card>
+        <div class="head">
+          <div>
+            <h2 class="title">${this._config.title}</h2>
+            <div class="sub">Ekstrema temperatur, porywy wiatru, opady, ciśnienie i korelacja PV (Recorder HA)</div>
+          </div>
+          <div class="tabs">
+            <button class="tab" data-p="day">Dzień (24h)</button>
+            <button class="tab" data-p="week">Tydzień (7d)</button>
+            <button class="tab" data-p="month">Miesiąc (30d)</button>
+            <button class="tab" data-p="year">Rok (12m)</button>
+          </div>
+        </div>
+
+        <div class="kpis">
+          <div class="tile"><div class="k-lbl">Temp. Min / Max</div><div class="k-val" id="w-tminmax" style="color:#7dd3fc">—</div><div class="k-sub" id="w-tmean">Średnia: —</div></div>
+          <div class="tile"><div class="k-lbl">Rekord porywów</div><div class="k-val" id="w-gmax" style="color:#f43f5e">—</div><div class="k-sub" id="w-wmean">Śr. wiatr: —</div></div>
+          <div class="tile"><div class="k-lbl">Suma opadów</div><div class="k-val" id="w-rsum" style="color:#60a5fa">—</div><div class="k-sub" id="w-ryear">Rok łącznie: —</div></div>
+          <div class="tile"><div class="k-lbl">Maks. Słońce / UV</div><div class="k-val" id="w-smax" style="color:#fde047">—</div><div class="k-sub" id="w-umax">Maks. UV: —</div></div>
+          <div class="tile"><div class="k-lbl">Ciśnienie Min / Max</div><div class="k-val" id="w-pminmax" style="color:#a5b4fc">—</div><div class="k-sub" id="w-pamp">Amplituda: —</div></div>
+        </div>
+
+        <div class="charts">
+          <div class="chart-box">
+            <h3 class="c-title" id="wc1-title">Zakres temperatur (Min / Śr / Max)</h3>
+            <div class="c-sub">Pasma temperatur zewnętrznych (°C) z długoterminowych statystyk HA</div>
+            <div class="svg-scroll"><svg id="svg-w-temp" viewBox="0 0 520 195"></svg></div>
+          </div>
+          <div class="chart-box">
+            <h3 class="c-title">Maksymalne porywy wiatru i nasłonecznienie</h3>
+            <div class="c-sub">Słupki: porywy (czerw./turkus.) • Linia: szczyt W/m² (złota)</div>
+            <div class="svg-scroll"><svg id="svg-w-wind" viewBox="0 0 520 195"></svg></div>
+          </div>
+        </div>
+
+        <div class="insights">
+          <div class="ins-chip"><span style="color:#94a3b8">Ryzyko przymrozku / lodu</span><strong id="ins-frost">—</strong></div>
+          <div class="ins-chip"><span style="color:#94a3b8">Korelacja PV ↔ Zachmurzenie</span><strong id="ins-pv">—</strong></div>
+          <div class="ins-chip"><span style="color:#94a3b8">Komfort / Punkt rosy</span><strong id="ins-dew">—</strong></div>
+          <div class="ins-chip"><span style="color:#94a3b8">Wskazówka Hydrawise</span><strong id="ins-hydro">—</strong></div>
+        </div>
+      </ha-card>
+    `;
+
+    this.shadowRoot.querySelectorAll(".tab").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this._period = btn.dataset.p;
+        this._updateTabs();
+        this._refreshPeriod();
+      });
+    });
+    this._updateTabs();
+  }
+
+  _updateTabs() {
+    this.shadowRoot.querySelectorAll(".tab").forEach((b) => {
+      b.classList.toggle("active", b.dataset.p === this._period);
+    });
+  }
+
+  _updateLiveInsights() {
+    if (!this._hass) return;
+    const h = this._hass;
+    const e = this._entities;
+    const $ = (id) => this.shadowRoot.getElementById(id);
+
+    const t = numState(h, e.outside_temperature);
+    const dew = numState(h, e.dew_point);
+    const hum = numState(h, e.outside_humidity);
+    const rain = numState(h, e.rain, 0);
+    const rainD = numState(h, e.daily_precipitation, 0);
+    const rainW = numState(h, e.weekly_precipitation, 0);
+    const rainY = numState(h, e.yearly_precipitation, 0);
+    const solar = numState(h, e.solar_irradiance, 0);
+
+    $("w-ryear").textContent = `Rok: ${fmt(rainY, 0, " mm")} · Tydz.: ${fmt(rainW, 1, " mm")}`;
+
+    // Frost risk
+    if (t === null) $("ins-frost").textContent = "Brak danych";
+    else if (t <= 0) { $("ins-frost").textContent = `Mróz (${t.toFixed(1)}°C) — ślisko!`; $("ins-frost").style.color = "#60a5fa"; }
+    else if (t <= 3) { $("ins-frost").textContent = `Ryzyko przymrozku (${t.toFixed(1)}°C)`; $("ins-frost").style.color = "#fbbf24"; }
+    else { $("ins-frost").textContent = "Brak ryzyka przymrozku"; $("ins-frost").style.color = "#34d399"; }
+
+    // PV <-> Cloud correlation
+    const pvEnt = this._config.pv_power_entity;
+    if (pvEnt && h.states[pvEnt]) {
+      const raw = parseFloat(h.states[pvEnt].state);
+      const unit = (h.states[pvEnt].attributes && h.states[pvEnt].attributes.unit_of_measurement) || "W";
+      const pvKw = Number.isFinite(raw) ? (unit.toLowerCase() === "w" ? raw / 1000 : raw) : 0;
+      const peak = Number(this._config.pv_peak_kw) || 10;
+      const pct = Math.min(100, Math.round((pvKw / peak) * 100));
+      $("ins-pv").textContent = `PV ${pvKw.toFixed(1)} kW (${pct}%) · ${fmt(solar, 0, " W/m²")}`;
+      $("ins-pv").style.color = pct > 50 ? "#fde047" : "#38bdf8";
+    } else {
+      $("ins-pv").textContent = solar > 400 ? `Bezchmurnie (${fmt(solar, 0, " W/m²")})` : `SWS: ${fmt(solar, 0, " W/m²")} (dodaj pv_power_entity)`;
+      $("ins-pv").style.color = "#cbd5e1";
+    }
+
+    // Comfort / Dew point
+    if (dew !== null && t !== null) {
+      const spread = t - dew;
+      $("ins-dew").textContent = spread <= 1.5 ? `Mgła / kondensacja (Δ ${spread.toFixed(1)}°C)` : `Punkt rosy ${dew.toFixed(1)}°C · ${fmt(hum, 0, "%")}`;
+      $("ins-dew").style.color = spread <= 1.5 ? "#fbbf24" : "#7dd3fc";
+    }
+
+    // Hydrawise irrigation hint
+    if (rain > 0 || rainD >= 8) {
+      $("ins-hydro").textContent = `Wstrzymaj podlewanie (dziś ${fmt(rainD, 1, " mm")})`;
+      $("ins-hydro").style.color = "#60a5fa";
+    } else if (t !== null && t <= 2) {
+      $("ins-hydro").textContent = "Zbyt zimno na podlewanie";
+      $("ins-hydro").style.color = "#93c5fd";
+    } else {
+      $("ins-hydro").textContent = `Optymalnie (opad 7d: ${fmt(rainW, 1, " mm")})`;
+      $("ins-hydro").style.color = "#34d399";
+    }
+  }
+
+  async _refreshPeriod() {
+    if (!this._hass || !this._hass.callWS) return;
+    this._lastFetch = Date.now();
+    const e = this._entities;
+    const now = new Date();
+    const cfg = {
+      day:   { ms: 24 * 3600e3,       wsPeriod: "hour",  title: "Temperatury — Ostatnie 24h" },
+      week:  { ms: 7 * 24 * 3600e3,   wsPeriod: "day",   title: "Temperatury — Ostatnie 7 dni" },
+      month: { ms: 30 * 24 * 3600e3,  wsPeriod: "day",   title: "Temperatury — Ostatnie 30 dni" },
+      year:  { ms: 365 * 24 * 3600e3, wsPeriod: "month", title: "Temperatury — Ostatnie 12 miesięcy" },
+    }[this._period];
+
+    this.shadowRoot.getElementById("wc1-title").textContent = cfg.title;
+    const start = new Date(now.getTime() - cfg.ms);
+    let data = {};
+    try {
+      data = await this._hass.callWS({
+        type: "recorder/statistics_during_period",
+        start_time: start.toISOString(),
+        end_time: now.toISOString(),
+        statistic_ids: [
+          e.outside_temperature,
+          e.wind_gust,
+          e.wind_speed,
+          e.barometric_pressure,
+          e.solar_irradiance,
+          e.uv_index,
+          e.daily_precipitation,
+        ],
+        period: cfg.wsPeriod,
+      });
+    } catch (err) {
+      console.warn("aurora-weather-analytics-card: fetch error", err);
+    }
+
+    const $ = (id) => this.shadowRoot.getElementById(id);
+    const tArr = data[e.outside_temperature] || [];
+    const gArr = data[e.wind_gust] || [];
+    const wArr = data[e.wind_speed] || [];
+    const pArr = data[e.barometric_pressure] || [];
+    const sArr = data[e.solar_irradiance] || [];
+    const uArr = data[e.uv_index] || [];
+
+    const mins = tArr.map((x) => x.min).filter((v) => typeof v === "number");
+    const maxs = tArr.map((x) => x.max).filter((v) => typeof v === "number");
+    const means = tArr.map((x) => x.mean).filter((v) => typeof v === "number");
+    const tMin = mins.length ? Math.min(...mins) : null;
+    const tMax = maxs.length ? Math.max(...maxs) : null;
+    const tMean = means.length ? means.reduce((a, b) => a + b, 0) / means.length : null;
+    $("w-tminmax").textContent = tMin !== null && tMax !== null ? `${tMin.toFixed(1)}° / ${tMax.toFixed(1)}°` : "—";
+    $("w-tmean").textContent = `Średnia: ${fmt(tMean, 1, "°C")}`;
+
+    const gMaxs = gArr.map((x) => x.max).filter((v) => typeof v === "number");
+    const wMeans = wArr.map((x) => x.mean).filter((v) => typeof v === "number");
+    $("w-gmax").textContent = gMaxs.length ? `${Math.max(...gMaxs).toFixed(1)}` : "—";
+    $("w-wmean").textContent = `Śr. wiatr: ${wMeans.length ? (wMeans.reduce((a, b) => a + b, 0) / wMeans.length).toFixed(1) : "—"}`;
+
+    const rainFallback = this._period === "day" ? numState(this._hass, e.daily_precipitation, 0)
+      : this._period === "week" ? numState(this._hass, e.weekly_precipitation, 0)
+      : this._period === "month" ? numState(this._hass, e.monthly_precipitation, 0)
+      : numState(this._hass, e.yearly_precipitation, 0);
+    $("w-rsum").textContent = fmt(rainFallback, 1, " mm");
+
+    const sMaxs = sArr.map((x) => x.max).filter((v) => typeof v === "number");
+    const uMaxs = uArr.map((x) => x.max).filter((v) => typeof v === "number");
+    $("w-smax").textContent = sMaxs.length ? `${Math.round(Math.max(...sMaxs))} W/m²` : "—";
+    $("w-umax").textContent = `Maks. UV: ${uMaxs.length ? Math.max(...uMaxs).toFixed(1) : "—"}`;
+
+    const pMins = pArr.map((x) => x.min).filter((v) => typeof v === "number");
+    const pMaxs = pArr.map((x) => x.max).filter((v) => typeof v === "number");
+    if (pMins.length && pMaxs.length) {
+      const pMn = Math.min(...pMins), pMx = Math.max(...pMaxs);
+      $("w-pminmax").textContent = `${Math.round(pMn)} / ${Math.round(pMx)}`;
+      $("w-pamp").textContent = `Amplituda: ${(pMx - pMn).toFixed(1)} hPa`;
+    } else {
+      $("w-pminmax").textContent = "—";
+    }
+
+    this._drawTempChart(tArr.slice(-14), cfg.wsPeriod);
+    this._drawWindSolarChart(gArr.slice(-14), sArr.slice(-14), cfg.wsPeriod);
+  }
+
+  _drawTempChart(rows, wsPeriod) {
+    const svg = this.shadowRoot.getElementById("svg-w-temp");
+    if (!rows.length) {
+      svg.innerHTML = `<text x="260" y="100" text-anchor="middle" font-size="12" fill="#94a3b8">Brak historii temperatur w Recorderze dla tego okresu.</text>`;
+      return;
+    }
+    const W = 520, H = 195, padL = 34, padR = 16, padT = 18, padB = 26;
+    const cW = W - padL - padR, cH = H - padT - padB;
+    const allV = rows.flatMap((r) => [r.min, r.max, r.mean]).filter((v) => typeof v === "number");
+    const minV = Math.floor(Math.min(...allV) - 2);
+    const maxV = Math.ceil(Math.max(...allV) + 2);
+    const span = Math.max(4, maxV - minV);
+    const yOf = (v) => padT + cH - ((v - minV) / span) * cH;
+    const step = cW / rows.length;
+
+    let out = "";
+    for (let g = 0; g <= 3; g++) {
+      const val = maxV - (span / 3) * g;
+      const y = yOf(val);
+      out += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="rgba(255,255,255,0.06)"/>`;
+      out += `<text x="4" y="${y + 4}" font-size="10" fill="#64748b">${val.toFixed(0)}°</text>`;
+    }
+
+    const meanPts = [];
+    rows.forEach((r, i) => {
+      const cx = padL + step * i + step / 2;
+      if (typeof r.min === "number" && typeof r.max === "number") {
+        const yTop = yOf(r.max), yBot = yOf(r.min);
+        out += `<rect x="${cx - 6}" y="${yTop}" width="12" height="${Math.max(4, yBot - yTop)}" rx="6" fill="#38bdf8" fill-opacity="0.35" stroke="#38bdf8" stroke-opacity="0.65"/>`;
+      }
+      if (typeof r.mean === "number") meanPts.push({ x: cx, y: yOf(r.mean) });
+      const dt = new Date(r.start);
+      const lbl = wsPeriod === "hour" ? `${dt.getHours()}h` : wsPeriod === "month" ? dt.toLocaleDateString("pl-PL", { month: "short" }) : `${dt.getDate()}.${dt.getMonth() + 1}`;
+      out += `<text x="${cx}" y="${H - 7}" text-anchor="middle" font-size="10" fill="#94a3b8">${lbl}</text>`;
+    });
+
+    if (meanPts.length > 1) {
+      const d = meanPts.map((p, idx) => `${idx === 0 ? "M" : "L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ");
+      out += `<path d="${d}" fill="none" stroke="#f59e0b" stroke-width="2.5" stroke-linecap="round"/>`;
+    }
+    svg.innerHTML = out;
+  }
+
+  _drawWindSolarChart(gRows, sRows, wsPeriod) {
+    const svg = this.shadowRoot.getElementById("svg-w-wind");
+    if (!gRows.length && !sRows.length) {
+      svg.innerHTML = `<text x="260" y="100" text-anchor="middle" font-size="12" fill="#94a3b8">Brak historii wiatru / słońca w Recorderze.</text>`;
+      return;
+    }
+    const W = 520, H = 195, padL = 30, padR = 32, padT = 18, padB = 26;
+    const cW = W - padL - padR, cH = H - padT - padB;
+    const n = Math.max(gRows.length, sRows.length);
+    const maxG = Math.max(...gRows.map((x) => x.max || 0), 40) * 1.1;
+    const maxS = Math.max(...sRows.map((x) => x.max || 0), 300) * 1.1;
+    const step = cW / n;
+    const barW = Math.min(20, step * 0.5);
+
+    let out = "";
+    const sPts = [];
+    for (let i = 0; i < n; i++) {
+      const cx = padL + step * i + step / 2;
+      const g = gRows[i];
+      if (g && typeof g.max === "number") {
+        const bh = (g.max / maxG) * cH;
+        const col = g.max >= 40 ? "#f43f5e" : "#2dd4bf";
+        out += `<rect x="${cx - barW / 2}" y="${padT + cH - bh}" width="${barW}" height="${bh}" rx="4" fill="${col}" fill-opacity="0.72"/>`;
+      }
+      const s = sRows[i];
+      if (s && typeof s.max === "number") {
+        sPts.push({ x: cx, y: padT + cH - (s.max / maxS) * cH });
+      }
+      const ts = (g && g.start) || (s && s.start);
+      if (ts) {
+        const dt = new Date(ts);
+        const lbl = wsPeriod === "hour" ? `${dt.getHours()}h` : wsPeriod === "month" ? dt.toLocaleDateString("pl-PL", { month: "short" }) : `${dt.getDate()}.${dt.getMonth() + 1}`;
+        out += `<text x="${cx}" y="${H - 7}" text-anchor="middle" font-size="10" fill="#94a3b8">${lbl}</text>`;
+      }
+    }
+    if (sPts.length > 1) {
+      const d = sPts.map((p, idx) => `${idx === 0 ? "M" : "L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ");
+      out += `<path d="${d}" fill="none" stroke="#fbbf24" stroke-width="2.4" stroke-linecap="round"/>`;
+    }
+    svg.innerHTML = out;
+  }
+}
+
+class AuroraWeatherAnalyticsCardEditor extends HTMLElement {
+  setConfig(config) {
+    this._config = { ...config };
+    this._render();
+  }
+  _render() {
+    this.innerHTML = `
+      <div style="display:grid;gap:12px;padding:8px 0;">
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:13px;">
+          Tytuł karty
+          <input id="title" type="text" value="${this._config.title || ""}" style="padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);" />
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:13px;">
+          Prefiks encji stacji pogodowej
+          <input id="entity_prefix" type="text" value="${this._config.entity_prefix || "weather_station_sws_12500_"}" style="padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);font-family:monospace;" />
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:13px;">
+          Encja mocy PV (opcjonalnie, np. sensor.solax_pv_power_total)
+          <input id="pv_power_entity" type="text" value="${this._config.pv_power_entity || ""}" style="padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);font-family:monospace;" />
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:13px;">
+          Domyślny okres
+          <select id="default_period" style="padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);">
+            <option value="day" ${this._config.default_period === "day" ? "selected" : ""}>Dzień (24h)</option>
+            <option value="week" ${this._config.default_period === "week" ? "selected" : ""}>Tydzień (7d)</option>
+            <option value="month" ${this._config.default_period === "month" ? "selected" : ""}>Miesiąc (30d)</option>
+            <option value="year" ${this._config.default_period === "year" ? "selected" : ""}>Rok (12m)</option>
+          </select>
+        </label>
+      </div>
+    `;
+    ["title", "entity_prefix", "pv_power_entity", "default_period"].forEach((key) => {
+      this.querySelector(`#${key}`).addEventListener("change", (ev) => {
+        this._config = { ...this._config, [key]: ev.target.value };
         this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: this._config }, bubbles: true, composed: true }));
       });
     });
@@ -1788,6 +2294,12 @@ if (!customElements.get("aurora-weather-hub-card")) {
 if (!customElements.get("aurora-weather-hub-card-editor")) {
   customElements.define("aurora-weather-hub-card-editor", AuroraWeatherHubCardEditor);
 }
+if (!customElements.get("aurora-weather-analytics-card")) {
+  customElements.define("aurora-weather-analytics-card", AuroraWeatherAnalyticsCard);
+}
+if (!customElements.get("aurora-weather-analytics-card-editor")) {
+  customElements.define("aurora-weather-analytics-card-editor", AuroraWeatherAnalyticsCardEditor);
+}
 
 window.customCards = window.customCards || [];
 window.customCards.push(
@@ -1806,8 +2318,15 @@ window.customCards.push(
   {
     type: "aurora-weather-hub-card",
     name: "Aurora Weather Hub (Sencor SWS 12500)",
-    description: "Stacja pogodowa Spatial Obsidian z 9 animowanymi grafikami stanu pogody 2.5D i kompasem 360°.",
+    description: "Stacja pogodowa Spatial Obsidian z centralną grafiką 2.5D nad różą wiatrów i korelacją PV.",
+    preview: true,
+  },
+  {
+    type: "aurora-weather-analytics-card",
+    name: "Aurora Weather Analytics (Statystyki Pogody)",
+    description: "Statystyki wielookresowe (24h/7d/30d/12m), ekstrema, porywy, opady i korelacja PV.",
     preview: true,
   }
 );
+
 
