@@ -14,7 +14,7 @@
  *  - window.customIcons.aurora            (Custom SVG icon pack: aurora:lwz-unit, aurora:solax-pv, aurora:blinds, aurora:lights, etc.)
  */
 
-const CARD_VERSION = "1.5.1";
+const CARD_VERSION = "1.6.0";
 console.info(
   `%c AURORA-FLOW-CARDS %c v${CARD_VERSION} `,
   "color:#fff;background:#f97316;font-weight:700;padding:2px 6px;border-radius:4px 0 0 4px;",
@@ -3699,10 +3699,11 @@ class AuroraBlindsHubCardEditor extends HTMLElement {
 }
 
 /* ============================================================================
- * 8. CARD 7: custom:aurora-lights-hub-card
+ * 8. CARD 7: custom:aurora-lights-hub-card (v2 — v1.6.0)
  * Spatial Obsidian + Aurora Unified Lighting Hub (Philips Hue, Govee, Twinkly)
- * Dynamic RGB/CCT glow, brightness sliders, inline scene/mode selects,
- * DreamView & Music Mode toggles, Hue Bridge automations & astronomy bar.
+ * - 2.5D SVG architectural fixture icons with dynamic RGB/CCT light cones
+ * - Aurora gradient fill brightness bars + ambient card light spill
+ * - 3 built-in views: Sterowanie | Sceny i Auto (editor + params) | Opisy
  * ============================================================================ */
 function auroraLightHex(st) {
   if (!st || st.state !== "on") return "#fbbf24";
@@ -3739,6 +3740,141 @@ function auroraFmtClock(isoStr) {
   return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
+function auroraGuessFixture(entity, explicit) {
+  if (explicit) return explicit;
+  const id = String(entity || "").toLowerCase();
+  if (id.includes("ogrod") || id.includes("taras") || id.includes("podjazd")) return "post";
+  if (id.includes("ganek_ganek") || id.includes("balkon") && !id.includes("choinka")) return "wall";
+  if (id.includes("permanent") || id.includes("strip")) return "strip";
+  if (id.includes("spotlight")) return "spotlight";
+  if (id.includes("flood") || id.includes("triad")) return "flood";
+  if (id.includes("garaz") || id.includes("wejscie") || id.includes("festavia")) return "twinkly";
+  if (id.includes("brzoza") || id.includes("choinka") || id.includes("chionka")) return "tree";
+  if (id.includes("szopka")) return "star";
+  if (id.includes("dynia") || id.includes("szkielet")) return "pumpkin";
+  if (id.includes("hood") || id.includes("oven")) return "hood";
+  if (id.includes("lampa") || id.includes("pokoj")) return "lamp";
+  return "bulb";
+}
+
+function auroraFixtureSVG(type, on, color, bri) {
+  const glowOp = on ? Math.max(0.22, (bri / 100) * 0.72).toFixed(2) : "0";
+  const stroke = on ? color : "#64748b";
+  const fill = on ? color : "#1e293b";
+
+  if (type === "post") {
+    return `<svg width="40" height="40" viewBox="0 0 40 40">
+      ${on ? `<ellipse cx="20" cy="14" rx="15" ry="10" fill="${color}" opacity="${(glowOp * 0.65).toFixed(2)}"/>` : ""}
+      <rect x="16" y="7" width="8" height="14" rx="1.5" fill="${fill}" fill-opacity="${on ? 0.85 : 0.35}" stroke="${stroke}" stroke-width="1.5"/>
+      <rect x="14.5" y="5.5" width="11" height="2.2" rx="1" fill="#334155"/>
+      <rect x="17.5" y="21" width="5" height="13" rx="1" fill="#1e293b" stroke="#475569" stroke-width="1.2"/>
+      <rect x="13" y="33.5" width="14" height="2.5" rx="1.2" fill="#334155"/>
+    </svg>`;
+  }
+  if (type === "wall") {
+    return `<svg width="40" height="40" viewBox="0 0 40 40">
+      ${on ? `<polygon points="14,14 26,14 33,3 7,3" fill="${color}" opacity="${(glowOp * 0.72).toFixed(2)}"/>
+              <polygon points="14,26 26,26 33,37 7,37" fill="${color}" opacity="${(glowOp * 0.72).toFixed(2)}"/>` : ""}
+      <rect x="13" y="13" width="14" height="14" rx="3" fill="#0f172a" stroke="${stroke}" stroke-width="1.6"/>
+      <rect x="16" y="16" width="8" height="8" rx="1.5" fill="${fill}" opacity="${on ? 0.9 : 0.32}"/>
+    </svg>`;
+  }
+  if (type === "strip") {
+    return `<svg width="40" height="40" viewBox="0 0 40 40">
+      ${on ? `<path d="M5 24 Q13 10 20 20 T35 16" fill="none" stroke="${color}" stroke-width="7" stroke-linecap="round" opacity="${(glowOp * 0.48).toFixed(2)}"/>` : ""}
+      <path d="M5 24 Q13 10 20 20 T35 16" fill="none" stroke="${stroke}" stroke-width="2.6" stroke-linecap="round"/>
+      <circle cx="9" cy="19" r="2.2" fill="${on ? "#fde047" : "#475569"}"/>
+      <circle cx="16" cy="16" r="2.2" fill="${on ? color : "#475569"}"/>
+      <circle cx="24" cy="22" r="2.2" fill="${on ? "#38bdf8" : "#475569"}"/>
+      <circle cx="32" cy="18" r="2.2" fill="${on ? "#c084fc" : "#475569"}"/>
+    </svg>`;
+  }
+  if (type === "flood") {
+    return `<svg width="40" height="40" viewBox="0 0 40 40">
+      ${on ? `<polygon points="10,16 30,16 37,3 3,3" fill="${color}" opacity="${(glowOp * 0.72).toFixed(2)}"/>` : ""}
+      <rect x="9" y="15" width="22" height="12" rx="3" fill="#1e293b" stroke="${stroke}" stroke-width="1.6"/>
+      <rect x="12" y="18" width="16" height="6" rx="1.5" fill="${fill}" opacity="${on ? 0.95 : 0.3}"/>
+      <path d="M14 27 L12 34 L28 34 L26 27" fill="none" stroke="#64748b" stroke-width="1.8" stroke-linejoin="round"/>
+    </svg>`;
+  }
+  if (type === "spotlight") {
+    return `<svg width="40" height="40" viewBox="0 0 40 40">
+      ${on ? `<polygon points="18,12 27,21 37,7 26,3" fill="${color}" opacity="${(glowOp * 0.72).toFixed(2)}"/>` : ""}
+      <g transform="rotate(-35 18 20)">
+        <rect x="11" y="14" width="14" height="9" rx="2.5" fill="#1e293b" stroke="${stroke}" stroke-width="1.6"/>
+        <rect x="23" y="15" width="3" height="7" rx="1" fill="${fill}"/>
+      </g>
+      <path d="M18 24 L18 35 M14 35 L22 35" stroke="#64748b" stroke-width="2" stroke-linecap="round"/>
+    </svg>`;
+  }
+  if (type === "twinkly") {
+    const pts = [
+      [9, 11, "#ef4444"],
+      [15, 13, "#fbbf24"],
+      [21, 13, "#22c55e"],
+      [27, 12, "#38bdf8"],
+      [32, 10, "#c084fc"],
+    ];
+    return `<svg width="40" height="40" viewBox="0 0 40 40">
+      <path d="M4 9 Q20 15 36 9" fill="none" stroke="#64748b" stroke-width="1.5"/>
+      ${pts
+        .map(
+          ([x, y, c], i) => `
+        <line x1="${x}" y1="${y}" x2="${x}" y2="${y + 16 + (i % 2) * 5}" stroke="#475569" stroke-width="1"/>
+        <circle cx="${x}" cy="${y + 9}" r="${on ? 2.4 : 1.6}" fill="${on ? c : "#475569"}"/>
+        <circle cx="${x}" cy="${y + 16 + (i % 2) * 5}" r="${on ? 2.6 : 1.6}" fill="${on ? color : "#475569"}"/>
+      `
+        )
+        .join("")}
+    </svg>`;
+  }
+  if (type === "tree") {
+    return `<svg width="40" height="40" viewBox="0 0 40 40">
+      ${on ? `<circle cx="20" cy="18" r="14" fill="${color}" opacity="${(glowOp * 0.42).toFixed(2)}"/>` : ""}
+      <polygon points="20,5 10,20 15,20 8,30 32,30 25,20 30,20" fill="#0f172a" stroke="${stroke}" stroke-width="1.5" stroke-linejoin="round"/>
+      <rect x="18" y="30" width="4" height="6" rx="1" fill="#475569"/>
+      ${on ? `<circle cx="20" cy="12" r="1.8" fill="#fde047"/><circle cx="16" cy="22" r="1.7" fill="${color}"/><circle cx="24" cy="24" r="1.7" fill="#38bdf8"/>` : ""}
+    </svg>`;
+  }
+  if (type === "star") {
+    return `<svg width="40" height="40" viewBox="0 0 40 40">
+      ${on ? `<circle cx="20" cy="20" r="14" fill="${color}" opacity="${(glowOp * 0.45).toFixed(2)}"/>` : ""}
+      <polygon points="20,5 24,15 35,16 26.5,23 29,34 20,28 11,34 13.5,23 5,16 16,15" fill="${fill}" fill-opacity="${on ? 0.78 : 0.25}" stroke="${stroke}" stroke-width="1.5" stroke-linejoin="round"/>
+    </svg>`;
+  }
+  if (type === "pumpkin") {
+    return `<svg width="40" height="40" viewBox="0 0 40 40">
+      ${on ? `<ellipse cx="20" cy="22" rx="14" ry="11" fill="${color}" opacity="${(glowOp * 0.48).toFixed(2)}"/>` : ""}
+      <path d="M20 8 C20 6 22 5 23 6" stroke="#34d399" stroke-width="2" stroke-linecap="round" fill="none"/>
+      <ellipse cx="20" cy="22" rx="11" ry="9" fill="${fill}" fill-opacity="${on ? 0.65 : 0.28}" stroke="${stroke}" stroke-width="1.6"/>
+      <polygon points="15,19 18,21 15,22" fill="${on ? "#fef08a" : "#334155"}"/>
+      <polygon points="25,19 22,21 25,22" fill="${on ? "#fef08a" : "#334155"}"/>
+      <path d="M15 26 Q20 29 25 26" stroke="${on ? "#fef08a" : "#334155"}" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+    </svg>`;
+  }
+  if (type === "hood") {
+    return `<svg width="40" height="40" viewBox="0 0 40 40">
+      ${on ? `<polygon points="9,22 31,22 36,36 4,36" fill="${color}" opacity="${(glowOp * 0.58).toFixed(2)}"/>` : ""}
+      <path d="M15 7 H25 V14 L33 21 H7 L15 14 Z" fill="#1e293b" stroke="${stroke}" stroke-width="1.5" stroke-linejoin="round"/>
+      <line x1="11" y1="21" x2="29" y2="21" stroke="${on ? color : "#475569"}" stroke-width="2.2" stroke-linecap="round"/>
+    </svg>`;
+  }
+  if (type === "lamp") {
+    return `<svg width="40" height="40" viewBox="0 0 40 40">
+      ${on ? `<polygon points="11,22 29,22 35,35 5,35" fill="${color}" opacity="${(glowOp * 0.55).toFixed(2)}"/>` : ""}
+      <polygon points="13,9 27,9 30,22 10,22" fill="${fill}" fill-opacity="${on ? 0.78 : 0.25}" stroke="${stroke}" stroke-width="1.6" stroke-linejoin="round"/>
+      <line x1="20" y1="22" x2="20" y2="33" stroke="#64748b" stroke-width="2"/>
+      <rect x="13" y="33" width="14" height="2.5" rx="1.2" fill="#475569"/>
+    </svg>`;
+  }
+  // Classic Bulb
+  return `<svg width="40" height="40" viewBox="0 0 40 40">
+    ${on ? `<circle cx="20" cy="17" r="13" fill="${color}" opacity="${(glowOp * 0.5).toFixed(2)}"/>` : ""}
+    <circle cx="20" cy="17" r="8.5" fill="${fill}" fill-opacity="${on ? 0.75 : 0.25}" stroke="${stroke}" stroke-width="1.6"/>
+    <rect x="16.5" y="26" width="7" height="5" rx="1.5" fill="#475569"/>
+  </svg>`;
+}
+
 class AuroraLightsHubCard extends HTMLElement {
   static getConfigElement() {
     return document.createElement("aurora-lights-hub-card-editor");
@@ -3751,6 +3887,9 @@ class AuroraLightsHubCard extends HTMLElement {
       solar_entity: "sensor.weather_station_sws_12500_solar_irradiance",
       mqtt_status_entity: "sensor.govee_integration_mqtt_status",
       hide_offline_default: true,
+      presets: [],
+      aurora_automations: [],
+      parameters: [],
       automations: [],
       zones: [],
     };
@@ -3759,11 +3898,14 @@ class AuroraLightsHubCard extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
+    this._page = "control"; // control | config | help
     this._activeZone = "all";
     this._onlyOn = false;
     this._hideOffline = true;
     this._dragging = false;
     this._lastSig = "";
+    this._editingPresetId = null;
+    this._copiedFlash = false;
   }
 
   setConfig(config) {
@@ -3774,11 +3916,15 @@ class AuroraLightsHubCard extends HTMLElement {
       solar_entity: "sensor.weather_station_sws_12500_solar_irradiance",
       mqtt_status_entity: "sensor.govee_integration_mqtt_status",
       hide_offline_default: true,
+      presets: [],
+      aurora_automations: [],
+      parameters: [],
       automations: [],
       zones: [],
       ...config,
     };
     this._hideOffline = this._config.hide_offline_default !== false;
+    this._presetsState = null;
     this._lastSig = "";
     this._render();
   }
@@ -3797,13 +3943,88 @@ class AuroraLightsHubCard extends HTMLElement {
     return 10;
   }
 
+  _storageKey() {
+    return `aurora_lights_presets_v2_${(this._config?.title || "default").replace(/\W+/g, "_")}`;
+  }
+
+  _getPresets(zones) {
+    if (this._presetsState) return this._presetsState;
+
+    // 1) Try localStorage overrides saved by user in UI
+    try {
+      const saved = window.localStorage.getItem(this._storageKey());
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length) {
+          this._presetsState = parsed;
+          return this._presetsState;
+        }
+      }
+    } catch (_) {}
+
+    // 2) Else use YAML presets if provided
+    if (Array.isArray(this._config?.presets) && this._config.presets.length) {
+      this._presetsState = this._config.presets.map((p, i) => ({
+        id: p.id || `preset_${i}`,
+        name: p.name || `Scena ${i + 1}`,
+        brightness: Number(p.brightness ?? 75),
+        dreamview: Boolean(p.dreamview),
+        turn_off_others: Boolean(p.turn_off_others),
+        entities: Array.isArray(p.entities) ? [...p.entities] : [],
+      }));
+      return this._presetsState;
+    }
+
+    // 3) Smart defaults derived from zones
+    const hueIds = (zones.find((z) => z.id === "hue")?.entities || []).map((e) => e.entity);
+    const goveeIds = (zones.find((z) => z.id === "govee")?.entities || []).map((e) => e.entity);
+    const twinklyIds = (zones.find((z) => z.id === "twinkly")?.entities || []).map((e) => e.entity);
+    const xmasIds = (zones.find((z) => z.id === "seasonal")?.entities || [])
+      .map((e) => e.entity)
+      .filter((id) => !id.includes("dynia") && !id.includes("szkielet"));
+
+    this._presetsState = [
+      {
+        id: "evening",
+        name: "🌅 Wieczór",
+        brightness: 65,
+        dreamview: false,
+        turn_off_others: false,
+        entities: hueIds.length ? hueIds : zones.flatMap((z) => z.entities.map((e) => e.entity)).slice(0, 5),
+      },
+      {
+        id: "party",
+        name: "✨ Party + DV",
+        brightness: 95,
+        dreamview: true,
+        turn_off_others: false,
+        entities: goveeIds,
+      },
+      {
+        id: "xmas",
+        name: "🎄 Świąteczne",
+        brightness: 90,
+        dreamview: false,
+        turn_off_others: false,
+        entities: [...twinklyIds, ...xmasIds],
+      },
+    ];
+    return this._presetsState;
+  }
+
+  _savePresetsLocal() {
+    try {
+      window.localStorage.setItem(this._storageKey(), JSON.stringify(this._presetsState || []));
+    } catch (_) {}
+  }
+
   _getResolvedZones() {
     const cfgZones = Array.isArray(this._config?.zones) ? this._config.zones : [];
     if (cfgZones.length > 0) {
       return cfgZones.map((z, idx) => ({
         id: z.id || `zone_${idx}`,
         name: z.name || `Strefa ${idx + 1}`,
-        icon: z.icon || "💡",
+        icon: z.icon || "",
         entities: (z.entities || []).map((item) =>
           typeof item === "string" ? { entity: item } : item
         ),
@@ -3816,7 +4037,7 @@ class AuroraLightsHubCard extends HTMLElement {
       .slice(0, 24)
       .map((entity) => ({ entity }));
     if (!lights.length) return [];
-    return [{ id: "auto", name: "Oświetlenie", icon: "💡", entities: lights }];
+    return [{ id: "auto", name: "Oświetlenie", icon: "", entities: lights }];
   }
 
   _resolveLight(item) {
@@ -3828,8 +4049,7 @@ class AuroraLightsHubCard extends HTMLElement {
     const on = !offline && raw === "on";
     const attrs = st?.attributes || {};
     const modes = Array.isArray(attrs.supported_color_modes) ? attrs.supported_color_modes : [];
-    const supportsBri =
-      modes.some((m) => m !== "onoff") || attrs.brightness !== undefined;
+    const supportsBri = modes.some((m) => m !== "onoff") || attrs.brightness !== undefined;
     const supportsColor = modes.some((m) => ["rgb", "rgbw", "rgbww", "hs", "xy"].includes(m));
     const bri = on
       ? Number.isFinite(Number(attrs.brightness))
@@ -3861,12 +4081,12 @@ class AuroraLightsHubCard extends HTMLElement {
     const musicOn = musicSwitch ? hass?.states?.[musicSwitch]?.state === "on" : false;
 
     const name = item.name || attrs.friendly_name || slug;
-    const icon = item.icon || "💡";
+    const fixture = auroraGuessFixture(entity, item.fixture);
 
     return {
       entity,
       name,
-      icon,
+      fixture,
       offline,
       on,
       bri,
@@ -3886,7 +4106,14 @@ class AuroraLightsHubCard extends HTMLElement {
   _computeSig() {
     if (!this._hass || !this._config) return "";
     const zones = this._getResolvedZones();
-    const parts = [this._activeZone, this._onlyOn ? "1" : "0", this._hideOffline ? "1" : "0"];
+    const parts = [
+      this._page,
+      this._activeZone,
+      this._onlyOn ? "1" : "0",
+      this._hideOffline ? "1" : "0",
+      this._editingPresetId || "",
+      this._copiedFlash ? "1" : "0",
+    ];
     for (const z of zones) {
       for (const it of z.entities) {
         const st = this._hass.states[it.entity];
@@ -3906,9 +4133,13 @@ class AuroraLightsHubCard extends HTMLElement {
         if (this._hass.states[muId]) parts.push(`u:${this._hass.states[muId].state}`);
       }
     }
-    for (const a of this._config.automations || []) {
+    for (const a of [...(this._config.aurora_automations || []), ...(this._config.automations || [])]) {
       const eid = typeof a === "string" ? a : a.entity;
       parts.push(`a:${eid}:${this._hass.states[eid]?.state ?? ""}`);
+    }
+    for (const p of this._config.parameters || []) {
+      const eid = typeof p === "string" ? p : p.entity;
+      parts.push(`p:${eid}:${this._hass.states[eid]?.state ?? ""}`);
     }
     parts.push(
       `mq:${this._hass.states[this._config.mqtt_status_entity]?.state ?? ""}`,
@@ -3927,11 +4158,17 @@ class AuroraLightsHubCard extends HTMLElement {
 
   _render() {
     if (!this._config) return;
-    const zones = this._getResolvedZones().map((z) => ({
+    const rawZones = this._getResolvedZones();
+    const zones = rawZones.map((z) => ({
       ...z,
       items: z.entities.map((it) => this._resolveLight(it)),
     }));
     const allItems = zones.flatMap((z) => z.items);
+    const presets = this._getPresets(rawZones);
+    if (!this._editingPresetId || !presets.some((p) => p.id === this._editingPresetId)) {
+      this._editingPresetId = presets[0]?.id || null;
+    }
+
     const onCount = allItems.filter((l) => l.on).length;
     const offlineCount = allItems.filter((l) => l.offline).length;
 
@@ -3941,52 +4178,12 @@ class AuroraLightsHubCard extends HTMLElement {
     const mqttState = strState(this._hass, this._config.mqtt_status_entity, "");
     const mqttOk = mqttState.toLowerCase() === "connected";
 
-    const autos = (this._config.automations || []).map((a) => {
-      const entity = typeof a === "string" ? a : a.entity;
-      const st = this._hass?.states?.[entity];
-      const name = (typeof a === "object" && a.name) || st?.attributes?.friendly_name || entity;
-      return { entity, name, on: st?.state === "on", offline: !st || st.state === "unavailable" };
-    });
-
-    const zonesToShow =
-      this._activeZone === "all" ? zones : zones.filter((z) => z.id === this._activeZone);
-
-    const quickSwatches = [
-      { hex: "#fde68a", rgb: [255, 224, 150], title: "Ciepła biel" },
-      { hex: "#fbbf24", rgb: [255, 175, 40], title: "Złoty relaks" },
-      { hex: "#38bdf8", rgb: [56, 189, 248], title: "Aurora cyjan" },
-      { hex: "#a855f7", rgb: [168, 85, 247], title: "Fiolet" },
-    ];
-
-    const zonesHtml = zonesToShow
-      .map((z) => {
-        const visible = z.items.filter(
-          (l) => (!this._hideOffline || !l.offline) && (!this._onlyOn || l.on)
-        );
-        if (!visible.length) return "";
-        const zOn = visible.filter((l) => l.on).length;
-        return `
-          <div class="zone-block">
-            <div class="zone-head">
-              <div class="zone-title">
-                <span class="z-ico">${this._esc(z.icon)}</span>
-                <span class="z-name">${this._esc(z.name)}</span>
-                <span class="z-pill">${zOn} / ${visible.length} wł.</span>
-              </div>
-              <div class="zone-acts">
-                <span class="lbl">Strefa:</span>
-                <button class="p-btn" data-zone-act="on" data-zone-id="${this._esc(z.id)}">💡 Włącz</button>
-                <button class="p-btn" data-zone-act="dim40" data-zone-id="${this._esc(z.id)}">🌙 40%</button>
-                <button class="p-btn" data-zone-act="off" data-zone-id="${this._esc(z.id)}">⏻ Wyłącz</button>
-              </div>
-            </div>
-            <div class="l-grid">
-              ${visible.map((l) => this._renderLightCard(l, quickSwatches)).join("")}
-            </div>
-          </div>
-        `;
-      })
-      .join("");
+    const mainBody =
+      this._page === "control"
+        ? this._renderControlPage(zones)
+        : this._page === "config"
+        ? this._renderConfigPage(presets, allItems)
+        : this._renderHelpPage(presets);
 
     this.shadowRoot.innerHTML = `
       <style>
@@ -3996,10 +4193,10 @@ class AuroraLightsHubCard extends HTMLElement {
           background:
             radial-gradient(ellipse 80% 45% at 14% 0%, rgba(251, 191, 36, 0.13), transparent 58%),
             radial-gradient(ellipse 75% 45% at 88% 0%, rgba(168, 85, 247, 0.13), transparent 55%),
-            linear-gradient(180deg, #070b17 0%, #050811 100%);
+            linear-gradient(180deg, #060a15 0%, #040710 100%);
           border: 1px solid rgba(148, 163, 184, 0.16);
           border-radius: 22px; padding: 18px;
-          box-shadow: 0 20px 50px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.06);
+          box-shadow: 0 20px 50px rgba(0,0,0,0.48), inset 0 1px 0 rgba(255,255,255,0.06);
         }
         .header {
           display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
@@ -4008,89 +4205,94 @@ class AuroraLightsHubCard extends HTMLElement {
         .brand { display: flex; align-items: center; gap: 11px; }
         .brand-ico {
           width: 40px; height: 40px; border-radius: 13px; display: flex; align-items: center; justify-content: center;
-          background: linear-gradient(135deg, rgba(251, 191, 36, 0.24), rgba(168, 85, 247, 0.22));
-          border: 1px solid rgba(251, 191, 36, 0.4); font-size: 20px;
+          background: linear-gradient(135deg, rgba(251, 191, 36, 0.22), rgba(56, 189, 248, 0.2));
+          border: 1px solid rgba(251, 191, 36, 0.38);
         }
         .title { font-size: 18px; font-weight: 700; color: #f8fafc; line-height: 1.2; }
         .subtitle { font-size: 12px; color: #94a3b8; margin-top: 2px; }
-        .telemetry { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-        .tel-box {
-          padding: 7px 12px; border-radius: 12px; font-size: 12px;
-          background: rgba(15, 23, 42, 0.78); border: 1px solid rgba(251, 191, 36, 0.25);
+
+        .nav-group {
+          display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px;
+          border-radius: 14px; background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(148, 163, 184, 0.18);
         }
-        .tel-main { color: #fcd34d; font-weight: 700; }
-        .tel-sub { color: #94a3b8; margin-top: 1px; }
-        .mqtt-ok { border-color: rgba(52, 211, 153, 0.35); background: rgba(16, 185, 129, 0.1); }
-        .mqtt-ok .tel-main { color: #6ee7b7; }
-        .mqtt-err { border-color: rgba(244, 63, 94, 0.45); background: rgba(244, 63, 94, 0.12); }
-        .mqtt-err .tel-main { color: #fda4af; }
+        .nav-btn {
+          padding: 7px 13px; border-radius: 10px; font-size: 12.5px; font-weight: 700; cursor: pointer;
+          border: 1px solid transparent; background: transparent; color: #94a3b8; transition: all 0.16s ease;
+          display: inline-flex; align-items: center; gap: 6px;
+        }
+        .nav-btn:hover { color: #e2e8f0; background: rgba(30, 41, 59, 0.6); }
+        .nav-btn.active {
+          color: #fff; background: linear-gradient(135deg, rgba(251, 191, 36, 0.22), rgba(56, 189, 248, 0.16));
+          border-color: rgba(251, 191, 36, 0.48); box-shadow: 0 4px 14px rgba(0,0,0,0.3);
+        }
 
         .bar {
           display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
-          padding: 11px 0; border-bottom: 1px solid rgba(148, 163, 184, 0.1);
+          padding: 12px 0; border-bottom: 1px solid rgba(148, 163, 184, 0.1);
         }
         .row-flex { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-        .lbl { font-size: 12px; color: #94a3b8; font-weight: 600; margin-right: 2px; }
+        .tel-pill {
+          padding: 6px 11px; border-radius: 10px; font-size: 12px; color: #cbd5e1;
+          background: rgba(15, 23, 42, 0.8); border: 1px solid rgba(148, 163, 184, 0.16);
+        }
+        .mqtt-ok { color: #34d399; font-weight: 700; }
+        .mqtt-err { color: #fb7185; font-weight: 700; }
 
         .p-btn {
-          font-size: 12px; font-weight: 600; padding: 6px 10px; border-radius: 9px; cursor: pointer;
-          border: 1px solid rgba(148, 163, 184, 0.2); background: rgba(30, 41, 59, 0.72); color: #cbd5e1;
+          font-size: 12px; font-weight: 600; padding: 6px 11px; border-radius: 9px; cursor: pointer;
+          border: 1px solid rgba(148, 163, 184, 0.2); background: rgba(24, 34, 58, 0.78); color: #cbd5e1;
           transition: all 0.15s ease; display: inline-flex; align-items: center; gap: 5px;
         }
-        .p-btn:hover:not(:disabled) { border-color: rgba(251, 191, 36, 0.52); color: #fff; background: rgba(51, 65, 85, 0.85); }
+        .p-btn:hover:not(:disabled) { border-color: rgba(251, 191, 36, 0.52); color: #fff; background: rgba(38, 52, 84, 0.9); }
         .p-btn.act-amber { background: rgba(251, 191, 36, 0.2); border-color: rgba(251, 191, 36, 0.65); color: #fde68a; }
         .p-btn.act-cyan { background: rgba(56, 189, 248, 0.2); border-color: rgba(56, 189, 248, 0.65); color: #bae6fd; }
         .p-btn.act-purple { background: rgba(168, 85, 247, 0.24); border-color: rgba(192, 132, 252, 0.72); color: #e9d5ff; }
         .p-btn.danger { background: rgba(244, 63, 94, 0.14); border-color: rgba(244, 63, 94, 0.45); color: #fda4af; }
         .p-btn.danger:hover { background: rgba(244, 63, 94, 0.28); color: #fff; }
+        .p-btn.sm { padding: 4px 8px; font-size: 11px; }
 
-        .z-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding-top: 10px; }
-        .z-tab {
-          padding: 7px 13px; border-radius: 11px; font-size: 13px; font-weight: 600; cursor: pointer;
-          color: #94a3b8; background: transparent; border: 1px solid transparent; transition: all 0.15s ease;
-        }
-        .z-tab:hover { color: #e2e8f0; background: rgba(30, 41, 59, 0.55); }
-        .z-tab.active { color: #fff; background: rgba(30, 41, 59, 0.95); border-color: rgba(251, 191, 36, 0.48); }
-
+        .z-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding-top: 10px; }
         .zones-wrap { display: flex; flex-direction: column; gap: 20px; margin-top: 14px; }
         .zone-block { display: flex; flex-direction: column; gap: 10px; }
         .zone-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
         .zone-title { display: flex; align-items: center; gap: 8px; }
-        .z-ico { font-size: 16px; }
         .z-name { font-size: 15px; font-weight: 700; color: #f1f5f9; }
         .z-pill {
           font-size: 11px; padding: 2px 8px; border-radius: 999px;
-          background: rgba(30, 41, 59, 0.85); border: 1px solid rgba(148, 163, 184, 0.2); color: #cbd5e1;
+          background: rgba(30, 41, 59, 0.88); border: 1px solid rgba(148, 163, 184, 0.2); color: #cbd5e1;
         }
-        .zone-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
 
-        .l-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(285px, 1fr)); gap: 12px; }
+        .l-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 12px; }
         .l-card {
-          position: relative; background: rgba(12, 18, 34, 0.86); border-radius: 16px;
-          border: 1px solid rgba(148, 163, 184, 0.14); padding: 13px;
-          display: flex; flex-direction: column; gap: 10px; overflow: hidden; transition: all 0.18s ease;
+          position: relative; background: rgba(11, 17, 33, 0.88); border-radius: 17px;
+          border: 1px solid rgba(148, 163, 184, 0.13); padding: 13px;
+          display: flex; flex-direction: column; gap: 11px; overflow: hidden; transition: all 0.2s ease;
         }
-        .l-card:hover { background: rgba(17, 25, 47, 0.95); }
+        .l-card:hover { background: rgba(16, 24, 46, 0.96); }
         .l-card.is-on {
           border-color: var(--glow-border, rgba(251, 191, 36, 0.5));
-          box-shadow: 0 10px 26px rgba(0,0,0,0.36), 0 0 20px var(--glow-soft, rgba(251,191,36,0.16));
+          box-shadow: 0 10px 28px rgba(0,0,0,0.4), 0 0 22px var(--glow-soft, rgba(251,191,36,0.16));
         }
         .l-card.is-on::before {
+          content: ""; position: absolute; inset: 0; pointer-events: none;
+          background: radial-gradient(circle 130px at 36px 38px, var(--glow-spill, rgba(251,191,36,0.15)), transparent 75%);
+        }
+        .l-card.is-on::after {
           content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px;
           background: linear-gradient(90deg, transparent, var(--glow-color, #fbbf24), transparent);
         }
-        .l-card.is-offline { opacity: 0.62; border-style: dashed; border-color: rgba(244, 63, 94, 0.35); }
+        .l-card.is-offline { opacity: 0.6; border-style: dashed; border-color: rgba(244, 63, 94, 0.35); }
 
-        .l-top { display: flex; align-items: center; gap: 11px; }
-        .bulb-btn {
-          width: 42px; height: 42px; border-radius: 13px; flex-shrink: 0; font-size: 19px; cursor: pointer;
+        .l-top { display: flex; align-items: center; gap: 12px; position: relative; z-index: 1; }
+        .fix-btn {
+          width: 52px; height: 52px; border-radius: 14px; flex-shrink: 0; cursor: pointer;
           display: flex; align-items: center; justify-content: center;
-          border: 1px solid rgba(148, 163, 184, 0.2); background: rgba(30, 41, 59, 0.72); transition: all 0.18s ease;
+          border: 1px solid rgba(148, 163, 184, 0.18); background: rgba(15, 23, 42, 0.88);
+          transition: all 0.18s ease; padding: 0;
         }
-        .l-card.is-on .bulb-btn {
-          background: var(--glow-bg, rgba(251,191,36,0.22));
-          border-color: var(--glow-color, #fbbf24);
-          box-shadow: 0 0 16px var(--glow-soft, rgba(251,191,36,0.35));
+        .l-card.is-on .fix-btn {
+          border-color: var(--glow-border, rgba(251, 191, 36, 0.58));
+          box-shadow: 0 0 18px var(--glow-soft, rgba(251, 191, 36, 0.3)), inset 0 0 10px var(--glow-soft, rgba(251, 191, 36, 0.16));
         }
         .l-main { flex: 1; min-width: 0; }
         .l-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
@@ -4103,31 +4305,83 @@ class AuroraLightsHubCard extends HTMLElement {
         .pct-off { color: #64748b; }
         .pct-dead { color: #fb7185; }
 
-        .bri-wrap { margin-top: 7px; }
-        input[type="range"].bri-sl {
-          -webkit-appearance: none; appearance: none; width: 100%; height: 6px; border-radius: 999px;
-          background: rgba(148, 163, 184, 0.22); outline: none; cursor: pointer;
+        .bri-track {
+          position: relative; height: 10px; border-radius: 999px; margin-top: 8px;
+          background: rgba(30, 41, 59, 0.92); border: 1px solid rgba(148, 163, 184, 0.14); overflow: hidden;
         }
-        input[type="range"].bri-sl::-webkit-slider-thumb {
-          -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%;
-          background: var(--glow-color, #fbbf24); border: 2px solid #ffffff;
-          box-shadow: 0 0 9px var(--glow-color, #fbbf24);
+        .bri-fill {
+          position: absolute; top: 0; left: 0; bottom: 0; border-radius: 999px;
+          background: linear-gradient(90deg, var(--glow-dim, #b45309), var(--glow-color, #fbbf24));
+          box-shadow: 0 0 10px var(--glow-soft, rgba(251, 191, 36, 0.45));
+        }
+        input[type="range"].bri-sl {
+          position: absolute; inset: -4px 0; width: 100%; height: 18px; opacity: 0; cursor: pointer; margin: 0;
         }
 
         .l-foot {
           display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px;
-          padding-top: 8px; border-top: 1px solid rgba(148, 163, 184, 0.12);
+          padding-top: 8px; border-top: 1px solid rgba(148, 163, 184, 0.12); position: relative; z-index: 1;
         }
         .sc-sel {
-          background: rgba(15, 23, 42, 0.9); border: 1px solid rgba(148, 163, 184, 0.24);
+          background: rgba(15, 23, 42, 0.92); border: 1px solid rgba(148, 163, 184, 0.24);
           color: #e2e8f0; border-radius: 8px; padding: 4px 7px; font-size: 11px; max-width: 145px; cursor: pointer;
         }
-        .swatches { display: flex; align-items: center; gap: 4px; }
+        .swatches { display: flex; align-items: center; gap: 5px; }
         .sw {
           width: 16px; height: 16px; border-radius: 50%; cursor: pointer;
           border: 2px solid rgba(255,255,255,0.28); transition: transform 0.12s;
         }
-        .sw:hover { transform: scale(1.2); border-color: #fff; }
+        .sw:hover { transform: scale(1.22); border-color: #fff; }
+
+        /* CONFIG & HELP TABS */
+        .cfg-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; margin-top: 14px; }
+        .cfg-box {
+          background: rgba(12, 18, 34, 0.82); border: 1px solid rgba(148, 163, 184, 0.14);
+          border-radius: 17px; padding: 16px; display: flex; flex-direction: column; gap: 12px;
+        }
+        .cfg-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+        .cfg-title { font-size: 15px; font-weight: 700; color: #f8fafc; }
+        .cfg-sub { font-size: 12px; color: #94a3b8; margin-top: 2px; }
+        .auto-row {
+          display: flex; align-items: center; justify-content: space-between; gap: 10px;
+          padding: 10px 12px; border-radius: 12px; background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(148, 163, 184, 0.12);
+        }
+        .auto-name { font-size: 13px; font-weight: 600; color: #f1f5f9; }
+        .auto-desc { font-size: 11.5px; color: #94a3b8; margin-top: 2px; }
+        .tog {
+          width: 42px; height: 24px; border-radius: 999px; position: relative; cursor: pointer; flex-shrink: 0;
+          background: rgba(51, 65, 85, 0.9); border: 1px solid rgba(148, 163, 184, 0.25); transition: all 0.2s;
+        }
+        .tog.on { background: rgba(251, 191, 36, 0.34); border-color: #fbbf24; }
+        .tog::after {
+          content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px;
+          border-radius: 50%; background: #cbd5e1; transition: transform 0.2s, background 0.2s;
+        }
+        .tog.on::after { transform: translateX(18px); background: #fde047; box-shadow: 0 0 8px #fbbf24; }
+
+        .chk-grid {
+          display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px;
+          max-height: 260px; overflow-y: auto; padding-right: 4px;
+        }
+        .chk-item {
+          display: flex; align-items: center; gap: 7px; padding: 7px 9px; border-radius: 10px; font-size: 12px;
+          cursor: pointer; border: 1px solid rgba(148, 163, 184, 0.14); background: rgba(15, 23, 42, 0.65); color: #94a3b8;
+        }
+        .chk-item.sel { border-color: rgba(251, 191, 36, 0.48); background: rgba(251, 191, 36, 0.12); color: #f8fafc; font-weight: 600; }
+
+        .param-row { display: flex; flex-direction: column; gap: 6px; padding: 8px 0; border-bottom: 1px solid rgba(148, 163, 184, 0.08); }
+        .param-row:last-child { border-bottom: none; }
+        .param-head { display: flex; justify-content: space-between; font-size: 12.5px; }
+        .param-val { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; color: #7dd3fc; }
+        input[type="range"].std-sl { width: 100%; accent-color: #38bdf8; cursor: pointer; }
+
+        .help-card {
+          background: rgba(12, 18, 34, 0.84); border: 1px solid rgba(148, 163, 184, 0.14);
+          border-radius: 16px; padding: 15px; display: flex; flex-direction: column; gap: 8px;
+        }
+        .help-card h3 { margin: 0; font-size: 14.5px; font-weight: 700; color: #fde68a; }
+        .help-card ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: #cbd5e1; line-height: 1.5; }
+        .help-card strong { color: #f8fafc; }
         .empty {
           padding: 26px; text-align: center; color: #94a3b8; font-size: 13px;
           background: rgba(15, 23, 42, 0.55); border-radius: 14px; border: 1px dashed rgba(148, 163, 184, 0.2);
@@ -4137,94 +4391,121 @@ class AuroraLightsHubCard extends HTMLElement {
       <div class="wrap">
         <div class="header">
           <div class="brand">
-            <div class="brand-ico">💡</div>
+            <div class="brand-ico">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+                <circle cx="12" cy="10" r="5" fill="#fbbf24" fill-opacity="0.28" stroke="#fbbf24" stroke-width="1.8"/>
+                <path d="M9.5 16h5M10 19h4" stroke="#7dd3fc" stroke-width="1.8" stroke-linecap="round"/>
+                <path d="M12 2v1.5M4.5 10H3M21 10h-1.5M6.3 4.3l1.1 1.1M17.7 4.3l-1.1 1.1" stroke="#fde68a" stroke-width="1.5" stroke-linecap="round"/>
+              </svg>
+            </div>
             <div>
               <div class="title">${this._esc(this._config.title)}</div>
-              <div class="subtitle">${allItems.length} lamp i stref · Philips Hue · Govee · Twinkly</div>
+              <div class="subtitle">${allItems.length} opraw · Philips Hue · Govee · Twinkly</div>
             </div>
           </div>
 
-          <div class="telemetry">
-            ${settingStr !== "—" || solar !== null ? `
-              <div class="tel-box">
-                <div class="tel-main">🌇 Zachód: ${settingStr} · Zmierzch: ${duskStr}</div>
-                <div class="tel-sub">${solar !== null ? `Słońce Sencor: ${solar.toFixed(0)} W/m²` : "Harmonogram astronomiczny"}</div>
-              </div>
-            ` : ""}
-            ${mqttState ? `
-              <div class="tel-box ${mqttOk ? "mqtt-ok" : "mqtt-err"}">
-                <div class="tel-main">${mqttOk ? "● Govee MQTT" : "⚠️ Govee MQTT"}</div>
-                <div class="tel-sub">${mqttOk ? "Połączono" : this._esc(mqttState)}</div>
-              </div>
-            ` : ""}
+          <div class="nav-group">
+            <button class="nav-btn ${this._page === "control" ? "active" : ""}" data-nav="control">💡 Sterowanie</button>
+            <button class="nav-btn ${this._page === "config" ? "active" : ""}" data-nav="config">⚙️ Sceny i Auto</button>
+            <button class="nav-btn ${this._page === "help" ? "active" : ""}" data-nav="help">📖 Opisy</button>
           </div>
         </div>
 
-        <div class="bar">
-          <div class="row-flex">
-            <button class="p-btn ${this._onlyOn ? "act-amber" : ""}" data-toggle-only-on="1">
-              🔥 Włączone: <strong>${onCount}</strong>
-            </button>
+        ${this._page === "control" ? `
+          <div class="bar">
+            <div class="row-flex">
+              <button class="p-btn ${this._onlyOn ? "act-amber" : ""}" data-toggle-only-on="1">
+                <span style="width:8px;height:8px;border-radius:50%;background:#fbbf24;"></span> Włączone: <strong>${onCount}</strong>
+              </button>
+              <span class="tel-pill">
+                🌇 ${settingStr} / ${duskStr}${solar !== null ? ` · ${solar.toFixed(0)} W/m²` : ""}${mqttState ? ` · <span class="${mqttOk ? "mqtt-ok" : "mqtt-err"}">● MQTT ${mqttOk ? "OK" : this._esc(mqttState)}</span>` : ""}
+              </span>
+            </div>
+
+            <div class="row-flex">
+              ${presets
+                .map(
+                  (pr) =>
+                    `<button class="p-btn ${pr.id === "party" ? "act-purple" : ""}" data-run-preset="${this._esc(pr.id)}">${this._esc(pr.name)}</button>`
+                )
+                .join("")}
+              <button class="p-btn danger" data-all-off="1">⏻ Zgaś</button>
+            </div>
+          </div>
+
+          <div class="z-row">
+            <div class="row-flex">
+              <button class="p-btn ${this._activeZone === "all" ? "act-amber" : ""}" data-zone-tab="all">
+                Wszystkie (${allItems.filter((l) => !this._hideOffline || !l.offline).length})
+              </button>
+              ${zones
+                .map((z) => {
+                  const cnt = z.items.filter((l) => !this._hideOffline || !l.offline).length;
+                  return `<button class="p-btn ${this._activeZone === z.id ? "act-amber" : ""}" data-zone-tab="${this._esc(z.id)}">${this._esc(z.name)} (${cnt})</button>`;
+                })
+                .join("")}
+            </div>
             ${offlineCount > 0 ? `
-              <button class="p-btn ${this._hideOffline ? "act-cyan" : ""}" data-toggle-hide-off="1">
+              <button class="p-btn sm ${this._hideOffline ? "act-cyan" : ""}" data-toggle-hide-off="1">
                 👁️ Ukryj odłączone (${offlineCount})
               </button>
             ` : ""}
           </div>
-
-          <div class="row-flex">
-            <span class="lbl">Dom:</span>
-            <button class="p-btn" data-global="evening">🌅 Wieczór</button>
-            <button class="p-btn act-purple" data-global="party">✨ Party + DV</button>
-            <button class="p-btn" data-global="xmas">🎄 Świąteczne</button>
-            <button class="p-btn danger" data-global="all_off">⏻ Zgaś wszystko</button>
-          </div>
-        </div>
-
-        ${autos.length ? `
-          <div class="bar" style="padding:9px 0;">
-            <div class="row-flex">
-              <span class="lbl">⏰ Harmonogramy Hue:</span>
-              ${autos
-                .map(
-                  (a) => `
-                <button class="p-btn ${a.on ? "act-amber" : ""}" data-auto-toggle="${this._esc(a.entity)}">
-                  <span>${a.on ? "●" : "○"}</span> ${this._esc(a.name)}
-                </button>
-              `
-                )
-                .join("")}
-            </div>
-          </div>
         ` : ""}
 
-        ${zones.length > 1 ? `
-          <div class="z-tabs">
-            <button class="z-tab ${this._activeZone === "all" ? "active" : ""}" data-zone-tab="all">
-              🏠 Wszystkie (${allItems.filter((l) => !this._hideOffline || !l.offline).length})
-            </button>
-            ${zones
-              .map((z) => {
-                const cnt = z.items.filter((l) => !this._hideOffline || !l.offline).length;
-                return `<button class="z-tab ${this._activeZone === z.id ? "active" : ""}" data-zone-tab="${this._esc(z.id)}">${this._esc(z.icon)} ${this._esc(z.name)} (${cnt})</button>`;
-              })
-              .join("")}
-          </div>
-        ` : ""}
-
-        <div class="zones-wrap">
-          ${zonesHtml || `<div class="empty">Brak lamp w wybranym filtrze.</div>`}
-        </div>
+        ${mainBody}
       </div>
     `;
 
-    this._bindEvents(zones, allItems);
+    this._bindEvents(zones, allItems, presets);
+  }
+
+  _renderControlPage(zones) {
+    const swatches = [
+      { hex: "#fde68a", rgb: [255, 224, 150], title: "Ciepła biel" },
+      { hex: "#fbbf24", rgb: [255, 175, 40], title: "Złoty relaks" },
+      { hex: "#38bdf8", rgb: [56, 189, 248], title: "Aurora cyjan" },
+      { hex: "#a855f7", rgb: [168, 85, 247], title: "Fiolet" },
+    ];
+    const zonesToShow =
+      this._activeZone === "all" ? zones : zones.filter((z) => z.id === this._activeZone);
+
+    const html = zonesToShow
+      .map((z) => {
+        const visible = z.items.filter(
+          (l) => (!this._hideOffline || !l.offline) && (!this._onlyOn || l.on)
+        );
+        if (!visible.length) return "";
+        const zOn = visible.filter((l) => l.on).length;
+        return `
+          <div class="zone-block">
+            <div class="zone-head">
+              <div class="zone-title">
+                <span class="z-name">${this._esc(z.name)}</span>
+                <span class="z-pill">${zOn} / ${visible.length} wł.</span>
+              </div>
+              <div class="row-flex">
+                <button class="p-btn sm" data-zone-act="on" data-zone-id="${this._esc(z.id)}">Włącz</button>
+                <button class="p-btn sm" data-zone-act="dim40" data-zone-id="${this._esc(z.id)}">40%</button>
+                <button class="p-btn sm" data-zone-act="off" data-zone-id="${this._esc(z.id)}">Wyłącz</button>
+              </div>
+            </div>
+            <div class="l-grid">
+              ${visible.map((l) => this._renderLightCard(l, swatches)).join("")}
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    return `<div class="zones-wrap">${html || `<div class="empty">Brak lamp w wybranym filtrze.</div>`}</div>`;
   }
 
   _renderLightCard(l, swatches) {
+    const spillOp = l.on ? Math.max(0.1, (l.bri / 100) * 0.24).toFixed(2) : "0";
     const vars =
       l.on && !l.offline
-        ? `--glow-color:${l.color};--glow-border:${auroraHexRgba(l.color, 0.54)};--glow-soft:${auroraHexRgba(l.color, 0.18)};--glow-bg:${auroraHexRgba(l.color, 0.22)};`
+        ? `--glow-color:${l.color};--glow-dim:${auroraHexRgba(l.color, 0.44)};--glow-border:${auroraHexRgba(l.color, 0.54)};--glow-soft:${auroraHexRgba(l.color, 0.2)};--glow-spill:${auroraHexRgba(l.color, spillOp)};`
         : "";
     const dis = l.offline ? "disabled" : "";
     const hasFooter = !l.offline && (l.sceneSelect || l.dvSwitch || l.musicSwitch || l.supportsColor);
@@ -4232,7 +4513,9 @@ class AuroraLightsHubCard extends HTMLElement {
     return `
       <div class="l-card ${l.on ? "is-on" : ""} ${l.offline ? "is-offline" : ""}" style="${vars}">
         <div class="l-top">
-          <button ${dis} class="bulb-btn" data-toggle-light="${this._esc(l.entity)}" title="Włącz / Wyłącz">${this._esc(l.icon)}</button>
+          <button ${dis} class="fix-btn" data-toggle-light="${this._esc(l.entity)}" title="Włącz / Wyłącz">
+            ${auroraFixtureSVG(l.fixture, l.on && !l.offline, l.color, l.bri)}
+          </button>
           <div class="l-main">
             <div class="l-head">
               <div class="l-name" data-more-info="${this._esc(l.entity)}" title="${this._esc(l.name)}">${this._esc(l.name)}</div>
@@ -4241,9 +4524,9 @@ class AuroraLightsHubCard extends HTMLElement {
               </span>
             </div>
             ${l.supportsBri ? `
-              <div class="bri-wrap">
-                <input ${dis} type="range" min="1" max="100" value="${l.on ? l.bri : 1}"
-                  class="bri-sl" data-bri-slider="${this._esc(l.entity)}" />
+              <div class="bri-track">
+                <div class="bri-fill" data-bri-fill="${this._esc(l.entity)}" style="width:${l.on ? l.bri : 0}%"></div>
+                <input ${dis} type="range" min="1" max="100" value="${l.on ? l.bri : 1}" class="bri-sl" data-bri-slider="${this._esc(l.entity)}" />
               </div>
             ` : ""}
           </div>
@@ -4255,28 +4538,17 @@ class AuroraLightsHubCard extends HTMLElement {
               ${l.sceneSelect && l.sceneOptions.length ? `
                 <select class="sc-sel" data-scene-select="${this._esc(l.sceneSelect)}">
                   ${l.sceneOptions
-                    .map(
-                      (opt) =>
-                        `<option value="${this._esc(opt)}" ${opt === l.sceneCurrent ? "selected" : ""}>🎨 ${this._esc(opt)}</option>`
-                    )
+                    .map((opt) => `<option value="${this._esc(opt)}" ${opt === l.sceneCurrent ? "selected" : ""}>${this._esc(opt)}</option>`)
                     .join("")}
                 </select>
               ` : ""}
-              ${l.dvSwitch ? `
-                <button class="p-btn ${l.dvOn ? "act-purple" : ""}" style="padding:3px 7px;font-size:11px;" data-sw-toggle="${this._esc(l.dvSwitch)}">✨ DV</button>
-              ` : ""}
-              ${l.musicSwitch ? `
-                <button class="p-btn ${l.musicOn ? "act-cyan" : ""}" style="padding:3px 7px;font-size:11px;" data-sw-toggle="${this._esc(l.musicSwitch)}">🎵</button>
-              ` : ""}
+              ${l.dvSwitch ? `<button class="p-btn sm ${l.dvOn ? "act-purple" : ""}" data-sw-toggle="${this._esc(l.dvSwitch)}">✨ DV</button>` : ""}
+              ${l.musicSwitch ? `<button class="p-btn sm ${l.musicOn ? "act-cyan" : ""}" data-sw-toggle="${this._esc(l.musicSwitch)}">🎵</button>` : ""}
             </div>
-
             ${l.supportsColor ? `
               <div class="swatches">
                 ${swatches
-                  .map(
-                    (sw) =>
-                      `<span class="sw" style="background:${sw.hex}" title="${sw.title}" data-color-entity="${this._esc(l.entity)}" data-rgb="${sw.rgb.join(",")}"></span>`
-                  )
+                  .map((sw) => `<span class="sw" style="background:${sw.hex}" title="${sw.title}" data-color-entity="${this._esc(l.entity)}" data-rgb="${sw.rgb.join(",")}"></span>`)
                   .join("")}
               </div>
             ` : ""}
@@ -4286,8 +4558,253 @@ class AuroraLightsHubCard extends HTMLElement {
     `;
   }
 
-  _bindEvents(zones, allItems) {
+  _renderConfigPage(presets, allItems) {
+    const pr = presets.find((p) => p.id === this._editingPresetId) || presets[0];
+
+    const auroraAutos = (this._config.aurora_automations || []).map((a) => {
+      const entity = typeof a === "string" ? a : a.entity;
+      const st = this._hass?.states?.[entity];
+      return {
+        entity,
+        name: (typeof a === "object" && a.name) || st?.attributes?.friendly_name || entity,
+        desc: (typeof a === "object" && a.desc) || "",
+        on: st?.state === "on",
+        missing: !st,
+      };
+    });
+
+    const hueAutos = (this._config.automations || []).map((a) => {
+      const entity = typeof a === "string" ? a : a.entity;
+      const st = this._hass?.states?.[entity];
+      return {
+        entity,
+        name: (typeof a === "object" && a.name) || st?.attributes?.friendly_name || entity,
+        on: st?.state === "on",
+      };
+    });
+
+    const params = (this._config.parameters || []).map((p) => {
+      const entity = typeof p === "string" ? p : p.entity;
+      const st = this._hass?.states?.[entity];
+      const attrs = st?.attributes || {};
+      return {
+        entity,
+        name: (typeof p === "object" && p.name) || attrs.friendly_name || entity,
+        val: Number(st?.state ?? 0),
+        min: Number(attrs.min ?? 0),
+        max: Number(attrs.max ?? 100),
+        step: Number(attrs.step ?? 1),
+        unit: attrs.unit_of_measurement || "",
+        missing: !st,
+      };
+    });
+
+    return `
+      <div class="cfg-grid">
+        <!-- LEFT: INTERACTIVE GLOBAL PRESET EDITOR -->
+        <div class="cfg-box">
+          <div class="cfg-h">
+            <div>
+              <div class="cfg-title">🎨 Edytor Scen Globalnych</div>
+              <div class="cfg-sub">Zmiany działają od razu; przycisk YAML pozwala zapisać je na stałe dla wszystkich urządzeń</div>
+            </div>
+            <button class="p-btn sm act-cyan" data-copy-yaml="1">${this._copiedFlash ? "✓ Skopiowano!" : "📋 Kopiuj YAML"}</button>
+          </div>
+
+          <div class="row-flex">
+            ${presets
+              .map(
+                (p) =>
+                  `<button class="p-btn sm ${p.id === pr?.id ? "act-amber" : ""}" data-edit-preset="${this._esc(p.id)}">${this._esc(p.name)} (${p.entities.length})</button>`
+              )
+              .join("")}
+          </div>
+
+          ${pr ? `
+            <div class="param-row">
+              <div class="param-head">
+                <span>Jasność docelowa sceny</span>
+                <span class="param-val" data-pr-bri-val="1">${pr.brightness}%</span>
+              </div>
+              <input type="range" min="10" max="100" step="5" value="${pr.brightness}" class="std-sl" data-pr-bri="1" />
+            </div>
+
+            <div class="row-flex" style="justify-content:space-between;">
+              <label style="display:flex;align-items:center;gap:7px;font-size:12.5px;cursor:pointer;">
+                <input type="checkbox" ${pr.dreamview ? "checked" : ""} data-pr-dv="1" /> Włącz DreamView (Govee)
+              </label>
+              <label style="display:flex;align-items:center;gap:7px;font-size:12.5px;cursor:pointer;">
+                <input type="checkbox" ${pr.turn_off_others ? "checked" : ""} data-pr-off-others="1" /> Zgaś pozostałe lampy
+              </label>
+            </div>
+
+            <div class="cfg-sub" style="margin-top:4px;">Zaznacz lampy włączane w scenie <strong>${this._esc(pr.name)}</strong>:</div>
+            <div class="chk-grid">
+              ${allItems
+                .map((l) => {
+                  const sel = pr.entities.includes(l.entity);
+                  return `
+                    <label class="chk-item ${sel ? "sel" : ""}">
+                      <input type="checkbox" ${sel ? "checked" : ""} data-pr-ent="${this._esc(l.entity)}" />
+                      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${this._esc(l.name)}</span>
+                    </label>
+                  `;
+                })
+                .join("")}
+            </div>
+
+            <div class="row-flex" style="justify-content:space-between;margin-top:4px;">
+              <button class="p-btn sm" data-reset-presets="1">↺ Przywróć domyślne</button>
+              <button class="p-btn act-amber" data-run-preset="${this._esc(pr.id)}">▶ Przetestuj scenę</button>
+            </div>
+          ` : ""}
+        </div>
+
+        <!-- RIGHT: AUTOMATIONS & PARAMETERS -->
+        <div style="display:flex;flex-direction:column;gap:16px;">
+          ${auroraAutos.length ? `
+            <div class="cfg-box">
+              <div>
+                <div class="cfg-title">🛡️ Inteligentne Automatyzacje Aurora</div>
+                <div class="cfg-sub">Aktywacja funkcji z pakietu <code>aurora_oswietlenie.yaml</code></div>
+              </div>
+              ${auroraAutos
+                .map(
+                  (a) => `
+                <div class="auto-row">
+                  <div>
+                    <div class="auto-name">${this._esc(a.name)}</div>
+                    ${a.desc ? `<div class="auto-desc">${this._esc(a.desc)}</div>` : ""}
+                  </div>
+                  <div class="tog ${a.on ? "on" : ""}" data-auto-toggle="${this._esc(a.entity)}" title="${a.missing ? "Brak encji w HA — wgraj pakiet YAML" : "Przełącz"}"></div>
+                </div>
+              `
+                )
+                .join("")}
+            </div>
+          ` : ""}
+
+          ${params.length ? `
+            <div class="cfg-box">
+              <div class="cfg-title">🎛️ Parametry i Przesunięcia</div>
+              ${params
+                .map(
+                  (p) => `
+                <div class="param-row">
+                  <div class="param-head">
+                    <span>${this._esc(p.name)}</span>
+                    <span class="param-val" data-param-readout="${this._esc(p.entity)}">${p.missing ? "—" : `${p.val > 0 && p.min < 0 ? "+" : ""}${p.val} ${this._esc(p.unit)}`}</span>
+                  </div>
+                  <input ${p.missing ? "disabled" : ""} type="range" min="${p.min}" max="${p.max}" step="${p.step}" value="${p.val}"
+                    class="std-sl" data-param-slider="${this._esc(p.entity)}" data-param-unit="${this._esc(p.unit)}" data-param-signed="${p.min < 0 ? "1" : "0"}" />
+                </div>
+              `
+                )
+                .join("")}
+            </div>
+          ` : ""}
+
+          ${hueAutos.length ? `
+            <div class="cfg-box">
+              <div class="cfg-title">⏰ Harmonogramy Hue Bridge</div>
+              <div class="row-flex">
+                ${hueAutos
+                  .map(
+                    (h) =>
+                      `<button class="p-btn sm ${h.on ? "act-amber" : ""}" data-auto-toggle="${this._esc(h.entity)}">${h.on ? "●" : "○"} ${this._esc(h.name)}</button>`
+                  )
+                  .join("")}
+              </div>
+            </div>
+          ` : ""}
+        </div>
+      </div>
+    `;
+  }
+
+  _renderHelpPage(presets) {
+    return `
+      <div class="cfg-grid">
+        <div class="help-card">
+          <h3>💡 Sterowanie na karcie lampy</h3>
+          <ul>
+            <li><strong>Kliknięcie w ikonę 2.5D oprawy</strong> — natychmiastowe włączenie lub wyłączenie danej lampy/strefy.</li>
+            <li><strong>Kliknięcie w nazwę lampy</strong> — otwiera natywne okno Home Assistant z pełnym kołem barw, temperaturą bieli i pojedynczymi żarówkami strefy Hue.</li>
+            <li><strong>Gradientowy pasek jasności</strong> — płynne ściemnianie (1–100%). Kolor paska i poświata karty odzwierciedlają aktualny kolor RGB/CCT lampy.</li>
+            <li><strong>Selektor sceny / trybu</strong> — zmienia scenę Philips Hue, efekt Govee lub tryb Twinkly (<code>movie / effect / playlist</code>) bez opuszczania karty.</li>
+            <li><strong>✨ DV / 🎵</strong> — szybkie przełączniki <em>DreamView</em> oraz <em>Music Mode</em> dla kompatybilnych lamp Govee.</li>
+            <li><strong>👁️ Ukryj odłączone</strong> — chowa sezonowe dekoracje odpięte od prądu (<code>unavailable</code>), zachowując porządek na ekranie.</li>
+          </ul>
+        </div>
+
+        <div class="help-card">
+          <h3>🎨 Sceny globalne (górny pasek)</h3>
+          <ul>
+            ${presets
+              .map(
+                (p) =>
+                  `<li><strong>${this._esc(p.name)}</strong> — włącza ${p.entities.length} wybranych lamp na <strong>${p.brightness}%</strong>${p.dreamview ? " + aktywuje <strong>DreamView</strong>" : ""}${p.turn_off_others ? " oraz gasi pozostałe strefy" : ""}.</li>`
+              )
+              .join("")}
+            <li><strong>⏻ Zgaś</strong> — wyłącza wszystkie dostępne lampy ze wszystkich stref.</li>
+            <li><strong>Edycja scen</strong> — przejdź do zakładki <strong>⚙️ Sceny i Auto</strong>, zaznacz własne lampy i kliknij <em>📋 Kopiuj YAML</em>, aby utrwalić konfigurację na wszystkich urządzeniach.</li>
+          </ul>
+        </div>
+
+        <div class="help-card">
+          <h3>🛡️ Automatyzacje Aurora i Watchdog</h3>
+          <ul>
+            <li><strong>🌇 Inteligentny zmierzch</strong> — zapala główne strefy zewnętrzne po minięciu <em>zachodu słońca + przesunięcia (min)</em> lub wcześniej w pochmurne dni, gdy czujnik <strong>Sencor (W/m²)</strong> spadnie poniżej progu.</li>
+            <li><strong>🛡️ Watchdog Hue/Govee</strong> — co 15 min po zmierzchu oraz po powrocie połączenia <em>Govee MQTT</em> weryfikuje, czy lampy z aktywnych harmonogramów Hue/Govee rzeczywiście świecą. W razie chwilowego zaniku sieci ponawia komendę, a przy trwałej awarii wysyła powiadomienie na telefon.</li>
+            <li><strong>🌙 Tryb Dobranoc (Rolety)</strong> — po zamknięciu 3 głównych rolet salonowo-tarasowych po 20:00 odlicza zadane opóźnienie, wygasza ogród/taras/reflektory i zostawia delikatny <em>Ganek (20%)</em>.</li>
+            <li><strong>🔋 Ochrona baterii TP30 (Eco Noc)</strong> — po 22:30, gdy stan naładowania baterii SolaX TP30 spadnie poniżej progu SOC, automatycznie gasi energochłonne reflektory i Twinkly.</li>
+            <li><strong>🏠 Scena Powitanie</strong> — po powrocie domownika po zachodzie słońca rozjaśnia <em>Podjazd</em> i <em>Ganek</em> na 100% na 5 minut.</li>
+          </ul>
+        </div>
+
+        <div class="help-card">
+          <h3>🎛️ Znaczenie parametrów i przesunięć</h3>
+          <ul>
+            <li><strong>Przesunięcie od zachodu słońca (min)</strong> — wartość ujemna (np. <code>-15 min</code>) włącza lampy kwadrans <em>przed</em> zachodem; dodatnia (<code>+15 min</code>) opóźnia włączenie.</li>
+            <li><strong>Próg zachmurzenia Sencor (W/m²)</strong> — im wyższa wartość (np. <code>40 W/m²</code>), tym wcześniej w pochmurne popołudnie włączy się oświetlenie.</li>
+            <li><strong>Opóźnienie po roletach (min)</strong> — czas od zamknięcia rolet w salonie do wygaszenia ogrodu.</li>
+            <li><strong>Próg SOC baterii TP30 (%)</strong> — minimalny poziom baterii, poniżej którego w nocy wyłączane są dekoracje.</li>
+          </ul>
+        </div>
+      </div>
+    `;
+  }
+
+  _runPreset(preset, allItems) {
+    if (!preset || !this._hass) return;
+    const online = allItems.filter((l) => !l.offline);
+    const targetItems = online.filter((l) => preset.entities.includes(l.entity));
+    if (targetItems.length) {
+      this._hass.callService("light", "turn_on", {
+        entity_id: targetItems.map((l) => l.entity),
+        brightness_pct: preset.brightness,
+      });
+    }
+    if (preset.dreamview) {
+      const dvs = targetItems.map((l) => l.dvSwitch).filter(Boolean);
+      if (dvs.length) this._hass.callService("switch", "turn_on", { entity_id: dvs });
+    }
+    if (preset.turn_off_others) {
+      const others = online.filter((l) => !preset.entities.includes(l.entity)).map((l) => l.entity);
+      if (others.length) this._hass.callService("light", "turn_off", { entity_id: others });
+    }
+  }
+
+  _bindEvents(zones, allItems, presets) {
     const root = this.shadowRoot;
+
+    root.querySelectorAll("[data-nav]").forEach((el) => {
+      el.addEventListener("click", () => {
+        this._page = el.getAttribute("data-nav");
+        this._lastSig = "";
+        this._render();
+      });
+    });
 
     root.querySelector("[data-toggle-only-on]")?.addEventListener("click", () => {
       this._onlyOn = !this._onlyOn;
@@ -4338,13 +4855,15 @@ class AuroraLightsHubCard extends HTMLElement {
       });
     });
 
-    // Brightness sliders
+    // Brightness sliders with live fill update
     root.querySelectorAll("[data-bri-slider]").forEach((el) => {
       const eid = el.getAttribute("data-bri-slider");
       const readout = root.querySelector(`[data-bri-readout="${CSS.escape(eid)}"]`);
+      const fill = root.querySelector(`[data-bri-fill="${CSS.escape(eid)}"]`);
       el.addEventListener("pointerdown", () => { this._dragging = true; });
       el.addEventListener("input", () => {
         if (readout) readout.textContent = `${el.value}%`;
+        if (fill) fill.style.width = `${el.value}%`;
       });
       el.addEventListener("change", () => {
         this._dragging = false;
@@ -4367,29 +4886,103 @@ class AuroraLightsHubCard extends HTMLElement {
       });
     });
 
-    // Global presets
-    root.querySelectorAll("[data-global]").forEach((el) => {
+    // Run global preset or all off
+    root.querySelectorAll("[data-run-preset]").forEach((el) => {
       el.addEventListener("click", () => {
-        const mode = el.getAttribute("data-global");
-        const online = allItems.filter((l) => !l.offline);
-        if (mode === "all_off") {
-          if (online.length) this._hass?.callService("light", "turn_off", { entity_id: online.map((l) => l.entity) });
-        } else if (mode === "evening") {
-          const hueZone = zones.find((z) => z.id === "hue");
-          const ids = (hueZone ? hueZone.items : online).filter((l) => !l.offline).map((l) => l.entity);
-          if (ids.length) this._hass?.callService("light", "turn_on", { entity_id: ids, brightness_pct: 65 });
-        } else if (mode === "party") {
-          const goveeZone = zones.find((z) => z.id === "govee");
-          const items = (goveeZone ? goveeZone.items : online).filter((l) => !l.offline);
-          if (items.length) this._hass?.callService("light", "turn_on", { entity_id: items.map((l) => l.entity), brightness_pct: 95 });
-          const dvs = items.map((l) => l.dvSwitch).filter(Boolean);
-          if (dvs.length) this._hass?.callService("switch", "turn_on", { entity_id: dvs });
-        } else if (mode === "xmas") {
-          const xmasZones = zones.filter((z) => z.id === "twinkly" || z.id === "seasonal");
-          const ids = xmasZones.flatMap((z) => z.items).filter((l) => !l.offline).map((l) => l.entity);
-          if (ids.length) this._hass?.callService("light", "turn_on", { entity_id: ids, brightness_pct: 90 });
-        }
+        const pr = presets.find((p) => p.id === el.getAttribute("data-run-preset"));
+        this._runPreset(pr, allItems);
       });
+    });
+    root.querySelector("[data-all-off]")?.addEventListener("click", () => {
+      const online = allItems.filter((l) => !l.offline).map((l) => l.entity);
+      if (online.length) this._hass?.callService("light", "turn_off", { entity_id: online });
+    });
+
+    // Config tab: Preset editor controls
+    root.querySelectorAll("[data-edit-preset]").forEach((el) => {
+      el.addEventListener("click", () => {
+        this._editingPresetId = el.getAttribute("data-edit-preset");
+        this._lastSig = "";
+        this._render();
+      });
+    });
+    const curPr = presets.find((p) => p.id === this._editingPresetId);
+    if (curPr) {
+      const briSl = root.querySelector("[data-pr-bri]");
+      const briVal = root.querySelector("[data-pr-bri-val]");
+      briSl?.addEventListener("input", () => {
+        curPr.brightness = Number(briSl.value);
+        if (briVal) briVal.textContent = `${curPr.brightness}%`;
+      });
+      briSl?.addEventListener("change", () => this._savePresetsLocal());
+
+      root.querySelector("[data-pr-dv]")?.addEventListener("change", (ev) => {
+        curPr.dreamview = ev.target.checked;
+        this._savePresetsLocal();
+      });
+      root.querySelector("[data-pr-off-others]")?.addEventListener("change", (ev) => {
+        curPr.turn_off_others = ev.target.checked;
+        this._savePresetsLocal();
+      });
+      root.querySelectorAll("[data-pr-ent]").forEach((el) => {
+        el.addEventListener("change", () => {
+          const eid = el.getAttribute("data-pr-ent");
+          if (el.checked && !curPr.entities.includes(eid)) curPr.entities.push(eid);
+          else if (!el.checked) curPr.entities = curPr.entities.filter((x) => x !== eid);
+          this._savePresetsLocal();
+          this._lastSig = "";
+          this._render();
+        });
+      });
+    }
+
+    root.querySelector("[data-reset-presets]")?.addEventListener("click", () => {
+      try { window.localStorage.removeItem(this._storageKey()); } catch (_) {}
+      this._presetsState = null;
+      this._lastSig = "";
+      this._render();
+    });
+
+    root.querySelector("[data-copy-yaml]")?.addEventListener("click", async () => {
+      const yamlLines = ["presets:"];
+      for (const p of presets) {
+        yamlLines.push(`  - id: ${p.id}`);
+        yamlLines.push(`    name: "${p.name}"`);
+        yamlLines.push(`    brightness: ${p.brightness}`);
+        yamlLines.push(`    dreamview: ${p.dreamview}`);
+        yamlLines.push(`    turn_off_others: ${p.turn_off_others}`);
+        yamlLines.push(`    entities:`);
+        for (const e of p.entities) yamlLines.push(`      - ${e}`);
+      }
+      try {
+        await navigator.clipboard.writeText(yamlLines.join("\n"));
+        this._copiedFlash = true;
+        this._lastSig = "";
+        this._render();
+        setTimeout(() => {
+          this._copiedFlash = false;
+          this._lastSig = "";
+          this._render();
+        }, 1800);
+      } catch (_) {}
+    });
+
+    // Config tab: input_number parameter sliders
+    root.querySelectorAll("[data-param-slider]").forEach((el) => {
+      const eid = el.getAttribute("data-param-slider");
+      const unit = el.getAttribute("data-param-unit") || "";
+      const signed = el.getAttribute("data-param-signed") === "1";
+      const readout = root.querySelector(`[data-param-readout="${CSS.escape(eid)}"]`);
+      el.addEventListener("pointerdown", () => { this._dragging = true; });
+      el.addEventListener("input", () => {
+        const v = Number(el.value);
+        if (readout) readout.textContent = `${v > 0 && signed ? "+" : ""}${v} ${unit}`;
+      });
+      el.addEventListener("change", () => {
+        this._dragging = false;
+        this._hass?.callService("input_number", "set_value", { entity_id: eid, value: Number(el.value) });
+      });
+      el.addEventListener("pointerup", () => { this._dragging = false; });
     });
   }
 }
