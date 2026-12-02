@@ -1,7 +1,7 @@
 /**
- * Aurora Flow Cards for Home Assistant (v1.3.0)
+ * Aurora Flow Cards for Home Assistant (v1.4.0)
  * Modular Spatial Obsidian + Multi-Layer Aurora Ribbons cards & custom icons
- * Designed for Stiebel Eltron LWZ, Sencor SWS 12500 Weather Station & SolaX X3 + TP30 PV.
+ * Designed for Stiebel Eltron LWZ, Sencor SWS 12500, SolaX X3 + TP30 PV & Somfy Venetian Blinds.
  *
  * Registered components:
  *  - custom:aurora-lwz-hub-card           (Animated thermal & ventilation flow hub)
@@ -9,10 +9,11 @@
  *  - custom:aurora-weather-hub-card       (Sencor SWS 12500 hub with centered 2.5D weather icon + PV correlation)
  *  - custom:aurora-weather-analytics-card (Multi-period weather stats, extremes & insights via HA Recorder)
  *  - custom:aurora-solax-hub-card         (SolaX X3 + TP30 realistic 2.5D hardware hub + LWZ heat pump energy)
- *  - window.customIcons.aurora            (Custom SVG icon pack: aurora:lwz-unit, aurora:solax-pv, etc.)
+ *  - custom:aurora-blinds-hub-card        (2.5D Venetian Blinds & Covers hub with live slat tilt, presets & wind guard)
+ *  - window.customIcons.aurora            (Custom SVG icon pack: aurora:lwz-unit, aurora:solax-pv, aurora:blinds, etc.)
  */
 
-const CARD_VERSION = "1.3.0";
+const CARD_VERSION = "1.4.0";
 console.info(
   `%c AURORA-FLOW-CARDS %c v${CARD_VERSION} `,
   "color:#fff;background:#f97316;font-weight:700;padding:2px 6px;border-radius:4px 0 0 4px;",
@@ -40,6 +41,8 @@ const AURORA_ICONS = {
     "M11 13h2v8h-2v-8zm-2-2h6v2H9v-2zm3-7c3.5 0 6.8 1.5 9 4l-1.5 1.3C17.6 7.3 14.9 6 12 6S6.4 7.3 4.5 9.3L3 8c2.2-2.5 5.5-4 9-4zm0 3.5c2.2 0 4.3.9 5.8 2.4l-1.4 1.4c-1.1-1.1-2.7-1.8-4.4-1.8s-3.3.7-4.4 1.8L6.2 9.9C7.7 8.4 9.8 7.5 12 7.5z",
   "drip-line":
     "M2 6h20v3H2V6zm4 6c0 0-2 2.8-2 4.2a2 2 0 0 0 4 0C8 14.8 6 12 6 12zm6 2c0 0-2 2.8-2 4.2a2 2 0 0 0 4 0C14 16.8 12 14 12 14zm6-2c0 0-2 2.8-2 4.2a2 2 0 0 0 4 0C20 14.8 18 12 18 12z",
+  "blinds":
+    "M3 3h18v18H3V3zm2 2v2h14V5H5zm0 4v2h14V9H5zm0 4v2h14v-2H5zm0 4v2h14v-2H5z",
 };
 
 window.customIcons = window.customIcons || {};
@@ -2816,6 +2819,883 @@ class AuroraSolaxHubCardEditor extends HTMLElement {
 }
 
 /* ============================================================================
+ * 7. CARD 6: custom:aurora-blinds-hub-card
+ * Spatial Obsidian + Aurora 2.5D Venetian Blinds & Covers Hub
+ * Auto-detects tilt support (supported_features & 128) & Somfy My buttons,
+ * live 2.5D slat-angle visualization, 1-tap tilt presets, zone/global actions
+ * and Sencor SWS 12500 wind-gust protection banner.
+ * ============================================================================ */
+function auroraSunDirPL(azimuth) {
+  if (azimuth === null || azimuth === undefined || !Number.isFinite(azimuth)) return "";
+  const dirs = ["PN", "PN-WSCH", "WSCH", "PD-WSCH", "PD", "PD-ZACH", "ZACH", "PN-ZACH"];
+  const idx = Math.round((((azimuth % 360) + 360) % 360) / 45) % 8;
+  return dirs[idx];
+}
+
+class AuroraBlindsHubCard extends HTMLElement {
+  static getConfigElement() {
+    return document.createElement("aurora-blinds-hub-card-editor");
+  }
+  static getStubConfig() {
+    return {
+      title: "Żaluzje Fasadowe",
+      wind_gust_entity: "sensor.weather_station_sws_12500_wind_gust",
+      solar_entity: "sensor.weather_station_sws_12500_solar_irradiance",
+      sun_entity: "sun.sun",
+      wind_warn_kmh: 35,
+      wind_alert_kmh: 45,
+      tilt_presets: [0, 35, 65, 100],
+      zones: [],
+    };
+  }
+
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._activeZone = "all";
+    this._activeFilter = "all";
+    this._dragging = false;
+    this._lastSig = "";
+  }
+
+  setConfig(config) {
+    this._config = {
+      title: "Żaluzje Fasadowe",
+      wind_gust_entity: "sensor.weather_station_sws_12500_wind_gust",
+      solar_entity: "sensor.weather_station_sws_12500_solar_irradiance",
+      sun_entity: "sun.sun",
+      wind_warn_kmh: 35,
+      wind_alert_kmh: 45,
+      tilt_presets: [0, 35, 65, 100],
+      zones: [],
+      ...config,
+    };
+    this._lastSig = "";
+    this._render();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    if (this._dragging) return;
+    const sig = this._computeSig();
+    if (sig !== this._lastSig) {
+      this._lastSig = sig;
+      this._render();
+    }
+  }
+
+  getCardSize() {
+    return 10;
+  }
+
+  _getResolvedZones() {
+    const cfgZones = Array.isArray(this._config?.zones) ? this._config.zones : [];
+    if (cfgZones.length > 0) {
+      return cfgZones.map((z, idx) => ({
+        id: z.id || `zone_${idx}`,
+        name: z.name || `Strefa ${idx + 1}`,
+        icon: z.icon || "🪟",
+        entities: (z.entities || []).map((item) =>
+          typeof item === "string" ? { entity: item } : item
+        ),
+      }));
+    }
+    // Fallback: auto-discover all cover.* entities when no zones configured
+    if (!this._hass) return [];
+    const covers = Object.keys(this._hass.states)
+      .filter((id) => id.startsWith("cover."))
+      .sort()
+      .map((entity) => ({ entity }));
+    if (covers.length === 0) return [];
+    return [{ id: "auto", name: "Wszystkie rolety i żaluzje", icon: "🪟", entities: covers }];
+  }
+
+  _resolveItem(item) {
+    const hass = this._hass;
+    const entity = item.entity;
+    const st = hass?.states?.[entity];
+    const rawState = st?.state || "unavailable";
+    const offline = !st || rawState === "unavailable" || rawState === "unknown";
+    const moving = rawState === "opening" || rawState === "closing";
+
+    const attrs = st?.attributes || {};
+    const features = Number(attrs.supported_features || 0);
+    const hasTilt =
+      item.supports_tilt !== undefined
+        ? Boolean(item.supports_tilt)
+        : !offline && ((features & 128) !== 0 || attrs.current_tilt_position !== undefined);
+
+    const posRaw = attrs.current_position;
+    const pos = Number.isFinite(Number(posRaw))
+      ? Math.round(Number(posRaw))
+      : rawState === "open"
+      ? 100
+      : 0;
+
+    const tiltRaw = attrs.current_tilt_position;
+    const tilt = hasTilt
+      ? Number.isFinite(Number(tiltRaw))
+        ? Math.round(Number(tiltRaw))
+        : rawState === "open"
+        ? 100
+        : 0
+      : 0;
+
+    // Auto-detect Somfy My button if not explicitly provided
+    let myButton = item.my_button || null;
+    if (!myButton && hass && entity.startsWith("cover.")) {
+      const candidate = `button.${entity.slice(6)}_my_position`;
+      if (hass.states[candidate]) myButton = candidate;
+    }
+
+    const name = item.name || attrs.friendly_name || entity.replace(/^cover\./, "");
+
+    let cat = "closed";
+    if (offline) cat = "offline";
+    else if (pos >= 85) cat = "open";
+    else if (pos > 10 || (hasTilt && tilt >= 15)) cat = "tilted";
+
+    return {
+      entity,
+      name,
+      rawState,
+      offline,
+      moving,
+      hasTilt,
+      pos,
+      tilt,
+      myButton,
+      cat,
+    };
+  }
+
+  _computeSig() {
+    if (!this._hass || !this._config) return "";
+    const zones = this._getResolvedZones();
+    const parts = [this._activeZone, this._activeFilter];
+    for (const z of zones) {
+      for (const it of z.entities) {
+        const st = this._hass.states[it.entity];
+        if (!st) parts.push(`${it.entity}:x`);
+        else {
+          parts.push(
+            `${it.entity}:${st.state}:${st.attributes?.current_position ?? ""}:${st.attributes?.current_tilt_position ?? ""}`
+          );
+        }
+      }
+    }
+    const wg = this._hass.states[this._config.wind_gust_entity]?.state ?? "";
+    const sol = this._hass.states[this._config.solar_entity]?.state ?? "";
+    const sunAz = this._hass.states[this._config.sun_entity]?.attributes?.azimuth ?? "";
+    parts.push(`w:${wg}`, `s:${sol}`, `a:${Math.round(Number(sunAz) || 0)}`);
+    return parts.join("|");
+  }
+
+  _escapeHtml(s) {
+    return String(s ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  _renderWindowSVG(b) {
+    const coverFrac = b.offline ? 0.5 : (100 - b.pos) / 100;
+    const innerY = 7;
+    const innerH = 48;
+    const blindH = Math.max(4, Math.round(innerH * coverFrac));
+    const lightLevel = b.offline
+      ? 0
+      : Math.max(b.pos / 100, b.hasTilt ? (b.tilt / 100) * 0.72 : 0);
+
+    const slatCount = Math.max(0, Math.floor(blindH / 5.5));
+    const slatHeight = b.hasTilt
+      ? Math.max(1.2, 4.4 - (b.tilt / 100) * 3.1)
+      : 4.5;
+    const slatColor = b.hasTilt && b.tilt >= 40 ? "#94a3b8" : "#475569";
+    const slatHighlight = b.hasTilt && b.tilt >= 40 ? "#e2e8f0" : "#64748b";
+
+    let slatsSvg = "";
+    for (let i = 0; i < slatCount; i++) {
+      const y = innerY + 3 + i * 5.4;
+      if (y + slatHeight > innerY + blindH) break;
+      slatsSvg += `<rect x="9" y="${y.toFixed(1)}" width="34" height="${slatHeight.toFixed(1)}" rx="0.8" fill="${slatColor}"/>`;
+      slatsSvg += `<rect x="9" y="${y.toFixed(1)}" width="34" height="0.8" rx="0.4" fill="${slatHighlight}" opacity="0.7"/>`;
+    }
+
+    const gradId = `g_${b.entity.replace(/[^a-zA-Z0-9]/g, "_")}`;
+    const skyTop = b.offline
+      ? "#2a121b"
+      : lightLevel > 0.5
+      ? "#fde68a"
+      : lightLevel > 0.15
+      ? "#38bdf8"
+      : "#0f172a";
+    const skyBot = b.offline
+      ? "#1f0b12"
+      : lightLevel > 0.5
+      ? "#f59e0b"
+      : lightLevel > 0.15
+      ? "#0369a1"
+      : "#090d1a";
+    const glassOp = b.offline ? 0.8 : 0.28 + lightLevel * 0.68;
+    const frameStroke =
+      b.cat === "open"
+        ? "#fbbf24"
+        : b.cat === "tilted"
+        ? "#38bdf8"
+        : b.cat === "offline"
+        ? "#f43f5e"
+        : "#334155";
+
+    const deg = 85 - (b.tilt / 100) * 85;
+    const sideMini =
+      !b.offline && b.hasTilt
+        ? `<g transform="translate(46,31)">
+             <circle r="4.5" fill="#0f172a" stroke="#38bdf8" stroke-width="1" opacity="0.95"/>
+             <line x1="-3" y1="0" x2="3" y2="0" stroke="#7dd3fc" stroke-width="1.8" stroke-linecap="round" transform="rotate(${deg.toFixed(0)})"/>
+           </g>`
+        : "";
+
+    return `
+      <svg class="win-svg" width="54" height="64" viewBox="0 0 52 62" data-more-info="${this._escapeHtml(b.entity)}">
+        <defs>
+          <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="${skyTop}" stop-opacity="${glassOp.toFixed(2)}"/>
+            <stop offset="100%" stop-color="${skyBot}" stop-opacity="${(glassOp * 0.7).toFixed(2)}"/>
+          </linearGradient>
+        </defs>
+        <rect x="3" y="2" width="46" height="58" rx="6" fill="#0b1120" stroke="${frameStroke}" stroke-width="1.6"/>
+        <rect x="7" y="6" width="38" height="50" rx="3" fill="url(#${gradId})"/>
+        <path d="M10 52 L24 10 L30 10 L16 52 Z" fill="#ffffff" opacity="${(0.04 + lightLevel * 0.12).toFixed(2)}"/>
+        <rect x="7" y="6" width="38" height="4" rx="1.5" fill="#1e293b"/>
+        ${b.offline ? `<text x="26" y="36" text-anchor="middle" fill="#fb7185" font-size="14" font-weight="700">!</text>` : slatsSvg}
+        ${!b.offline && blindH > 5 ? `<rect x="8.5" y="${(innerY + blindH - 1).toFixed(1)}" width="35" height="2.4" rx="1" fill="#cbd5e1" opacity="0.9"/>` : ""}
+        ${sideMini}
+      </svg>
+    `;
+  }
+
+  _statusBadge(b) {
+    if (b.offline) return { text: "OFFLINE", cls: "badge-offline" };
+    if (b.rawState === "opening") return { text: `OTWIERANIE · ${b.pos}%`, cls: "badge-moving" };
+    if (b.rawState === "closing") return { text: `ZAMYKANIE · ${b.pos}%`, cls: "badge-moving" };
+    if (b.cat === "open") return { text: `OTWARTA · ${b.pos}%`, cls: "badge-open" };
+    if (b.cat === "tilted") {
+      const txt = b.hasTilt
+        ? b.pos > 10
+          ? `WYS ${b.pos}% · KĄT ${b.tilt}%`
+          : `LAMELE ${b.tilt}%`
+        : `UCHYLONA · ${b.pos}%`;
+      return { text: txt, cls: "badge-tilted" };
+    }
+    return { text: "ZAMKNIĘTA", cls: "badge-closed" };
+  }
+
+  _callCover(service, entityIds, extra = {}) {
+    if (!this._hass) return;
+    const ids = Array.isArray(entityIds) ? entityIds.filter(Boolean) : [entityIds].filter(Boolean);
+    if (ids.length === 0) return;
+    this._hass.callService("cover", service, { entity_id: ids, ...extra });
+  }
+
+  _callMyButtons(buttonIds) {
+    if (!this._hass) return;
+    const ids = (Array.isArray(buttonIds) ? buttonIds : [buttonIds]).filter(Boolean);
+    if (ids.length === 0) return;
+    this._hass.callService("button", "press", { entity_id: ids });
+  }
+
+  _render() {
+    if (!this._config) return;
+    const zones = this._getResolvedZones();
+    const resolvedZones = zones.map((z) => ({
+      ...z,
+      items: z.entities.map((it) => this._resolveItem(it)),
+    }));
+    const allItems = resolvedZones.flatMap((z) => z.items);
+    const anyTilt = allItems.some((b) => b.hasTilt);
+
+    const counts = { all: allItems.length, open: 0, tilted: 0, closed: 0, offline: 0 };
+    for (const b of allItems) counts[b.cat]++;
+
+    // Weather / Wind Guard
+    const windGust = numState(this._hass, this._config.wind_gust_entity, null);
+    const solar = numState(this._hass, this._config.solar_entity, null);
+    const sunSt = this._hass?.states?.[this._config.sun_entity];
+    const sunDir = sunSt ? auroraSunDirPL(Number(sunSt.attributes?.azimuth)) : "";
+    const windWarn = Number(this._config.wind_warn_kmh ?? 35);
+    const windAlert = Number(this._config.wind_alert_kmh ?? 45);
+
+    let windHtml = "";
+    if (windGust !== null || solar !== null) {
+      const isAlert = windGust !== null && windGust >= windAlert;
+      const isWarn = !isAlert && windGust !== null && windGust >= windWarn;
+      const wCls = isAlert ? "wind-alert" : isWarn ? "wind-warn" : "wind-ok";
+      const wTitle = isAlert
+        ? "⚠️ ALARM WIATROWY · PODNIEŚ ŻALUZJE!"
+        : isWarn
+        ? "🌬️ SILNIEJSZY WIATR · OSTROŻNIE"
+        : "● OCHRONA WIATROWA OK";
+      const metaParts = [];
+      if (windGust !== null) metaParts.push(`Porywy: ${windGust.toFixed(0)} km/h`);
+      if (solar !== null) metaParts.push(`Słońce: ${solar.toFixed(0)} W/m²${sunDir ? ` (${sunDir})` : ""}`);
+      windHtml = `
+        <div class="wind-box ${wCls}">
+          <div class="wind-text">
+            <div class="wind-title">${wTitle}</div>
+            <div class="wind-meta">${metaParts.join(" · ")}</div>
+          </div>
+          ${isAlert ? `<button class="btn-alert-up" data-global-action="open">▲ Podnieś wszystkie</button>` : ""}
+        </div>
+      `;
+    }
+
+    const filterDefs = [
+      { id: "all", label: "Wszystkie", count: counts.all, dot: "#cbd5e1" },
+      { id: "open", label: "Otwarte", count: counts.open, dot: "#fbbf24" },
+      { id: "tilted", label: anyTilt ? "Lamele uchylone" : "Częściowo", count: counts.tilted, dot: "#38bdf8" },
+      { id: "closed", label: "Zamknięte", count: counts.closed, dot: "#818cf8" },
+      { id: "offline", label: "Offline", count: counts.offline, dot: counts.offline > 0 ? "#f43f5e" : "#475569" },
+    ];
+
+    const presets = Array.isArray(this._config.tilt_presets) && this._config.tilt_presets.length
+      ? this._config.tilt_presets
+      : [0, 35, 65, 100];
+
+    const zonesToShow =
+      this._activeZone === "all"
+        ? resolvedZones
+        : resolvedZones.filter((z) => z.id === this._activeZone);
+
+    const hasAnyMy = allItems.some((b) => b.myButton);
+
+    const zonesHtml = zonesToShow
+      .map((zone) => {
+        const visible = zone.items.filter(
+          (b) => this._activeFilter === "all" || b.cat === this._activeFilter
+        );
+        if (visible.length === 0) return "";
+        const zOpen = zone.items.filter((b) => b.cat === "open").length;
+        const zTilt = zone.items.filter((b) => b.cat === "tilted").length;
+        const zHasTilt = zone.items.some((b) => b.hasTilt);
+        const zHasMy = zone.items.some((b) => b.myButton);
+
+        return `
+          <div class="zone-block">
+            <div class="zone-header">
+              <div class="zone-title-wrap">
+                <span class="zone-icon">${this._escapeHtml(zone.icon)}</span>
+                <span class="zone-name">${this._escapeHtml(zone.name)}</span>
+                <span class="zone-pill">${zOpen} otw. · ${zTilt} uchyl. · ${zone.items.length} szt.</span>
+              </div>
+              <div class="zone-actions">
+                <span class="act-lbl">Strefa:</span>
+                <button class="p-btn" data-zone-action="open" data-zone-id="${this._escapeHtml(zone.id)}">▲ Góra</button>
+                ${zHasTilt ? `
+                  <button class="p-btn" data-zone-tilt="0" data-zone-id="${this._escapeHtml(zone.id)}">0°</button>
+                  <button class="p-btn" data-zone-tilt="45" data-zone-id="${this._escapeHtml(zone.id)}">45°</button>
+                  <button class="p-btn" data-zone-tilt="100" data-zone-id="${this._escapeHtml(zone.id)}">90°</button>
+                ` : ""}
+                ${zHasMy ? `<button class="p-btn p-my" data-zone-action="my" data-zone-id="${this._escapeHtml(zone.id)}">★ My</button>` : ""}
+                <button class="p-btn" data-zone-action="close" data-zone-id="${this._escapeHtml(zone.id)}">▼ Dół</button>
+              </div>
+            </div>
+            <div class="blinds-grid">
+              ${visible.map((b) => this._renderBlindCard(b, presets)).join("")}
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    this.shadowRoot.innerHTML = `
+      <style>
+        :host { display: block; font-family: var(--paper-font-body1_-_font-family, Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif); color: #f1f5f9; }
+        * { box-sizing: border-box; }
+        .wrap {
+          background:
+            radial-gradient(ellipse 85% 45% at 12% 0%, rgba(56, 189, 248, 0.14), transparent 60%),
+            radial-gradient(ellipse 70% 45% at 90% 0%, rgba(251, 191, 36, 0.11), transparent 55%),
+            linear-gradient(180deg, #070b17 0%, #050811 100%);
+          border: 1px solid rgba(148, 163, 184, 0.16);
+          border-radius: 22px;
+          padding: 18px;
+          box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+        }
+        .header {
+          display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+          padding-bottom: 14px; border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+        }
+        .brand { display: flex; align-items: center; gap: 11px; }
+        .brand-ico {
+          width: 38px; height: 38px; border-radius: 12px; display: flex; align-items: center; justify-content: center;
+          background: linear-gradient(135deg, rgba(56, 189, 248, 0.25), rgba(251, 191, 36, 0.2));
+          border: 1px solid rgba(56, 189, 248, 0.35); color: #7dd3fc;
+        }
+        .title { font-size: 18px; font-weight: 700; color: #f8fafc; line-height: 1.2; }
+        .subtitle { font-size: 12px; color: #94a3b8; margin-top: 2px; }
+
+        .wind-box {
+          display: flex; align-items: center; gap: 10px; padding: 8px 13px; border-radius: 13px; border: 1px solid;
+        }
+        .wind-ok { background: rgba(16, 185, 129, 0.1); border-color: rgba(52, 211, 153, 0.32); }
+        .wind-ok .wind-title { color: #6ee7b7; }
+        .wind-warn { background: rgba(245, 158, 11, 0.13); border-color: rgba(251, 191, 36, 0.45); }
+        .wind-warn .wind-title { color: #fcd34d; }
+        .wind-alert {
+          background: rgba(244, 63, 94, 0.16); border-color: rgba(244, 63, 94, 0.65);
+          animation: windPulse 1.8s infinite;
+        }
+        .wind-alert .wind-title { color: #fda4af; }
+        @keyframes windPulse {
+          0%, 100% { box-shadow: 0 0 0 0 rgba(244, 63, 94, 0.45); }
+          50% { box-shadow: 0 0 0 8px rgba(244, 63, 94, 0); }
+        }
+        .wind-title { font-size: 12px; font-weight: 700; }
+        .wind-meta { font-size: 12px; color: #cbd5e1; margin-top: 1px; }
+        .btn-alert-up {
+          background: #e11d48; color: #fff; border: none; border-radius: 9px; padding: 6px 11px;
+          font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap;
+        }
+        .btn-alert-up:hover { background: #f43f5e; }
+
+        .toolbar {
+          display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+          padding: 12px 0; border-bottom: 1px solid rgba(148, 163, 184, 0.1);
+        }
+        .filters, .global-actions, .zone-tabs, .zone-actions {
+          display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+        }
+        .f-pill {
+          display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px;
+          font-size: 12px; font-weight: 600; cursor: pointer; color: #cbd5e1;
+          background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(148, 163, 184, 0.18);
+          transition: all 0.15s ease;
+        }
+        .f-pill:hover { border-color: rgba(148, 163, 184, 0.45); color: #fff; }
+        .f-pill.active {
+          background: rgba(56, 189, 248, 0.18); border-color: rgba(56, 189, 248, 0.65); color: #e0f2fe;
+          box-shadow: 0 0 14px rgba(56, 189, 248, 0.18);
+        }
+        .f-dot { width: 8px; height: 8px; border-radius: 50%; }
+        .f-cnt { padding: 1px 6px; border-radius: 6px; background: rgba(30, 41, 59, 0.95); font-weight: 700; color: #f1f5f9; }
+
+        .z-tabs-row {
+          display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+          padding: 10px 0 4px;
+        }
+        .z-tab {
+          padding: 7px 13px; border-radius: 11px; font-size: 13px; font-weight: 600; cursor: pointer;
+          color: #94a3b8; background: transparent; border: 1px solid transparent; transition: all 0.15s ease;
+        }
+        .z-tab:hover { color: #e2e8f0; background: rgba(30, 41, 59, 0.55); }
+        .z-tab.active {
+          color: #f8fafc; background: rgba(30, 41, 59, 0.95); border-color: rgba(56, 189, 248, 0.45);
+        }
+
+        .act-lbl { font-size: 12px; color: #94a3b8; font-weight: 600; margin-right: 2px; }
+        .p-btn {
+          font-size: 12px; font-weight: 600; padding: 5px 9px; border-radius: 8px; cursor: pointer;
+          border: 1px solid rgba(148, 163, 184, 0.2); background: rgba(30, 41, 59, 0.72); color: #cbd5e1;
+          transition: all 0.15s ease;
+        }
+        .p-btn:hover:not(:disabled) { background: rgba(56, 189, 248, 0.2); border-color: rgba(56, 189, 248, 0.55); color: #fff; }
+        .p-btn.active-tilt {
+          background: rgba(56, 189, 248, 0.24); border-color: rgba(56, 189, 248, 0.78); color: #7dd3fc;
+          box-shadow: 0 0 10px rgba(56, 189, 248, 0.22);
+        }
+        .p-btn.p-my {
+          border-color: rgba(192, 132, 252, 0.38); color: #e9d5ff; background: rgba(147, 51, 234, 0.18);
+        }
+        .p-btn.p-my:hover:not(:disabled) { background: rgba(168, 85, 247, 0.35); border-color: rgba(192, 132, 252, 0.78); }
+        .p-btn:disabled, .ico-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+        .zones-list { display: flex; flex-direction: column; gap: 20px; margin-top: 14px; }
+        .zone-block { display: flex; flex-direction: column; gap: 10px; }
+        .zone-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 0 2px; }
+        .zone-title-wrap { display: flex; align-items: center; gap: 8px; }
+        .zone-icon { font-size: 16px; }
+        .zone-name { font-size: 15px; font-weight: 700; color: #f1f5f9; }
+        .zone-pill {
+          font-size: 11px; padding: 2px 8px; border-radius: 999px;
+          background: rgba(30, 41, 59, 0.85); border: 1px solid rgba(148, 163, 184, 0.2); color: #cbd5e1;
+        }
+
+        .blinds-grid {
+          display: grid; grid-template-columns: repeat(auto-fill, minmax(285px, 1fr)); gap: 12px;
+        }
+        .b-card {
+          position: relative; background: rgba(12, 18, 34, 0.84); border-radius: 16px;
+          border: 1px solid rgba(148, 163, 184, 0.14); padding: 13px;
+          display: flex; flex-direction: column; gap: 11px; overflow: hidden;
+          transition: transform 0.15s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+        }
+        .b-card:hover { background: rgba(17, 25, 47, 0.94); }
+        .b-card::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px; }
+        .b-card.st-open { border-color: rgba(251, 191, 36, 0.42); box-shadow: 0 8px 24px rgba(0,0,0,0.32), 0 0 16px rgba(251,191,36,0.09); }
+        .b-card.st-open::before { background: linear-gradient(90deg, transparent, #fbbf24, #fde68a, transparent); }
+        .b-card.st-tilted { border-color: rgba(56, 189, 248, 0.4); box-shadow: 0 8px 24px rgba(0,0,0,0.32), 0 0 16px rgba(56,189,248,0.09); }
+        .b-card.st-tilted::before { background: linear-gradient(90deg, transparent, #38bdf8, #818cf8, transparent); }
+        .b-card.st-closed { border-color: rgba(99, 102, 241, 0.22); }
+        .b-card.st-closed::before { background: linear-gradient(90deg, transparent, #475569, transparent); }
+        .b-card.st-offline { border-color: rgba(244, 63, 94, 0.55); opacity: 0.84; }
+        .b-card.st-offline::before { background: linear-gradient(90deg, transparent, #f43f5e, transparent); }
+
+        .b-top { display: flex; align-items: flex-start; gap: 11px; }
+        .win-svg { flex-shrink: 0; cursor: pointer; }
+        .b-info { flex: 1; min-width: 0; }
+        .b-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; }
+        .b-name {
+          font-size: 14px; font-weight: 600; color: #f8fafc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+          cursor: pointer;
+        }
+        .b-name:hover { color: #7dd3fc; }
+        .badge {
+          display: inline-block; margin-top: 4px; padding: 2px 7px; border-radius: 6px;
+          font-size: 11px; font-weight: 700; letter-spacing: 0.02em; border: 1px solid;
+        }
+        .badge-open { background: rgba(251, 191, 36, 0.18); color: #fcd34d; border-color: rgba(251, 191, 36, 0.45); }
+        .badge-tilted { background: rgba(56, 189, 248, 0.18); color: #7dd3fc; border-color: rgba(56, 189, 248, 0.45); }
+        .badge-moving { background: rgba(168, 85, 247, 0.2); color: #d8b4fe; border-color: rgba(192, 132, 252, 0.5); }
+        .badge-closed { background: rgba(51, 65, 85, 0.6); color: #cbd5e1; border-color: rgba(71, 85, 105, 0.65); }
+        .badge-offline { background: rgba(244, 63, 94, 0.2); color: #fda4af; border-color: rgba(244, 63, 94, 0.48); }
+
+        .b-btns { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+        .ico-btn {
+          width: 28px; height: 28px; border-radius: 8px; border: 1px solid rgba(148, 163, 184, 0.2);
+          background: rgba(30, 41, 59, 0.78); color: #e2e8f0; cursor: pointer; font-size: 12px;
+          display: inline-flex; align-items: center; justify-content: center; transition: all 0.15s ease;
+        }
+        .ico-btn:hover:not(:disabled) { background: rgba(56, 189, 248, 0.24); border-color: rgba(56, 189, 248, 0.55); }
+        .ico-btn.ico-my { border-color: rgba(192, 132, 252, 0.4); color: #d8b4fe; background: rgba(147, 51, 234, 0.18); }
+        .ico-btn.ico-my:hover:not(:disabled) { background: rgba(168, 85, 247, 0.36); }
+        .ico-btn.ico-stop { border-color: rgba(251, 191, 36, 0.5); color: #fde047; background: rgba(245, 158, 11, 0.2); }
+
+        .tilt-presets { display: flex; align-items: center; gap: 4px; margin-top: 9px; }
+        .tilt-presets .p-btn { flex: 1; padding: 3px 4px; font-size: 11px; text-align: center; }
+
+        .sliders {
+          display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
+          padding-top: 9px; border-top: 1px solid rgba(148, 163, 184, 0.12);
+        }
+        .sliders.single { grid-template-columns: 1fr; }
+        .sl-col { display: flex; flex-direction: column; gap: 5px; }
+        .sl-row { display: flex; justify-content: space-between; font-size: 11px; font-weight: 600; }
+        .sl-tilt-lbl { color: #7dd3fc; }
+        .sl-pos-lbl { color: #fcd34d; }
+        .sl-val { color: #cbd5e1; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+        input[type="range"].a-slider {
+          -webkit-appearance: none; appearance: none; width: 100%; height: 6px; border-radius: 999px;
+          background: rgba(148, 163, 184, 0.22); outline: none; cursor: pointer;
+        }
+        input[type="range"].a-slider.sl-tilt::-webkit-slider-thumb {
+          -webkit-appearance: none; width: 15px; height: 15px; border-radius: 50%;
+          background: #38bdf8; border: 2px solid #e0f2fe; box-shadow: 0 0 9px rgba(56, 189, 248, 0.7);
+        }
+        input[type="range"].a-slider.sl-pos::-webkit-slider-thumb {
+          -webkit-appearance: none; width: 15px; height: 15px; border-radius: 50%;
+          background: #fbbf24; border: 2px solid #fef3c7; box-shadow: 0 0 9px rgba(251, 191, 36, 0.7);
+        }
+
+        .empty {
+          padding: 28px; text-align: center; color: #94a3b8; font-size: 13px;
+          background: rgba(15, 23, 42, 0.55); border-radius: 14px; border: 1px dashed rgba(148, 163, 184, 0.2);
+        }
+      </style>
+
+      <div class="wrap">
+        <div class="header">
+          <div class="brand">
+            <div class="brand-ico">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <rect x="3" y="3" width="18" height="18" rx="2" stroke-opacity="0.6"/>
+                <line x1="6" y1="7" x2="18" y2="7"/>
+                <line x1="6" y1="11" x2="18" y2="11"/>
+                <line x1="6" y1="15" x2="18" y2="15" stroke-opacity="0.55"/>
+              </svg>
+            </div>
+            <div>
+              <div class="title">${this._escapeHtml(this._config.title)}</div>
+              <div class="subtitle">${allItems.length} osłon · Podgląd 2.5D wysokości i kąta lamel</div>
+            </div>
+          </div>
+          ${windHtml}
+        </div>
+
+        <div class="toolbar">
+          <div class="filters">
+            ${filterDefs
+              .map(
+                (f) => `
+              <button class="f-pill ${this._activeFilter === f.id ? "active" : ""}" data-filter="${f.id}">
+                <span class="f-dot" style="background:${f.dot}"></span>
+                <span>${f.label}</span>
+                <span class="f-cnt">${f.count}</span>
+              </button>
+            `
+              )
+              .join("")}
+          </div>
+
+          <div class="global-actions">
+            <span class="act-lbl">Cały dom:</span>
+            <button class="p-btn" data-global-action="open">▲ Otwórz</button>
+            ${anyTilt ? `<button class="p-btn" data-global-tilt="45">🌤️ Cień 45°</button>` : ""}
+            ${hasAnyMy ? `<button class="p-btn p-my" data-global-action="my">★ My</button>` : ""}
+            <button class="p-btn" data-global-action="close">🌙 Noc 0%</button>
+          </div>
+        </div>
+
+        ${resolvedZones.length > 1 ? `
+          <div class="z-tabs-row">
+            <div class="zone-tabs">
+              <button class="z-tab ${this._activeZone === "all" ? "active" : ""}" data-zone-tab="all">
+                🏠 Wszystkie (${allItems.length})
+              </button>
+              ${resolvedZones
+                .map(
+                  (z) => `
+                <button class="z-tab ${this._activeZone === z.id ? "active" : ""}" data-zone-tab="${this._escapeHtml(z.id)}">
+                  ${this._escapeHtml(z.icon)} ${this._escapeHtml(z.name)} (${z.items.length})
+                </button>
+              `
+                )
+                .join("")}
+            </div>
+          </div>
+        ` : ""}
+
+        <div class="zones-list">
+          ${zonesHtml || `<div class="empty">Brak osłon spełniających wybrany filtr.</div>`}
+        </div>
+      </div>
+    `;
+
+    this._bindEvents(resolvedZones, allItems);
+  }
+
+  _renderBlindCard(b, presets) {
+    const badge = this._statusBadge(b);
+    const dis = b.offline ? "disabled" : "";
+
+    const tiltPresetsHtml = b.hasTilt
+      ? `
+        <div class="tilt-presets">
+          <span class="act-lbl" style="font-size:11px;">Kąt:</span>
+          ${presets
+            .map((val) => {
+              const active = !b.offline && Math.abs(b.tilt - val) <= 8 && b.pos < 95;
+              return `<button ${dis} class="p-btn ${active ? "active-tilt" : ""}" data-entity-tilt="${val}" data-entity="${this._escapeHtml(b.entity)}">${val}%</button>`;
+            })
+            .join("")}
+        </div>
+      `
+      : "";
+
+    return `
+      <div class="b-card st-${b.cat}">
+        <div class="b-top">
+          ${this._renderWindowSVG(b)}
+          <div class="b-info">
+            <div class="b-head">
+              <div style="min-width:0;">
+                <div class="b-name" data-more-info="${this._escapeHtml(b.entity)}" title="${this._escapeHtml(b.name)}">${this._escapeHtml(b.name)}</div>
+                <span class="badge ${badge.cls}">${badge.text}</span>
+              </div>
+              <div class="b-btns">
+                <button ${dis} class="ico-btn" title="Podnieś" data-entity-act="open" data-entity="${this._escapeHtml(b.entity)}">▲</button>
+                ${b.moving ? `<button class="ico-btn ico-stop" title="Stop" data-entity-act="stop" data-entity="${this._escapeHtml(b.entity)}">■</button>` : ""}
+                ${b.myButton ? `<button ${dis} class="ico-btn ico-my" title="Pozycja My" data-entity-my="${this._escapeHtml(b.myButton)}">★</button>` : ""}
+                <button ${dis} class="ico-btn" title="Zamknij" data-entity-act="close" data-entity="${this._escapeHtml(b.entity)}">▼</button>
+              </div>
+            </div>
+            ${tiltPresetsHtml}
+          </div>
+        </div>
+
+        <div class="sliders ${b.hasTilt ? "" : "single"}">
+          ${b.hasTilt ? `
+            <div class="sl-col">
+              <div class="sl-row">
+                <span class="sl-tilt-lbl">Kąt lamel</span>
+                <span class="sl-val" data-tilt-readout="${this._escapeHtml(b.entity)}">${b.offline ? "—" : `${b.tilt}%`}</span>
+              </div>
+              <input ${dis} type="range" min="0" max="100" step="5" value="${b.tilt}"
+                class="a-slider sl-tilt" data-slider-tilt="${this._escapeHtml(b.entity)}" />
+            </div>
+          ` : ""}
+          <div class="sl-col">
+            <div class="sl-row">
+              <span class="sl-pos-lbl">Wysokość</span>
+              <span class="sl-val" data-pos-readout="${this._escapeHtml(b.entity)}">${b.offline ? "—" : `${b.pos}%`}</span>
+            </div>
+            <input ${dis} type="range" min="0" max="100" step="5" value="${b.pos}"
+              class="a-slider sl-pos" data-slider-pos="${this._escapeHtml(b.entity)}" />
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  _bindEvents(resolvedZones, allItems) {
+    const root = this.shadowRoot;
+
+    // Filter pills
+    root.querySelectorAll("[data-filter]").forEach((el) => {
+      el.addEventListener("click", () => {
+        this._activeFilter = el.getAttribute("data-filter");
+        this._lastSig = "";
+        this._render();
+      });
+    });
+
+    // Zone tabs
+    root.querySelectorAll("[data-zone-tab]").forEach((el) => {
+      el.addEventListener("click", () => {
+        this._activeZone = el.getAttribute("data-zone-tab");
+        this._lastSig = "";
+        this._render();
+      });
+    });
+
+    // More info clicks
+    root.querySelectorAll("[data-more-info]").forEach((el) => {
+      el.addEventListener("click", () => openMoreInfo(this, el.getAttribute("data-more-info")));
+    });
+
+    // Global actions
+    root.querySelectorAll("[data-global-action]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const act = el.getAttribute("data-global-action");
+        const online = allItems.filter((b) => !b.offline);
+        if (act === "open") this._callCover("open_cover", online.map((b) => b.entity));
+        else if (act === "close") this._callCover("close_cover", online.map((b) => b.entity));
+        else if (act === "my") this._callMyButtons(online.map((b) => b.myButton));
+      });
+    });
+    root.querySelectorAll("[data-global-tilt]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const val = Number(el.getAttribute("data-global-tilt"));
+        const tiltable = allItems.filter((b) => !b.offline && b.hasTilt);
+        this._callCover("set_cover_tilt_position", tiltable.map((b) => b.entity), { tilt_position: val });
+      });
+    });
+
+    // Zone actions
+    root.querySelectorAll("[data-zone-action]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const act = el.getAttribute("data-zone-action");
+        const zid = el.getAttribute("data-zone-id");
+        const z = resolvedZones.find((x) => x.id === zid);
+        if (!z) return;
+        const online = z.items.filter((b) => !b.offline);
+        if (act === "open") this._callCover("open_cover", online.map((b) => b.entity));
+        else if (act === "close") this._callCover("close_cover", online.map((b) => b.entity));
+        else if (act === "my") this._callMyButtons(online.map((b) => b.myButton));
+      });
+    });
+    root.querySelectorAll("[data-zone-tilt]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const val = Number(el.getAttribute("data-zone-tilt"));
+        const zid = el.getAttribute("data-zone-id");
+        const z = resolvedZones.find((x) => x.id === zid);
+        if (!z) return;
+        const tiltable = z.items.filter((b) => !b.offline && b.hasTilt);
+        this._callCover("set_cover_tilt_position", tiltable.map((b) => b.entity), { tilt_position: val });
+      });
+    });
+
+    // Individual cover actions
+    root.querySelectorAll("[data-entity-act]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const act = el.getAttribute("data-entity-act");
+        const ent = el.getAttribute("data-entity");
+        if (act === "open") this._callCover("open_cover", ent);
+        else if (act === "close") this._callCover("close_cover", ent);
+        else if (act === "stop") this._callCover("stop_cover", ent);
+      });
+    });
+    root.querySelectorAll("[data-entity-my]").forEach((el) => {
+      el.addEventListener("click", () => this._callMyButtons(el.getAttribute("data-entity-my")));
+    });
+    root.querySelectorAll("[data-entity-tilt]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const val = Number(el.getAttribute("data-entity-tilt"));
+        const ent = el.getAttribute("data-entity");
+        this._callCover("set_cover_tilt_position", ent, { tilt_position: val });
+      });
+    });
+
+    // Smooth Tilt sliders
+    root.querySelectorAll("[data-slider-tilt]").forEach((el) => {
+      const ent = el.getAttribute("data-slider-tilt");
+      const readout = root.querySelector(`[data-tilt-readout="${CSS.escape(ent)}"]`);
+      el.addEventListener("pointerdown", () => { this._dragging = true; });
+      el.addEventListener("input", () => {
+        if (readout) readout.textContent = `${el.value}%`;
+      });
+      el.addEventListener("change", () => {
+        this._dragging = false;
+        this._callCover("set_cover_tilt_position", ent, { tilt_position: Number(el.value) });
+      });
+      el.addEventListener("pointerup", () => { this._dragging = false; });
+    });
+
+    // Smooth Position sliders
+    root.querySelectorAll("[data-slider-pos]").forEach((el) => {
+      const ent = el.getAttribute("data-slider-pos");
+      const readout = root.querySelector(`[data-pos-readout="${CSS.escape(ent)}"]`);
+      el.addEventListener("pointerdown", () => { this._dragging = true; });
+      el.addEventListener("input", () => {
+        if (readout) readout.textContent = `${el.value}%`;
+      });
+      el.addEventListener("change", () => {
+        this._dragging = false;
+        this._callCover("set_cover_position", ent, { position: Number(el.value) });
+      });
+      el.addEventListener("pointerup", () => { this._dragging = false; });
+    });
+  }
+}
+
+class AuroraBlindsHubCardEditor extends HTMLElement {
+  setConfig(config) {
+    this._config = { ...config };
+    this._render();
+  }
+  _render() {
+    this.innerHTML = `
+      <div style="display:grid;gap:12px;padding:8px 0;">
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:13px;">Tytuł karty
+          <input id="title" type="text" value="${this._config.title || "Żaluzje Fasadowe"}" style="padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);" />
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:13px;">Encja porywów wiatru (np. Sencor)
+          <input id="wind_gust_entity" type="text" value="${this._config.wind_gust_entity || "sensor.weather_station_sws_12500_wind_gust"}" style="padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);font-family:monospace;" />
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:13px;">Encja nasłonecznienia (W/m²)
+          <input id="solar_entity" type="text" value="${this._config.solar_entity || "sensor.weather_station_sws_12500_solar_irradiance"}" style="padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);font-family:monospace;" />
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:13px;">Próg alarmu wiatrowego (km/h)
+          <input id="wind_alert_kmh" type="number" value="${this._config.wind_alert_kmh ?? 45}" style="padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);" />
+        </label>
+        <div style="font-size:12px;color:var(--secondary-text-color);">
+          Strefy i listy encji (<code>zones</code>) konfiguruj w trybie YAML. Karta automatycznie wykrywa regulację kąta lamel (<code>supported_features</code>) oraz przyciski <code>button.*_my_position</code>.
+        </div>
+      </div>
+    `;
+    ["title", "wind_gust_entity", "solar_entity", "wind_alert_kmh"].forEach((key) => {
+      this.querySelector(`#${key}`).addEventListener("change", (ev) => {
+        const val = key === "wind_alert_kmh" ? Number(ev.target.value) : ev.target.value;
+        this._config = { ...this._config, [key]: val };
+        this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: this._config }, bubbles: true, composed: true }));
+      });
+    });
+  }
+}
+
+/* ============================================================================
  * REGISTER CUSTOM ELEMENTS & HOME ASSISTANT CARD PICKER
  * ============================================================================ */
 if (!customElements.get("aurora-lwz-hub-card")) {
@@ -2847,6 +3727,12 @@ if (!customElements.get("aurora-solax-hub-card")) {
 }
 if (!customElements.get("aurora-solax-hub-card-editor")) {
   customElements.define("aurora-solax-hub-card-editor", AuroraSolaxHubCardEditor);
+}
+if (!customElements.get("aurora-blinds-hub-card")) {
+  customElements.define("aurora-blinds-hub-card", AuroraBlindsHubCard);
+}
+if (!customElements.get("aurora-blinds-hub-card-editor")) {
+  customElements.define("aurora-blinds-hub-card-editor", AuroraBlindsHubCardEditor);
 }
 
 window.customCards = window.customCards || [];
@@ -2880,8 +3766,15 @@ window.customCards.push(
     name: "Aurora SolaX Energy Hub (X3 + TP30)",
     description: "Realistyczne urządzenia 2.5D (PV, SolaX X3, TP30, Dom, Sieć) + zużycie energii przez pompę ciepła.",
     preview: true,
+  },
+  {
+    type: "aurora-blinds-hub-card",
+    name: "Aurora Blinds Hub (Żaluzje 2.5D)",
+    description: "Żaluzje fasadowe i rolety z podglądem 2.5D lamel, presetami kąta 1-klik, strefami i ochroną wiatrową.",
+    preview: true,
   }
 );
+
 
 
 
