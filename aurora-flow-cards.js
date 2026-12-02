@@ -1,12 +1,12 @@
 /**
- * Aurora Flow Cards for Home Assistant (v1.13.0)
+ * Aurora Flow Cards for Home Assistant (v2.0.0)
  * Modular Spatial Obsidian + Multi-Layer Aurora Ribbons cards & custom icons
- * Designed for Stiebel Eltron LWZ, Sencor SWS 12500, SolaX X3 + TP30 PV, Somfy Blinds, Hue/Govee/Twinkly Lights, Miele AGD, Dreame S10 & Home Command Center.
+ * Designed for Stiebel Eltron LWZ, Sencor SWS 12500 (Next-Gen Canvas Sky + Orion), SolaX X3 + TP30 PV, Somfy Blinds, Hue/Govee/Twinkly Lights, Miele AGD, Dreame S10 & Home Command Center.
  *
  * Registered components:
  *  - custom:aurora-lwz-hub-card           (Animated thermal & ventilation flow hub)
  *  - custom:aurora-lwz-analytics-card     (Multi-period COP/SCOP & outdoor-temp analytics via HA Recorder)
- *  - custom:aurora-weather-hub-card       (Sencor SWS 12500 hub with centered 2.5D weather icon + PV correlation)
+ *  - custom:aurora-weather-hub-card       (Sencor SWS 12500 Next-Gen v2: Canvas sky, Orion, Moon phase, 3D Spatial Glass, Dynamic Island & 24h spline)
  *  - custom:aurora-weather-analytics-card (Multi-period weather stats, extremes & insights via HA Recorder)
  *  - custom:aurora-solax-hub-card         (SolaX X3 + TP30 realistic 2.5D hardware hub + LWZ heat pump energy)
  *  - custom:aurora-blinds-hub-card        (2.5D Venetian Blinds & Covers hub with live slat tilt, presets & wind guard)
@@ -17,7 +17,7 @@
  *  - window.customIcons.aurora            (Custom SVG icon pack: aurora:lwz-unit, aurora:solax-pv, aurora:blinds, aurora:lights, aurora:miele, aurora:vacuum, etc.)
  */
 
-const CARD_VERSION = "1.13.1";
+const CARD_VERSION = "2.0.0";
 console.info(
   `%c AURORA-FLOW-CARDS %c v${CARD_VERSION} `,
   "color:#fff;background:#f97316;font-weight:700;padding:2px 6px;border-radius:4px 0 0 4px;",
@@ -1322,6 +1322,13 @@ const WEATHER_SCENE_SVGS = {
     </g></svg>`,
 };
 
+function auroraMoonPhase(date = new Date()) {
+  const synodic = 29.53058867;
+  const ref = Date.UTC(2000, 0, 6, 18, 14, 0);
+  const days = (date.getTime() - ref) / 86400000;
+  return (((days % synodic) + synodic) % synodic) / synodic; // 0=new, 0.5=full
+}
+
 class AuroraWeatherHubCard extends HTMLElement {
   constructor() {
     super();
@@ -1330,6 +1337,16 @@ class AuroraWeatherHubCard extends HTMLElement {
     this._hass = null;
     this._rendered = false;
     this._lastScene = null;
+    this._raf = null;
+    this._lastFrame = 0;
+    this._wxState = { tod: "day", scene: "partly", wind: 8, dir: 225, elev: 30, azim: 180, temp: 12, rain: 0 };
+    this._forecast = [];
+    this._lastForecastFetch = 0;
+    this._selectedHr = 0;
+    this._onVisChange = () => {
+      if (document.hidden) this._stopCanvas();
+      else if (this.isConnected) this._startCanvas();
+    };
   }
 
   static getConfigElement() {
@@ -1340,17 +1357,29 @@ class AuroraWeatherHubCard extends HTMLElement {
     return {
       title: "Stacja Sencor SWS 12500",
       entity_prefix: "weather_station_sws_12500_",
-      pv_power_entity: "",
+      weather_entity: "weather.dom",
+      pv_power_entity: "sensor.system_solax_developer_mppttotal_input_power_device_h34t10h7309001",
       pv_peak_kw: 10,
       gust_alert_threshold: 40,
       show_header: true,
     };
   }
 
+  connectedCallback() {
+    document.addEventListener("visibilitychange", this._onVisChange);
+    if (this._rendered) this._startCanvas();
+  }
+
+  disconnectedCallback() {
+    document.removeEventListener("visibilitychange", this._onVisChange);
+    this._stopCanvas();
+  }
+
   setConfig(config) {
     this._config = {
       title: "Stacja Sencor SWS 12500",
       entity_prefix: "weather_station_sws_12500_",
+      weather_entity: "weather.dom",
       pv_power_entity: "",
       pv_peak_kw: 10,
       gust_alert_threshold: 40,
@@ -1371,17 +1400,26 @@ class AuroraWeatherHubCard extends HTMLElement {
     this._hass = hass;
     if (!this._rendered) this._renderSkeleton();
     this._updateValues();
+    this._maybeFetchForecast();
   }
 
   getCardSize() {
-    return 8;
+    return 10;
+  }
+
+  _detectTod() {
+    const sunObj = this._hass?.states?.["sun.sun"];
+    const elev = typeof sunObj?.attributes?.elevation === "number" ? sunObj.attributes.elevation : 25;
+    const azim = typeof sunObj?.attributes?.azimuth === "number" ? sunObj.attributes.azimuth : 180;
+    const rising = Boolean(sunObj?.attributes?.rising);
+    let tod = "day";
+    if (elev < -4) tod = "night";
+    else if (elev <= 9) tod = rising ? "dawn" : "sunset";
+    return { tod, elev, azim, isNight: tod === "night" };
   }
 
   _estimateCloudCover(solar) {
-    const sunObj = this._hass && this._hass.states["sun.sun"];
-    const elev = sunObj && sunObj.attributes && typeof sunObj.attributes.elevation === "number"
-      ? sunObj.attributes.elevation : 35;
-    const isNight = (sunObj && sunObj.state === "below_horizon") || (elev <= 1 && (solar === null || solar < 15));
+    const { isNight, elev } = this._detectTod();
     if (isNight) return { isNight: true, cloudPct: null, pvKw: null, source: "Noc" };
 
     const clearFactor = Math.max(0.18, Math.sin((Math.max(5, elev) * Math.PI) / 180));
@@ -1394,7 +1432,11 @@ class AuroraWeatherHubCard extends HTMLElement {
 
     let cloudPv = null;
     let pvKw = null;
-    const pvEnt = this._config.pv_power_entity;
+    const pvEnt =
+      this._config.pv_power_entity ||
+      (this._hass?.states?.["sensor.system_solax_developer_mppttotal_input_power_device_h34t10h7309001"]
+        ? "sensor.system_solax_developer_mppttotal_input_power_device_h34t10h7309001"
+        : "");
     if (pvEnt && this._hass && this._hass.states[pvEnt]) {
       const raw = parseFloat(this._hass.states[pvEnt].state);
       if (Number.isFinite(raw)) {
@@ -1418,15 +1460,133 @@ class AuroraWeatherHubCard extends HTMLElement {
 
   _detectScene(temp, hum, dew, solar, rain, gust) {
     const sky = this._estimateCloudCover(solar);
-    if (rain > 3.5 && gust >= 35) return { id: "storm", label: "Burza / Ulewa", color: "#818cf8", glow: "rgba(99,102,241,0.22)", border: "rgba(129,140,248,0.52)", sky };
-    if (rain > 0 && temp !== null && temp <= 1.0) return { id: "snow", label: "Opady śniegu", color: "#67e8f9", glow: "rgba(34,211,238,0.22)", border: "rgba(103,232,249,0.48)", sky };
-    if (rain > 0) return { id: "rain", label: rain > 3.5 ? "Ulewa" : "Opady deszczu", color: "#60a5fa", glow: "rgba(59,130,246,0.22)", border: "rgba(96,165,250,0.48)", sky };
-    if (gust >= (Number(this._config.gust_alert_threshold) || 40)) return { id: "wind", label: "Wichura / Silny wiatr", color: "#2dd4bf", glow: "rgba(20,184,166,0.22)", border: "rgba(239,68,68,0.55)", sky };
-    if (hum !== null && dew !== null && temp !== null && hum >= 93 && temp - dew <= 1.2) return { id: "fog", label: "Mgła / Zamglenie", color: "#cbd5e1", glow: "rgba(148,163,184,0.18)", border: "rgba(203,213,225,0.36)", sky };
-    if (sky.isNight) return { id: "night", label: "Pogodna noc", color: "#818cf8", glow: "rgba(99,102,241,0.18)", border: "rgba(129,140,248,0.4)", sky };
-    if (sky.cloudPct !== null && sky.cloudPct <= 25) return { id: "sunny", label: "Słonecznie / Bezchmurnie", color: "#fbbf24", glow: "rgba(245,158,11,0.19)", border: "rgba(251,191,36,0.44)", sky };
-    if (sky.cloudPct !== null && sky.cloudPct <= 68) return { id: "partly", label: "Częściowe zachmurzenie", color: "#38bdf8", glow: "rgba(56,189,248,0.16)", border: "rgba(56,189,248,0.38)", sky };
-    return { id: "cloudy", label: "Pochmurno", color: "#94a3b8", glow: "rgba(148,163,184,0.14)", border: "rgba(148,163,184,0.32)", sky };
+    const todInfo = this._detectTod();
+    if (rain > 3.5 && gust >= 35) return { id: "storm", label: "Burza / Ulewa", color: "#818cf8", sky, todInfo };
+    if (rain > 0 && temp !== null && temp <= 1.0) return { id: "snow", label: "Opady śniegu", color: "#67e8f9", sky, todInfo };
+    if (rain > 0) return { id: "rain", label: rain > 3.5 ? "Ulewa" : "Opady deszczu", color: "#60a5fa", sky, todInfo };
+    if (gust >= (Number(this._config.gust_alert_threshold) || 40)) return { id: "wind", label: "Wichura / Silny wiatr", color: "#2dd4bf", sky, todInfo };
+    if (hum !== null && dew !== null && temp !== null && hum >= 93 && temp - dew <= 1.2) return { id: "fog", label: "Mgła / Zamglenie", color: "#cbd5e1", sky, todInfo };
+    if (todInfo.isNight) {
+      const wCond = String(this._hass?.states?.[this._config.weather_entity]?.state || "").toLowerCase();
+      if (/cloud|overcast|partly/.test(wCond)) return { id: "partly", label: "Księżyc za chmurami · Orion", color: "#a5b4fc", sky, todInfo };
+      return { id: "night", label: "Pogodna noc · Księżyc i Orion", color: "#818cf8", sky, todInfo };
+    }
+    if (sky.cloudPct !== null && sky.cloudPct <= 25) return { id: "sunny", label: "Słonecznie / Bezchmurnie", color: "#fbbf24", sky, todInfo };
+    if (sky.cloudPct !== null && sky.cloudPct <= 68) return { id: "partly", label: "Płynące chmury · Przejaśnienia", color: "#38bdf8", sky, todInfo };
+    return { id: "cloudy", label: "Pochmurno", color: "#94a3b8", sky, todInfo };
+  }
+
+  async _maybeFetchForecast() {
+    const wEnt = this._config.weather_entity;
+    if (!wEnt || !this._hass?.states?.[wEnt]) return;
+    const now = Date.now();
+    if (now - this._lastForecastFetch < 900000) return;
+    this._lastForecastFetch = now;
+    try {
+      let res = await this._hass.callWS({
+        type: "call_service",
+        domain: "weather",
+        service: "get_forecasts",
+        service_data: { type: "hourly" },
+        target: { entity_id: wEnt },
+        return_response: true,
+      });
+      let items = res?.response?.[wEnt]?.forecast || [];
+      if (!items.length) {
+        res = await this._hass.callWS({
+          type: "call_service",
+          domain: "weather",
+          service: "get_forecasts",
+          service_data: { type: "daily" },
+          target: { entity_id: wEnt },
+          return_response: true,
+        });
+        items = res?.response?.[wEnt]?.forecast || [];
+      }
+      if (items.length) {
+        this._forecast = items.slice(0, 8);
+        this._renderTimeline();
+      }
+    } catch (_) {
+      // Silently ignore if weather entity has no forecast service
+    }
+  }
+
+  _miniSvgIcon(cond) {
+    const s = String(cond || "").toLowerCase();
+    if (/storm|lightning/.test(s)) return `<svg width="24" height="24" viewBox="0 0 24 24"><path d="M6 15h11a4 4 0 0 0 .5-7.96A5.5 5.5 0 0 0 7 6.5 4.2 4.2 0 0 0 6 15z" fill="#64748b"/><path d="M12 13l-2.5 5h2.2l-1 4 4.5-6h-2.4l1.2-3z" fill="#fde047"/></svg>`;
+    if (/snow|sleet/.test(s)) return `<svg width="24" height="24" viewBox="0 0 24 24"><path d="M6 14h11a4 4 0 0 0 .5-7.96A5.5 5.5 0 0 0 7 5.5 4.2 4.2 0 0 0 6 14z" fill="#94a3b8"/><circle cx="9" cy="18" r="1.5" fill="#bae6fd"/><circle cx="14" cy="19.5" r="1.5" fill="#e0f2fe"/><circle cx="17" cy="17.5" r="1.3" fill="#bae6fd"/></svg>`;
+    if (/rain|pour/.test(s)) return `<svg width="24" height="24" viewBox="0 0 24 24"><path d="M6 14h11a4 4 0 0 0 .5-7.96A5.5 5.5 0 0 0 7 5.5 4.2 4.2 0 0 0 6 14z" fill="#64748b"/><path d="M9 16l-1 4m4-4l-1 4m4-4l-1 4" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round"/></svg>`;
+    if (/night/.test(s)) return `<svg width="24" height="24" viewBox="0 0 24 24"><path d="M16.5 14.5A6.5 6.5 0 0 1 9.5 5a6.5 6.5 0 1 0 9.5 9.5z" fill="#e2e8f0"/><circle cx="17" cy="6" r="1" fill="#fde68a"/></svg>`;
+    if (/sunny|clear/.test(s)) return `<svg width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5" fill="#fbbf24"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M4.9 4.9l2.1 2.1m10 10l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1" stroke="#fde047" stroke-width="1.8" stroke-linecap="round"/></svg>`;
+    if (/partly/.test(s)) return `<svg width="24" height="24" viewBox="0 0 24 24"><circle cx="15" cy="9" r="4" fill="#fbbf24"/><path d="M6 17h11a3.5 3.5 0 0 0 .4-6.96A5 5 0 0 0 7.5 9.5 3.8 3.8 0 0 0 6 17z" fill="#cbd5e1"/></svg>`;
+    return `<svg width="24" height="24" viewBox="0 0 24 24"><path d="M6 16h11a4 4 0 0 0 .5-7.96A5.5 5.5 0 0 0 7 7.5 4.2 4.2 0 0 0 6 16z" fill="#94a3b8"/></svg>`;
+  }
+
+  _renderTimeline() {
+    const wrap = this.shadowRoot.getElementById("tl-wrap");
+    const row = this.shadowRoot.getElementById("tl-row");
+    const spline = this.shadowRoot.getElementById("tl-spline");
+    if (!wrap || !row || !spline) return;
+    if (!this._forecast.length) {
+      wrap.classList.add("hidden");
+      return;
+    }
+    wrap.classList.remove("hidden");
+
+    const temps = this._forecast.map((f) => Number(f.temperature ?? 0));
+    const tMin = Math.min(...temps);
+    const tMax = Math.max(...temps);
+    const span = Math.max(2, tMax - tMin);
+    const w = 800, h = 52;
+    const pts = this._forecast.map((f, i) => {
+      const x = ((i + 0.5) / this._forecast.length) * w;
+      const y = h - 10 - ((Number(f.temperature ?? tMin) - tMin) / span) * (h - 22);
+      return { x, y, f };
+    });
+    let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+    for (let i = 1; i < pts.length; i++) {
+      const cx = ((pts[i - 1].x + pts[i].x) / 2).toFixed(1);
+      d += ` C ${cx} ${pts[i - 1].y.toFixed(1)}, ${cx} ${pts[i].y.toFixed(1)}, ${pts[i].x.toFixed(1)} ${pts[i].y.toFixed(1)}`;
+    }
+    const areaD = `${d} L ${pts[pts.length - 1].x.toFixed(1)} ${h} L ${pts[0].x.toFixed(1)} ${h} Z`;
+    spline.innerHTML = `
+      <defs>
+        <linearGradient id="splLine" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#38bdf8"/><stop offset="50%" stop-color="#fbbf24"/><stop offset="100%" stop-color="#818cf8"/></linearGradient>
+        <linearGradient id="splFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#38bdf8" stop-opacity="0.28"/><stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/></linearGradient>
+      </defs>
+      <path d="${areaD}" fill="url(#splFill)"/>
+      <path d="${d}" fill="none" stroke="url(#splLine)" stroke-width="2.6" stroke-linecap="round"/>
+      ${pts.map((p, idx) => `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${idx === this._selectedHr ? 4.5 : 3}" fill="${idx === this._selectedHr ? "#ffffff" : "#38bdf8"}" stroke="#060b16" stroke-width="1.5"/>`).join("")}
+    `;
+
+    row.innerHTML = this._forecast
+      .map((f, i) => {
+        const dt = f.datetime ? new Date(f.datetime) : null;
+        const lbl = dt
+          ? this._forecast.length > 1 && Math.abs(new Date(this._forecast[1].datetime) - new Date(this._forecast[0].datetime)) > 43200000
+            ? dt.toLocaleDateString("pl-PL", { weekday: "short" })
+            : dt.toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" })
+          : `#${i + 1}`;
+        const prec = f.precipitation_probability ?? (f.precipitation > 0 ? `${Number(f.precipitation).toFixed(1)}mm` : "0%");
+        const precTxt = typeof prec === "number" ? `${Math.round(prec)}%` : prec;
+        return `
+          <div class="hr-pill ${i === this._selectedHr ? "sel" : ""}" data-hr="${i}">
+            <div class="hr-t">${lbl}</div>
+            <div class="hr-i">${this._miniSvgIcon(f.condition)}</div>
+            <div class="hr-v">${Math.round(Number(f.temperature ?? 0))}°</div>
+            <div class="hr-r">💧 ${precTxt}</div>
+          </div>
+        `;
+      })
+      .join("");
+
+    row.querySelectorAll("[data-hr]").forEach((el) => {
+      el.addEventListener("click", () => {
+        this._selectedHr = Number(el.getAttribute("data-hr"));
+        this._renderTimeline();
+      });
+    });
   }
 
   _renderSkeleton() {
@@ -1434,85 +1594,137 @@ class AuroraWeatherHubCard extends HTMLElement {
     const e = this._entities;
     this.shadowRoot.innerHTML = `
       <style>
-        :host { display: block; font-family: var(--paper-font-body1_-_font-family, system-ui, -apple-system, sans-serif); }
-        @keyframes auroraGlide { 0% { stroke-dashoffset: 240; } 100% { stroke-dashoffset: 0; } }
+        :host { display: block; font-family: var(--paper-font-body1_-_font-family, Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif); color: #f8fafc; }
+        * { box-sizing: border-box; }
         @keyframes spinCenter { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
-        @keyframes ambientBreath { 0%, 100% { opacity: 0.45; transform: scale(0.97); } 50% { opacity: 0.92; transform: scale(1.04); } }
-        @keyframes cloudFloat { 0%, 100% { transform: translateX(-4px); } 50% { transform: translateX(4px); } }
-        @keyframes cloudFloatRev { 0%, 100% { transform: translateX(4px); } 50% { transform: translateX(-4px); } }
+        @keyframes ambientBreath { 0%, 100% { opacity: 0.48; transform: scale(0.97); } 50% { opacity: 0.95; transform: scale(1.04); } }
+        @keyframes cloudFloat { 0%, 100% { transform: translateX(-3px); } 50% { transform: translateX(3px); } }
+        @keyframes cloudFloatRev { 0%, 100% { transform: translateX(3px); } 50% { transform: translateX(-3px); } }
         @keyframes rainFall { 0% { transform: translate(3px, -10px); opacity: 0; } 25% { opacity: 0.95; } 100% { transform: translate(-7px, 24px); opacity: 0; } }
         @keyframes snowFall { 0% { transform: translate(-3px, -8px); opacity: 0; } 25% { opacity: 0.95; } 100% { transform: translate(3px, 24px); opacity: 0; } }
         @keyframes lightningFlash { 0%, 62%, 68%, 74%, 100% { opacity: 0.12; } 64%, 71% { opacity: 1; } }
-        @keyframes fogSlide { 0%, 100% { transform: translateX(-7px); opacity: 0.45; } 50% { transform: translateX(7px); opacity: 0.92; } }
+        @keyframes fogSlide { 0%, 100% { transform: translateX(-6px); opacity: 0.45; } 50% { transform: translateX(6px); opacity: 0.92; } }
         @keyframes windDash { 0% { stroke-dashoffset: 90; } 100% { stroke-dashoffset: 0; } }
         @keyframes starTwinkle { 0%, 100% { opacity: 0.3; } 50% { opacity: 1; } }
-        @keyframes waveFlow { 0% { transform: translateX(0); } 100% { transform: translateX(-44px); } }
 
         ha-card {
-          background:
-            radial-gradient(56% 52% at 50% 42%, var(--ambient-glow, rgba(56,189,248,0.16)), transparent 70%),
-            radial-gradient(42% 45% at 85% 22%, rgba(245,158,11,0.10), transparent 65%),
-            linear-gradient(165deg, #060911 0%, #0a101d 52%, #05080f 100%) !important;
-          border: 1px solid var(--stage-border, rgba(56,189,248,0.38)) !important;
-          border-radius: 26px !important;
-          box-shadow: 0 24px 64px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.12) !important;
-          padding: 18px;
-          color: #f8fafc;
-          overflow: hidden;
-          transition: border-color 0.5s ease;
+          position: relative; overflow: hidden; border-radius: 26px !important;
+          border: 1px solid rgba(148, 163, 184, 0.22) !important;
+          box-shadow: 0 26px 68px rgba(0,0,0,0.62), inset 0 1px 0 rgba(255,255,255,0.08) !important;
+          padding: 18px; color: #f8fafc;
+          background: linear-gradient(170deg, #060b18 0%, #0b162d 55%, #040711 100%) !important;
+          transition: background 0.9s ease, border-color 0.5s ease;
         }
-        .header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
-        .h-left { display: flex; align-items: center; gap: 12px; }
-        .scene-box {
-          width: 64px; height: 64px; border-radius: 18px; flex-shrink: 0;
-          background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.12);
-          display: flex; align-items: center; justify-content: center; padding: 2px;
+        .wx-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
+        .flash {
+          position: absolute; inset: 0; pointer-events: none; z-index: 2; opacity: 0; transition: opacity 0.08s ease;
+          background: radial-gradient(circle at 58% 18%, rgba(224,242,254,0.85), rgba(56,189,248,0.25) 55%, transparent 80%);
         }
-        .title { font-size: 16px; font-weight: 700; margin: 0; color: #fff; }
-        .badges { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 3px; }
-        .pill { font-size: 11px; font-weight: 600; padding: 2px 10px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.06); color: #e2e8f0; }
-        .pill-alert { background: rgba(239,68,68,0.22); border-color: rgba(239,68,68,0.55); color: #fca5a5; }
-        .h-right { display: flex; flex-wrap: wrap; gap: 8px; font-size: 12px; }
-        .chip { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.09); border-radius: 12px; padding: 6px 10px; color: #cbd5e1; cursor: pointer; }
+        .content { position: relative; z-index: 3; display: flex; flex-direction: column; gap: 15px; }
+
+        .top-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+        .title-txt { font-size: 16px; font-weight: 800; color: #fff; margin: 0; }
+        .chip-row { display: flex; flex-wrap: wrap; gap: 7px; font-size: 12px; }
+        .chip {
+          background: rgba(6, 11, 24, 0.68); backdrop-filter: blur(12px);
+          border: 1px solid rgba(148,163,184,0.2); border-radius: 11px; padding: 5px 10px; color: #cbd5e1; cursor: pointer;
+        }
         .chip strong { color: #fff; }
 
-        .svg-wrap { width: 100%; overflow-x: auto; }
-        svg.main { width: 100%; min-width: 660px; height: auto; display: block; user-select: none; }
-        .clickable { cursor: pointer; }
-        .clickable:hover rect.card-bg { stroke: rgba(255,255,255,0.38); }
+        .island-wrap { display: flex; justify-content: center; }
+        .island {
+          background: rgba(2, 6, 15, 0.86); backdrop-filter: blur(18px);
+          border: 1.5px solid var(--isl-col, rgba(56, 189, 248, 0.6));
+          box-shadow: 0 12px 34px rgba(0, 0, 0, 0.65), 0 0 24px var(--isl-glow, rgba(56, 189, 248, 0.25));
+          border-radius: 32px; width: min(370px, 100%); padding: 8px 15px; cursor: pointer;
+          transition: all 0.38s cubic-bezier(0.22, 1, 0.36, 1); overflow: hidden;
+        }
+        .island.expanded { width: min(560px, 100%); border-radius: 22px; padding: 14px 16px; }
+        .isl-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+        .isl-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+        .isl-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--isl-col, #38bdf8); box-shadow: 0 0 10px var(--isl-col, #38bdf8); flex-shrink: 0; }
+        .isl-title { font-size: 12px; font-weight: 800; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .isl-extra { max-height: 0; opacity: 0; overflow: hidden; transition: max-height 0.35s ease, opacity 0.25s ease, margin-top 0.25s ease; }
+        .island.expanded .isl-extra { max-height: 150px; opacity: 1; margin-top: 11px; }
+        .isl-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; text-align: center; }
+        .isl-box { padding: 7px 6px; border-radius: 12px; background: rgba(15, 23, 42, 0.82); border: 1px solid rgba(148,163,184,0.16); }
+        .isl-lbl { font-size: 10px; color: #94a3b8; }
+        .isl-val { font-size: 12px; font-weight: 800; margin-top: 2px; }
 
-        .rotor-0 { transform-origin: 0px 0px; animation: spinCenter var(--spin, 2s) linear infinite; }
-        .rot-slow { transform-origin: 0px 0px; animation: spinCenter 18s linear infinite; }
+        .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; align-items: stretch; }
+        @media (max-width: 920px) { .grid-3 { grid-template-columns: 1fr; } }
+        .tilt-wrap { perspective: 950px; }
+        .s-card {
+          position: relative; overflow: hidden; height: 100%;
+          background: rgba(7, 13, 27, 0.72); backdrop-filter: blur(16px);
+          border: 1px solid rgba(148, 163, 184, 0.20); border-radius: 21px; padding: 16px;
+          box-shadow: 0 16px 42px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+          display: flex; flex-direction: column; justify-content: space-between; gap: 12px;
+          transform-style: preserve-3d; transition: transform 0.12s ease-out, border-color 0.3s ease, box-shadow 0.3s ease;
+        }
+        .s-card:hover { border-color: rgba(125, 211, 252, 0.55); }
+        .s-card.is-frost {
+          border-color: rgba(165, 243, 252, 0.65);
+          box-shadow: 0 16px 42px rgba(0,0,0,0.5), 0 0 22px rgba(103, 232, 249, 0.24), inset 0 0 18px rgba(186, 230, 253, 0.14);
+        }
+        .s-card.is-wet::after {
+          content: ""; position: absolute; top: 0; left: 12%; right: 12%; height: 3px; border-radius: 0 0 6px 6px;
+          background: linear-gradient(90deg, transparent, rgba(125,211,252,0.8), transparent, rgba(186,230,253,0.9), transparent);
+          pointer-events: none;
+        }
+        .s-glare {
+          position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity 0.2s ease;
+          background: radial-gradient(circle 210px at var(--mx, 50%) var(--my, 50%), rgba(255, 255, 255, 0.15), transparent 70%);
+        }
+        .s-card:hover .s-glare { opacity: 1; }
+
+        .c-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+        .c-eyebrow { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em; color: #7dd3fc; }
+        .c-sub { font-size: 12px; color: #cbd5e1; margin-top: 2px; }
+        .scene-svg-box { width: 66px; height: 66px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+        .scene-svg-box svg { width: 64px; height: 64px; }
+
+        .t-hero { font-size: 42px; font-weight: 900; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; line-height: 1; letter-spacing: -0.02em; cursor: pointer; }
+        .t-feel { font-size: 12px; color: #cbd5e1; margin-top: 5px; }
+        .kpi-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding-top: 10px; border-top: 1px solid rgba(148,163,184,0.14); text-align: center; }
+        .kpi-b { padding: 7px 5px; border-radius: 12px; background: rgba(4, 9, 20, 0.62); border: 1px solid rgba(148,163,184,0.12); cursor: pointer; }
+        .kpi-l { font-size: 10px; color: #94a3b8; }
+        .kpi-v { font-size: 13px; font-weight: 800; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #f8fafc; margin-top: 2px; }
+
+        .rose-wrap { display: flex; justify-content: center; cursor: pointer; }
+        .rotor-0 { transform-origin: 0px 0px; animation: spinCenter var(--spin, 2.2s) linear infinite; }
         .rotor-stop { animation-play-state: paused !important; }
-        .compass-needle { transform-origin: 0px 0px; transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1); }
+        .compass-needle { transform-origin: 100px 100px; transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1); }
+        .wind-foot { display: flex; justify-content: space-between; font-size: 12px; color: #cbd5e1; padding-top: 9px; border-top: 1px solid rgba(148,163,184,0.14); }
 
-        .conduit-outer { fill: none; stroke: rgba(255,255,255,0.055); stroke-linecap: round; }
-        .aurora-bed { fill: none; stroke-linecap: round; transition: opacity 0.4s ease; }
-        .aurora-r1 { fill: none; stroke-linecap: round; stroke-dasharray: 62 178; animation: auroraGlide var(--dur, 2s) linear infinite; transition: opacity 0.4s ease; }
-        .aurora-core { fill: none; stroke: #ffffff; stroke-linecap: round; stroke-dasharray: 18 222; opacity: 0.85; animation: auroraGlide var(--dur, 2s) linear infinite; transition: opacity 0.4s ease; }
-        .flow-off { opacity: 0 !important; animation-play-state: paused !important; }
+        .pv-box { padding: 11px 12px; border-radius: 14px; background: rgba(4, 9, 20, 0.65); border: 1px solid rgba(148,163,184,0.16); display: flex; flex-direction: column; gap: 7px; cursor: pointer; }
+        .bar-bg { height: 7px; border-radius: 999px; background: rgba(30, 41, 59, 0.92); overflow: hidden; }
+        .bar-fill { height: 100%; border-radius: 999px; transition: width 0.45s ease; }
+
+        .tl-card { padding: 13px 15px; border-radius: 20px; background: rgba(7, 13, 27, 0.72); backdrop-filter: blur(14px); border: 1px solid rgba(148,163,184,0.18); display: flex; flex-direction: column; gap: 8px; }
+        .tl-spline { width: 100%; height: 52px; display: block; }
+        .tl-row { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; }
+        @media (max-width: 680px) { .tl-row { grid-template-columns: repeat(4, 1fr); } }
+        .hr-pill { padding: 7px 4px; border-radius: 12px; text-align: center; cursor: pointer; background: rgba(12, 20, 38, 0.72); border: 1px solid rgba(148,163,184,0.14); transition: all 0.15s ease; }
+        .hr-pill:hover, .hr-pill.sel { border-color: rgba(56,189,248,0.68); background: rgba(14,165,233,0.18); }
+        .hr-t { font-size: 10px; color: #94a3b8; font-family: monospace; }
+        .hr-i { display: flex; justify-content: center; margin: 2px 0; }
+        .hr-v { font-size: 13px; font-weight: 800; font-family: monospace; color: #fff; }
+        .hr-r { font-size: 10px; color: #7dd3fc; font-family: monospace; }
 
         .breath, .s-breath { transform-box: fill-box; transform-origin: center; animation: ambientBreath 3.2s ease-in-out infinite; }
+        .rot-slow { transform-origin: 0px 0px; animation: spinCenter 18s linear infinite; }
         .c-float { animation: cloudFloat 4.8s ease-in-out infinite; }
         .c-float-r { animation: cloudFloatRev 5.6s ease-in-out infinite; }
         .r-drop { animation: rainFall 1.05s linear infinite; }
         .s-flake { animation: snowFall 2.4s ease-in-out infinite; }
-        .bolt { animation: lightningFlash 3.4s infinite; }
-        .bolt-glow { animation: lightningFlash 3.4s infinite; }
+        .bolt, .bolt-glow { animation: lightningFlash 3.4s infinite; }
         .fog-bar { animation: fogSlide 4.2s ease-in-out infinite; }
         .wind-line { stroke-dasharray: 42 48; animation: windDash 1.4s linear infinite; }
         .star { animation: starTwinkle 2.4s ease-in-out infinite; }
-        .wave-anim { animation: waveFlow 2.6s linear infinite; }
-        .hidden { display: none; }
-
-        .t-title { font-size: 13px; font-weight: 700; fill: #f8fafc; }
-        .t-hero { font-size: 27px; font-weight: 800; fill: #ffffff; font-variant-numeric: tabular-nums; }
-        .t-big { font-size: 19px; font-weight: 800; fill: #ffffff; font-variant-numeric: tabular-nums; }
-        .t-val { font-size: 12px; font-weight: 600; fill: #e2e8f0; font-variant-numeric: tabular-nums; }
-        .t-sub { font-size: 12px; font-weight: 500; fill: #94a3b8; font-variant-numeric: tabular-nums; }
+        .hidden { display: none !important; }
       </style>
 
-      <!-- Shared defs for inline weather scene SVGs -->
       <svg width="0" height="0" style="position:absolute">
         <defs>
           <filter id="wg" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="3.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
@@ -1524,179 +1736,550 @@ class AuroraWeatherHubCard extends HTMLElement {
       </svg>
 
       <ha-card id="card">
-        ${this._config.show_header !== false ? `
-        <div class="header">
-          <div class="h-left">
-            <div>
-              <h2 class="title">${this._config.title}</h2>
-              <div class="badges">
-                <span class="pill" id="cond-pill">Ładowanie pogody...</span>
-                <span class="pill pill-alert hidden" id="gust-pill">⚠ Porywy wiatru</span>
+        <canvas id="wx-canvas" class="wx-canvas"></canvas>
+        <div id="wx-flash" class="flash"></div>
+
+        <div class="content">
+          ${this._config.show_header !== false ? `
+            <div class="top-row">
+              <h2 class="title-txt">${this._config.title}</h2>
+              <div class="chip-row">
+                <div class="chip" data-entity="${e.indoor_temperature}" id="chip-in">🏠 Dom: <strong>—</strong></div>
+                <div class="chip" data-entity="${e.outside_battery}" id="chip-bat">🔋 Stacja: <strong>—</strong></div>
+              </div>
+            </div>
+          ` : ""}
+
+          <div class="island-wrap">
+            <div class="island" id="island">
+              <div class="isl-head">
+                <div class="isl-left">
+                  <span class="isl-dot" id="isl-dot"></span>
+                  <span class="isl-title" id="isl-title">Ładowanie warunków atmosferycznych...</span>
+                </div>
+                <span style="font-size:10px;color:#94a3b8;font-weight:700;">szczegóły ▾</span>
+              </div>
+              <div class="isl-extra" id="isl-extra">
+                <div class="isl-grid">
+                  <div class="isl-box"><div class="isl-lbl">Rolety Somfy</div><div class="isl-val" id="isl-blinds">—</div></div>
+                  <div class="isl-box"><div class="isl-lbl">Indeks PV</div><div class="isl-val" id="isl-pv">—</div></div>
+                  <div class="isl-box"><div class="isl-lbl">Opad / Faza</div><div class="isl-val" id="isl-rain">—</div></div>
+                </div>
               </div>
             </div>
           </div>
-          <div class="h-right">
-            <div class="chip clickable" data-entity="${e.indoor_temperature}" id="chip-in">🏠 Dom: <strong>—</strong></div>
-            <div class="chip clickable" data-entity="${e.outside_battery}" id="chip-bat">🔋 Stacja: <strong>—</strong></div>
+
+          <div class="grid-3">
+            <div class="tilt-wrap">
+              <div class="s-card" id="sc-left">
+                <div class="s-glare"></div>
+                <div class="c-head">
+                  <div>
+                    <div class="c-eyebrow">Mikroklimat · Zewnątrz</div>
+                    <div class="c-sub" id="v-cond">—</div>
+                  </div>
+                  <div class="scene-svg-box" id="v-scene-svg" data-entity="${e.outside_temperature}"></div>
+                </div>
+                <div>
+                  <div class="t-hero" id="v-out-t" data-entity="${e.outside_temperature}">— °C</div>
+                  <div class="t-feel" id="v-app-t">Odczuwalna: — · Punkt rosy: —</div>
+                </div>
+                <div class="kpi-3">
+                  <div class="kpi-b" data-entity="${e.outside_humidity}"><div class="kpi-l">Wilgotność</div><div class="kpi-v" id="v-hum">—</div></div>
+                  <div class="kpi-b" data-entity="${e.daily_precipitation}"><div class="kpi-l">Opad dziś</div><div class="kpi-v" id="v-rain-d">—</div></div>
+                  <div class="kpi-b" data-entity="${e.wind_chill}"><div class="kpi-l">Wind Chill</div><div class="kpi-v" id="v-chill">—</div></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="tilt-wrap">
+              <div class="s-card" id="sc-mid">
+                <div class="s-glare"></div>
+                <div class="c-head">
+                  <span class="c-eyebrow">🧭 Róża Wiatrów</span>
+                  <span style="font-size:12px;font-weight:800;font-family:monospace;color:#7dd3fc;" id="v-wind-top">—</span>
+                </div>
+                <div class="rose-wrap" data-entity="${e.wind_speed}">
+                  <svg width="176" height="176" viewBox="0 0 200 200">
+                    <defs>
+                      <radialGradient id="roseG" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="rgba(14,165,233,0.18)"/><stop offset="100%" stop-color="rgba(2,6,18,0.82)"/></radialGradient>
+                    </defs>
+                    <circle cx="100" cy="100" r="88" fill="url(#roseG)" stroke="rgba(148,163,184,0.22)" stroke-width="1.5"/>
+                    <circle cx="100" cy="100" r="62" fill="none" stroke="rgba(148,163,184,0.12)" stroke-dasharray="4 4"/>
+                    <text x="100" y="25" text-anchor="middle" fill="#38bdf8" font-size="11" font-weight="800">N</text>
+                    <text x="178" y="104" text-anchor="middle" fill="#94a3b8" font-size="11" font-weight="700">E</text>
+                    <text x="100" y="185" text-anchor="middle" fill="#94a3b8" font-size="11" font-weight="700">S</text>
+                    <text x="22" y="104" text-anchor="middle" fill="#94a3b8" font-size="11" font-weight="700">W</text>
+                    <g id="w-needle" class="compass-needle">
+                      <polygon points="100,18 93,42 107,42" fill="#38bdf8"/>
+                      <line x1="100" y1="40" x2="100" y2="168" stroke="rgba(56,189,248,0.32)" stroke-width="2" stroke-dasharray="4 4"/>
+                    </g>
+                    <g transform="translate(100,100)">
+                      <g id="w-rotor" class="rotor-0">
+                        <line x1="0" y1="0" x2="0" y2="-26" stroke="#bae6fd" stroke-width="2.2"/>
+                        <circle cx="0" cy="-26" r="5" fill="#38bdf8"/>
+                        <line x1="0" y1="0" x2="22" y2="13" stroke="#bae6fd" stroke-width="2.2"/>
+                        <circle cx="22" cy="13" r="5" fill="#38bdf8"/>
+                        <line x1="0" y1="0" x2="-22" y2="13" stroke="#bae6fd" stroke-width="2.2"/>
+                        <circle cx="-22" cy="13" r="5" fill="#38bdf8"/>
+                        <circle r="6" fill="#0f172a" stroke="#7dd3fc" stroke-width="2"/>
+                      </g>
+                    </g>
+                  </svg>
+                </div>
+                <div class="wind-foot">
+                  <span data-entity="${e.wind_gust}" style="cursor:pointer;">Porywy: <strong id="v-gust" style="font-family:monospace;color:#fde68a;">—</strong></span>
+                  <span>Próg: <strong style="font-family:monospace;">${Number(this._config.gust_alert_threshold) || 40} km/h</strong></span>
+                </div>
+              </div>
+            </div>
+
+            <div class="tilt-wrap">
+              <div class="s-card" id="sc-right">
+                <div class="s-glare"></div>
+                <div class="c-head">
+                  <span class="c-eyebrow" style="color:#fde68a;">☀️ Słońce, UV &amp; Ciśnienie</span>
+                  <span id="v-baro" data-entity="${e.barometric_pressure}" style="font-size:13px;font-weight:800;font-family:monospace;color:#7dd3fc;cursor:pointer;">— hPa</span>
+                </div>
+                <div class="pv-box" data-entity="${e.solar_irradiance}">
+                  <div style="display:flex;justify-content:space-between;align-items:baseline;">
+                    <span style="font-size:11px;color:#cbd5e1;font-weight:600;" id="v-sol-lbl">Nasłonecznienie</span>
+                    <span style="font-size:16px;font-weight:900;font-family:monospace;color:#fde047;" id="v-solar">— W/m²</span>
+                  </div>
+                  <div class="bar-bg"><div class="bar-fill" id="v-pv-bar" style="width:0%;background:linear-gradient(90deg,#f59e0b,#fde047,#34d399);"></div></div>
+                  <div style="display:flex;justify-content:space-between;font-size:11px;color:#94a3b8;">
+                    <span id="v-uv" data-entity="${e.uv_index}">UV: —</span>
+                    <span id="v-cloud">Zachm.: —</span>
+                  </div>
+                </div>
+                <div class="kpi-3">
+                  <div class="kpi-b" data-entity="${e.rain}"><div class="kpi-l">Natężenie</div><div class="kpi-v" id="v-rain-r">—</div></div>
+                  <div class="kpi-b" data-entity="${e.weekly_precipitation}"><div class="kpi-l">Tydzień</div><div class="kpi-v" id="v-rain-w">—</div></div>
+                  <div class="kpi-b" data-entity="${e.monthly_precipitation}"><div class="kpi-l">Miesiąc</div><div class="kpi-v" id="v-rain-m">—</div></div>
+                </div>
+              </div>
+            </div>
           </div>
-        </div>` : ""}
 
-        <div class="svg-wrap">
-          <svg class="main" viewBox="0 0 1060 500">
-            <defs>
-              <filter id="glow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
-              <filter id="glowWide" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="14"/></filter>
-              <linearGradient id="glassCard" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#1e293b" stop-opacity="0.74"/><stop offset="100%" stop-color="#0b1120" stop-opacity="0.90"/></linearGradient>
-              <linearGradient id="glassBorder" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="100%" stop-color="#ffffff" stop-opacity="0.04"/></linearGradient>
-              <linearGradient id="gTemp" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#38bdf8"/><stop offset="50%" stop-color="#22c55e"/><stop offset="100%" stop-color="#f59e0b"/></linearGradient>
-              <linearGradient id="gSun" x1="1" y1="0" x2="0" y2="0"><stop offset="0%" stop-color="#fde047"/><stop offset="100%" stop-color="#fb923c"/></linearGradient>
-              <linearGradient id="gPress" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#818cf8"/><stop offset="100%" stop-color="#38bdf8"/></linearGradient>
-              <linearGradient id="gRain" x1="1" y1="0" x2="0" y2="0"><stop offset="0%" stop-color="#3b82f6"/><stop offset="100%" stop-color="#22d3ee"/></linearGradient>
-              <linearGradient id="rainTank" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#38bdf8" stop-opacity="0.88"/><stop offset="100%" stop-color="#2563eb" stop-opacity="0.82"/></linearGradient>
-              <clipPath id="rainClip"><rect x="10" y="14" width="38" height="72" rx="12"/></clipPath>
-            </defs>
-
-            <!-- AURORA CONDUITS CONNECTING 4 ZONES TO WIND ROSE -->
-            <path d="M 310 140 C 365 140, 378 245, 424 272" class="conduit-outer" stroke-width="14"/>
-            <path d="M 310 140 C 365 140, 378 245, 424 272" class="aurora-bed" stroke="url(#gTemp)" stroke-width="10" opacity="0.26" filter="url(#glow)"/>
-            <path d="M 310 140 C 365 140, 378 245, 424 272" class="aurora-r1" stroke="url(#gTemp)" stroke-width="5.5" filter="url(#glow)" style="--dur:2.2s"/>
-
-            <path d="M 750 140 C 695 140, 682 245, 636 272" class="conduit-outer" stroke-width="14"/>
-            <path id="w-sun-bed" d="M 750 140 C 695 140, 682 245, 636 272" class="aurora-bed" stroke="url(#gSun)" stroke-width="10" opacity="0.28" filter="url(#glow)"/>
-            <path id="w-sun-r1" d="M 750 140 C 695 140, 682 245, 636 272" class="aurora-r1" stroke="url(#gSun)" stroke-width="5.5" filter="url(#glow)" style="--dur:1.8s"/>
-
-            <path d="M 310 380 C 365 380, 378 355, 412 345" class="conduit-outer" stroke-width="14"/>
-            <path d="M 310 380 C 365 380, 378 355, 412 345" class="aurora-bed" stroke="url(#gPress)" stroke-width="10" opacity="0.24" filter="url(#glow)"/>
-            <path d="M 310 380 C 365 380, 378 355, 412 345" class="aurora-r1" stroke="url(#gPress)" stroke-width="5" filter="url(#glow)" style="--dur:2.4s"/>
-
-            <path d="M 750 380 C 695 380, 682 355, 648 345" class="conduit-outer" stroke-width="14"/>
-            <path id="w-rain-bed" d="M 750 380 C 695 380, 682 355, 648 345" class="aurora-bed flow-off" stroke="url(#gRain)" stroke-width="11" opacity="0.32" filter="url(#glow)"/>
-            <path id="w-rain-r1" d="M 750 380 C 695 380, 682 355, 648 345" class="aurora-r1 flow-off" stroke="url(#gRain)" stroke-width="5.5" filter="url(#glow)" style="--dur:1.3s"/>
-            <path id="w-rain-c1" d="M 750 380 C 695 380, 682 355, 648 345" class="aurora-core flow-off" stroke-width="2" style="--dur:1.3s"/>
-
-            <!-- TOP-CENTER HERO: PROMINENT ANIMATED 2.5D WEATHER CONDITION GRAPHIC ABOVE WIND ROSE -->
-            <g class="clickable" data-entity="${e.outside_temperature}" transform="translate(410, 6)">
-              <rect class="card-bg" width="240" height="156" rx="26" fill="url(#glassCard)" stroke="url(#glassBorder)" stroke-width="1.5"/>
-              <circle id="scene-aura" cx="120" cy="66" r="56" fill="#fbbf24" fill-opacity="0.16" filter="url(#glowWide)" class="breath"/>
-              <foreignObject x="54" y="4" width="132" height="122">
-                <div xmlns="http://www.w3.org/1999/xhtml" id="scene-box" style="width:132px;height:122px;display:flex;align-items:center;justify-content:center;"></div>
-              </foreignObject>
-              <text id="scene-label" x="120" y="142" text-anchor="middle" class="t-title" style="fill:#fde047">Ładowanie...</text>
-            </g>
-
-            <!-- CENTER-BOTTOM: 360° WIND COMPASS + ZERO-WOBBLE ANEMOMETER -->
-            <g class="clickable" data-entity="${e.wind_speed}" transform="translate(530, 334)">
-              <circle id="center-aura" cx="0" cy="0" r="144" fill="#38bdf8" fill-opacity="0.14" filter="url(#glowWide)" class="breath"/>
-              <circle cx="0" cy="0" r="134" fill="url(#glassCard)" stroke="url(#glassBorder)" stroke-width="1.8"/>
-              <circle cx="0" cy="0" r="115" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="1.2" stroke-dasharray="3 7"/>
-              <text x="0" y="-118" text-anchor="middle" font-size="12" font-weight="800" fill="#38bdf8">N</text>
-              <text x="120" y="4" text-anchor="middle" font-size="11" font-weight="700" fill="#94a3b8">E</text>
-              <text x="0" y="126" text-anchor="middle" font-size="11" font-weight="700" fill="#94a3b8">S</text>
-              <text x="-120" y="4" text-anchor="middle" font-size="11" font-weight="700" fill="#94a3b8">W</text>
-              <g id="wind-needle" class="compass-needle">
-                <polygon id="needle-tip" points="0,-109 -7,-91 7,-91" fill="#2dd4bf" filter="url(#glow)"/>
-              </g>
-              <circle cx="0" cy="0" r="88" fill="#050a14" fill-opacity="0.92" stroke="rgba(255,255,255,0.1)" stroke-width="1.5"/>
-              <circle id="wind-arc" cx="0" cy="0" r="88" fill="none" stroke="#2dd4bf" stroke-width="4" stroke-dasharray="0 553" stroke-linecap="round" transform="rotate(-90)" filter="url(#glow)"/>
-              <g transform="translate(0, -45)">
-                <circle cx="0" cy="0" r="19" fill="rgba(45,212,191,0.08)" stroke="rgba(45,212,191,0.3)" stroke-width="1.2"/>
-                <g id="anem" class="rotor-0 rotor-stop">
-                  <g transform="rotate(0)"><line x1="0" y1="0" x2="0" y2="-13" stroke="#99f6e4" stroke-width="1.8"/><circle cx="0" cy="-14" r="3.4" fill="#2dd4bf"/></g>
-                  <g transform="rotate(120)"><line x1="0" y1="0" x2="0" y2="-13" stroke="#99f6e4" stroke-width="1.8"/><circle cx="0" cy="-14" r="3.4" fill="#2dd4bf"/></g>
-                  <g transform="rotate(240)"><line x1="0" y1="0" x2="0" y2="-13" stroke="#99f6e4" stroke-width="1.8"/><circle cx="0" cy="-14" r="3.4" fill="#2dd4bf"/></g>
-                  <circle cx="0" cy="0" r="3.4" fill="#0f172a" stroke="#ffffff" stroke-width="1.5"/>
-                </g>
-              </g>
-              <text id="v-hero-t" x="0" y="10" text-anchor="middle" class="t-hero">—°C</text>
-              <text id="v-hero-w" x="0" y="35" text-anchor="middle" class="t-val" style="fill:#5eead4">Wiatr: —</text>
-              <text id="v-hero-g" x="0" y="55" text-anchor="middle" class="t-sub">Porywy: —</text>
-            </g>
-
-            <!-- TOP-LEFT: OUTDOOR CLIMATE -->
-            <g class="clickable" data-entity="${e.outside_temperature}" transform="translate(18, 36)">
-              <rect class="card-bg" width="292" height="198" rx="26" fill="url(#glassCard)" stroke="url(#glassBorder)" stroke-width="1.5"/>
-              <g transform="translate(46, 52)">
-                <circle cx="0" cy="0" r="24" fill="#050a14" stroke="rgba(255,255,255,0.08)" stroke-width="3.5"/>
-                <circle id="hum-arc" cx="0" cy="0" r="24" fill="none" stroke="#38bdf8" stroke-width="3.5" stroke-dasharray="0 151" stroke-linecap="round" transform="rotate(-90)" filter="url(#glow)"/>
-                <text id="v-hum-c" x="0" y="5" text-anchor="middle" font-size="13" font-weight="800" fill="#7dd3fc">—%</text>
-              </g>
-              <text x="90" y="38" class="t-title">Klimat Zewnętrzny</text>
-              <text id="v-out-t" x="90" y="64" class="t-big">— °C</text>
-              <text id="v-app-t" x="90" y="84" class="t-sub">Odczuwalna: —</text>
-              <line x1="20" y1="104" x2="272" y2="104" stroke="rgba(255,255,255,0.08)"/>
-              <text x="20" y="130" class="t-sub">Chłód wiatru</text><text id="v-chill" x="272" y="130" text-anchor="end" class="t-val" style="fill:#7dd3fc">—</text>
-              <text x="20" y="155" class="t-sub">Punkt rosy</text><text id="v-dew" x="272" y="155" text-anchor="end" class="t-val" style="fill:#93c5fd">—</text>
-              <text x="20" y="180" class="t-sub">Wilgotność zewn.</text><text id="v-hum-t" x="272" y="180" text-anchor="end" class="t-val" style="fill:#38bdf8">—</text>
-            </g>
-
-            <!-- TOP-RIGHT: SUN & UV -->
-            <g class="clickable" data-entity="${e.solar_irradiance}" transform="translate(750, 36)">
-              <rect class="card-bg" width="292" height="198" rx="26" fill="url(#glassCard)" stroke="url(#glassBorder)" stroke-width="1.5"/>
-              <g transform="translate(46, 52)">
-                <circle id="sun-orb" cx="0" cy="0" r="24" fill="#f59e0b" fill-opacity="0.2" filter="url(#glow)" class="s-breath"/>
-                <circle cx="0" cy="0" r="13" fill="#fbbf24" stroke="#fef08a" stroke-width="2"/>
-              </g>
-              <text x="90" y="38" class="t-title">Słońce i Indeks UV</text>
-              <text id="v-solar" x="90" y="64" class="t-big" style="fill:#fde047">— W/m²</text>
-              <text id="v-uv-l" x="90" y="84" class="t-sub">Indeks UV: —</text>
-              <line x1="20" y1="104" x2="272" y2="104" stroke="rgba(255,255,255,0.08)"/>
-              <text x="20" y="128" class="t-sub">Skala UV (0 — 11+)</text><text id="v-uv-n" x="272" y="128" text-anchor="end" class="t-val" style="fill:#fbbf24">—</text>
-              <rect x="20" y="140" width="252" height="10" rx="5" fill="url(#gTemp)" opacity="0.85"/>
-              <circle id="uv-dot" cx="20" cy="145" r="7" fill="#ffffff" stroke="#0f172a" stroke-width="2.5" filter="url(#glow)"/>
-              <text x="20" y="178" class="t-sub">Nasłonecznienie</text><text id="v-sol-txt" x="272" y="178" text-anchor="end" class="t-val" style="fill:#4ade80">—</text>
-            </g>
-
-            <!-- BOTTOM-LEFT: PRESSURE -->
-            <g class="clickable" data-entity="${e.barometric_pressure}" transform="translate(18, 272)">
-              <rect class="card-bg" width="292" height="198" rx="26" fill="url(#glassCard)" stroke="url(#glassBorder)" stroke-width="1.5"/>
-              <g transform="translate(48, 54)">
-                <circle cx="0" cy="0" r="24" fill="#050a14" stroke="rgba(255,255,255,0.08)" stroke-width="3.5"/>
-                <circle id="baro-arc" cx="0" cy="0" r="24" fill="none" stroke="#818cf8" stroke-width="3.5" stroke-dasharray="0 151" stroke-linecap="round" transform="rotate(-90)" filter="url(#glow)"/>
-                <text x="0" y="4" text-anchor="middle" font-size="11" font-weight="700" fill="#a5b4fc">hPa</text>
-              </g>
-              <text x="90" y="38" class="t-title">Ciśnienie Atmosferyczne</text>
-              <text id="v-baro" x="90" y="64" class="t-big" style="fill:#a5b4fc">— hPa</text>
-              <text id="v-baro-st" x="90" y="84" class="t-sub">Zakres: 970 — 1050 hPa</text>
-              <line x1="20" y1="108" x2="272" y2="108" stroke="rgba(255,255,255,0.08)"/>
-              <text x="20" y="138" class="t-sub">Kierunek wiatru</text><text id="v-dir-t" x="272" y="138" text-anchor="end" class="t-val">—</text>
-              <text x="20" y="166" class="t-sub">Porywy wiatru</text><text id="v-gust-t" x="272" y="166" text-anchor="end" class="t-val">—</text>
-            </g>
-
-            <!-- BOTTOM-RIGHT: RAIN GAUGE -->
-            <g class="clickable" data-entity="${e.daily_precipitation}" transform="translate(750, 272)">
-              <rect class="card-bg" width="292" height="198" rx="26" fill="url(#glassCard)" stroke="url(#glassBorder)" stroke-width="1.5"/>
-              <g transform="translate(14, 14)">
-                <g id="rain-lines" class="hidden" stroke="#60a5fa" stroke-width="1.8" stroke-linecap="round">
-                  <line x1="16" y1="6" x2="12" y2="18" class="r-drop"/>
-                  <line x1="28" y1="2" x2="24" y2="14" class="r-drop" style="animation-delay:0.35s"/>
-                  <line x1="40" y1="8" x2="36" y2="20" class="r-drop" style="animation-delay:0.7s"/>
-                </g>
-                <g clip-path="url(#rainClip)">
-                  <rect id="rain-fill" x="10" y="76" width="38" height="12" fill="url(#rainTank)"/>
-                  <path d="M0 72 Q11 68 22 72 T44 72 T66 72 T88 72 L88 90 L0 90 Z" fill="#ffffff" fill-opacity="0.16" class="wave-anim"/>
-                </g>
-                <rect x="10" y="14" width="38" height="72" rx="12" fill="none" stroke="#60a5fa" stroke-opacity="0.65" stroke-width="1.8"/>
-              </g>
-              <text x="76" y="38" class="t-title">Opady i Deszczomierz</text>
-              <text id="v-rain" x="76" y="64" class="t-big" style="fill:#7dd3fc">— mm/h</text>
-              <text id="v-rain-d" x="76" y="84" class="t-sub">Dziś: —</text>
-              <line x1="20" y1="106" x2="272" y2="106" stroke="rgba(255,255,255,0.08)"/>
-              <text x="20" y="132" class="t-sub">Godzina / Tydzień</text><text id="v-rain-hw" x="272" y="132" text-anchor="end" class="t-val">—</text>
-              <text x="20" y="156" class="t-sub">Miesiąc / Rok</text><text id="v-rain-my" x="272" y="156" text-anchor="end" class="t-val">—</text>
-              <text x="20" y="180" class="t-sub">Status opadów</text><text id="v-rain-st" x="272" y="180" text-anchor="end" class="t-val" style="fill:#34d399">Sucho</text>
-            </g>
-          </svg>
+          <div class="tl-card hidden" id="tl-wrap">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <span class="c-eyebrow">📈 Oś Prognozy &amp; Krzywa Temperatury</span>
+              <span style="font-size:11px;color:#94a3b8;" id="tl-src">${this._config.weather_entity || ""}</span>
+            </div>
+            <svg class="tl-spline" id="tl-spline" viewBox="0 0 800 52" preserveAspectRatio="none"></svg>
+            <div class="tl-row" id="tl-row"></div>
+          </div>
         </div>
       </ha-card>
     `;
 
-    this.shadowRoot.querySelectorAll(".clickable").forEach((el) => {
-      el.addEventListener("click", () => openMoreInfo(this, el.dataset.entity));
+    this.shadowRoot.querySelectorAll("[data-entity]").forEach((el) => {
+      el.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const eid = el.getAttribute("data-entity");
+        if (eid) openMoreInfo(this, eid);
+      });
     });
+    const isl = this.shadowRoot.getElementById("island");
+    if (isl) {
+      isl.addEventListener("click", () => isl.classList.toggle("expanded"));
+      this.shadowRoot.getElementById("isl-extra")?.addEventListener("click", (ev) => ev.stopPropagation());
+    }
+    if (window.matchMedia && window.matchMedia("(hover: hover)").matches) {
+      this.shadowRoot.querySelectorAll(".tilt-wrap .s-card").forEach((card) => {
+        card.addEventListener("mousemove", (ev) => {
+          const r = card.getBoundingClientRect();
+          const px = (ev.clientX - r.left) / r.width;
+          const py = (ev.clientY - r.top) / r.height;
+          card.style.transform = `rotateX(${(0.5 - py) * 8}deg) rotateY(${(px - 0.5) * 8}deg)`;
+          card.style.setProperty("--mx", `${(px * 100).toFixed(1)}%`);
+          card.style.setProperty("--my", `${(py * 100).toFixed(1)}%`);
+        });
+        card.addEventListener("mouseleave", () => {
+          card.style.transform = "rotateX(0deg) rotateY(0deg)";
+        });
+      });
+    }
+
+    this._initCanvasData();
+    this._startCanvas();
+  }
+
+  _initCanvasData() {
+    this._clouds = Array.from({ length: 10 }, (_, i) => ({
+      x: i * 145 - 100,
+      y: 26 + (i % 4) * 46,
+      scale: 0.72 + (i % 3) * 0.4,
+      speed: 0.24 + (i % 3) * 0.22,
+    }));
+    this._parts = Array.from({ length: 115 }, () => ({
+      x: Math.random() * 1200,
+      y: Math.random() * 520,
+      v: 3.5 + Math.random() * 5.5,
+      r: 1.2 + Math.random() * 3.0,
+      a: 0.25 + Math.random() * 0.65,
+      depth: Math.random(),
+    }));
+    this._splashes = [];
+    this._streaks = Array.from({ length: 14 }, () => ({
+      x: Math.random() * 1200,
+      y: 30 + Math.random() * 420,
+      len: 70 + Math.random() * 120,
+      speed: 6 + Math.random() * 7,
+      a: 0.12 + Math.random() * 0.2,
+    }));
+    this._stars = Array.from({ length: 95 }, () => ({
+      x: Math.random(),
+      y: Math.random() * 0.68,
+      r: 0.5 + Math.random() * 1.4,
+      phase: Math.random() * Math.PI * 2,
+    }));
+    this._meteor = null;
+    this._bolt = null;
+    this._nextFlash = performance.now() + 2600;
+  }
+
+  _stopCanvas() {
+    if (this._raf) {
+      cancelAnimationFrame(this._raf);
+      this._raf = null;
+    }
+  }
+
+  _startCanvas() {
+    if (this._raf || document.hidden) return;
+    const canvas = this.shadowRoot?.getElementById("wx-canvas");
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    const ORION = {
+      stars: [
+        { id: "meissa", x: 0.0, y: -0.58, r: 2.0, col: "#e0f2fe" },
+        { id: "betelgeuse", x: -0.34, y: -0.36, r: 4.0, col: "#fb923c" },
+        { id: "bellatrix", x: 0.28, y: -0.3, r: 3.0, col: "#bae6fd" },
+        { id: "alnitak", x: -0.14, y: 0.05, r: 2.8, col: "#e0f2fe" },
+        { id: "alnilam", x: 0.0, y: 0.0, r: 3.1, col: "#ffffff" },
+        { id: "mintaka", x: 0.14, y: -0.05, r: 2.8, col: "#e0f2fe" },
+        { id: "saiph", x: -0.24, y: 0.44, r: 2.7, col: "#bae6fd" },
+        { id: "rigel", x: 0.34, y: 0.4, r: 4.1, col: "#7dd3fc" },
+      ],
+      lines: [
+        ["meissa", "betelgeuse"], ["meissa", "bellatrix"], ["betelgeuse", "bellatrix"],
+        ["betelgeuse", "alnitak"], ["bellatrix", "mintaka"], ["alnitak", "alnilam"],
+        ["alnilam", "mintaka"], ["alnitak", "saiph"], ["mintaka", "rigel"], ["saiph", "rigel"],
+      ],
+    };
+
+    const drawCloud = (c, fill, rim) => {
+      ctx.save();
+      ctx.translate(c.x, c.y);
+      ctx.scale(c.scale, c.scale);
+      const puffs = [{ x: 0, y: 0, r: 46 }, { x: 44, y: -12, r: 56 }, { x: 96, y: -4, r: 50 }, { x: 140, y: 6, r: 38 }, { x: -40, y: 10, r: 34 }];
+      puffs.forEach((p) => {
+        const g = ctx.createRadialGradient(p.x, p.y - p.r * 0.32, 6, p.x, p.y, p.r);
+        g.addColorStop(0, rim);
+        g.addColorStop(0.55, fill);
+        g.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      ctx.restore();
+    };
+
+    const drawHorizon = (W, H) => {
+      ctx.save();
+      ctx.fillStyle = "rgba(3, 6, 14, 0.45)";
+      ctx.beginPath();
+      ctx.moveTo(0, H);
+      ctx.lineTo(0, H - 24);
+      ctx.quadraticCurveTo(W * 0.14, H - 44, W * 0.28, H - 22);
+      ctx.lineTo(W * 0.42, H - 22);
+      ctx.lineTo(W * 0.42, H - 46);
+      ctx.lineTo(W * 0.56, H - 46);
+      ctx.lineTo(W * 0.56, H - 22);
+      ctx.quadraticCurveTo(W * 0.78, H - 48, W, H - 20);
+      ctx.lineTo(W, H);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    };
+
+    const tick = (now) => {
+      this._raf = requestAnimationFrame(tick);
+      if (document.hidden) return;
+      const minStep = window.innerWidth < 768 ? 33 : 16;
+      if (now - this._lastFrame < minStep) return;
+      this._lastFrame = now;
+
+      const W = canvas.clientWidth || 900;
+      const H = canvas.clientHeight || 460;
+      if (canvas.width !== W || canvas.height !== H) {
+        canvas.width = W;
+        canvas.height = H;
+      }
+      ctx.clearRect(0, 0, W, H);
+
+      const { tod, scene, wind, elev, azim } = this._wxState;
+      const isNight = tod === "night";
+      const wxPush = Math.max(0.4, wind / 15);
+      const cloudPalette = {
+        dawn: ["rgba(148,118,148,0.28)", "rgba(253,186,116,0.42)"],
+        day: ["rgba(186,210,235,0.20)", "rgba(248,250,252,0.38)"],
+        sunset: ["rgba(120,62,88,0.34)", "rgba(251,146,60,0.50)"],
+        night: ["rgba(28,39,66,0.48)", "rgba(186,215,255,0.26)"],
+      }[tod] || ["rgba(148,163,184,0.25)", "rgba(226,232,240,0.35)"];
+
+      const starVis = isNight
+        ? (scene === "night" || scene === "sunny" ? 1.0 : scene === "partly" || scene === "wind" ? 0.78 : scene === "snow" ? 0.35 : 0.14)
+        : (tod === "dawn" || tod === "sunset") && scene === "sunny" ? 0.24 : 0;
+
+      if (starVis > 0) {
+        this._stars.forEach((st) => {
+          const tw = (0.35 + 0.65 * Math.abs(Math.sin(now * 0.0018 + st.phase))) * starVis;
+          ctx.fillStyle = `rgba(224,242,254,${tw})`;
+          ctx.beginPath();
+          ctx.arc(st.x * W, st.y * H, st.r, 0, Math.PI * 2);
+          ctx.fill();
+        });
+
+        const cx = W * 0.20, cy = H * 0.30, sc = Math.min(W, H) * 0.27;
+        const byId = {};
+        ctx.save();
+        ctx.globalAlpha = starVis;
+        ORION.stars.forEach((s) => (byId[s.id] = { px: cx + s.x * sc, py: cy + s.y * sc, ...s }));
+        ctx.strokeStyle = "rgba(125,211,252,0.24)";
+        ctx.lineWidth = 1.1;
+        ctx.setLineDash([4, 4]);
+        ORION.lines.forEach(([a, b]) => {
+          ctx.beginPath();
+          ctx.moveTo(byId[a].px, byId[a].py);
+          ctx.lineTo(byId[b].px, byId[b].py);
+          ctx.stroke();
+        });
+        ctx.setLineDash([]);
+        const ng = ctx.createRadialGradient(cx - 0.04 * sc, cy + 0.16 * sc, 1, cx - 0.04 * sc, cy + 0.16 * sc, 18);
+        ng.addColorStop(0, "rgba(232,121,249,0.34)");
+        ng.addColorStop(0.5, "rgba(56,189,248,0.16)");
+        ng.addColorStop(1, "transparent");
+        ctx.fillStyle = ng;
+        ctx.beginPath();
+        ctx.arc(cx - 0.04 * sc, cy + 0.16 * sc, 18, 0, Math.PI * 2);
+        ctx.fill();
+        ORION.stars.forEach((s, idx) => {
+          const pt = byId[s.id];
+          const tw = 0.78 + 0.22 * Math.sin(now * 0.0024 + idx * 1.7);
+          const g = ctx.createRadialGradient(pt.px, pt.py, 0.5, pt.px, pt.py, s.r * 3.6);
+          g.addColorStop(0, s.col);
+          g.addColorStop(0.35, s.col + "88");
+          g.addColorStop(1, "transparent");
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(pt.px, pt.py, s.r * 3.6 * tw, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "#ffffff";
+          ctx.beginPath();
+          ctx.arc(pt.px, pt.py, s.r * 0.65, 0, Math.PI * 2);
+          ctx.fill();
+        });
+        ctx.restore();
+
+        if (isNight && starVis > 0.5) {
+          if (!this._meteor && Math.random() < 0.004) {
+            this._meteor = { x: W * (0.35 + Math.random() * 0.55), y: 18 + Math.random() * 75, vx: -10, vy: 5, life: 1 };
+          }
+          if (this._meteor) {
+            const m = this._meteor;
+            ctx.strokeStyle = `rgba(186,230,253,${m.life})`;
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(m.x, m.y);
+            ctx.lineTo(m.x - m.vx * 6, m.y - m.vy * 6);
+            ctx.stroke();
+            m.x += m.vx; m.y += m.vy; m.life -= 0.032;
+            if (m.life <= 0) this._meteor = null;
+          }
+        }
+      }
+
+      if (isNight) {
+        const hr = new Date().getHours() + new Date().getMinutes() / 60;
+        const nightProg = hr >= 18 ? (hr - 18) / 12 : (hr + 6) / 12;
+        const mx = W * (0.18 + Math.max(0, Math.min(1, nightProg)) * 0.66);
+        const my = H * (0.34 - Math.sin(Math.max(0, Math.min(1, nightProg)) * Math.PI) * 0.22);
+        const mr = 30;
+        const mVis = scene === "storm" ? 0.18 : scene === "rain" || scene === "fog" ? 0.42 : 0.95;
+        const phase = auroraMoonPhase();
+
+        ctx.save();
+        ctx.globalAlpha = mVis;
+        const halo = ctx.createRadialGradient(mx, my, mr * 0.8, mx, my, mr * 4.2);
+        halo.addColorStop(0, "rgba(226,232,240,0.36)");
+        halo.addColorStop(0.35, "rgba(148,163,184,0.12)");
+        halo.addColorStop(1, "transparent");
+        ctx.fillStyle = halo;
+        ctx.beginPath(); ctx.arc(mx, my, mr * 4.2, 0, Math.PI * 2); ctx.fill();
+
+        ctx.fillStyle = "rgba(30,41,59,0.85)";
+        ctx.beginPath(); ctx.arc(mx, my, mr, 0, Math.PI * 2); ctx.fill();
+
+        ctx.beginPath(); ctx.arc(mx, my, mr, 0, Math.PI * 2); ctx.clip();
+        const lit = ctx.createRadialGradient(mx - mr * 0.2, my - mr * 0.2, 4, mx, my, mr);
+        lit.addColorStop(0, "#f8fafc");
+        lit.addColorStop(0.72, "#cbd5e1");
+        lit.addColorStop(1, "#94a3b8");
+        ctx.fillStyle = lit;
+        const shift = Math.cos(phase * Math.PI * 2) * mr * 1.15;
+        const waxing = phase < 0.5;
+        ctx.beginPath();
+        ctx.arc(mx, my, mr, -Math.PI / 2, Math.PI / 2, !waxing);
+        ctx.ellipse(mx, my, Math.abs(shift), mr, 0, Math.PI / 2, -Math.PI / 2, waxing ? shift > 0 : shift < 0);
+        ctx.fill();
+        ctx.fillStyle = "rgba(71,85,105,0.22)";
+        [[0.2, -0.18, 0.22], [-0.26, 0.12, 0.18], [0.1, 0.28, 0.15]].forEach(([dx, dy, cr]) => {
+          ctx.beginPath(); ctx.arc(mx + dx * mr, my + dy * mr, cr * mr, 0, Math.PI * 2); ctx.fill();
+        });
+        ctx.restore();
+      } else {
+        const sunProg = Math.max(0.08, Math.min(0.92, (azim - 70) / 220));
+        const sx = W * sunProg;
+        const sy = H * Math.max(0.11, 0.44 - Math.max(0, elev) * 0.006);
+        const sVis = scene === "sunny" ? 1.0 : scene === "partly" || scene === "wind" ? 0.62 : 0.16;
+        const warm = tod !== "day";
+        ctx.save();
+        ctx.globalAlpha = sVis;
+        ctx.translate(sx, sy);
+        ctx.rotate(now * 0.00008);
+        for (let i = 0; i < 10; i++) {
+          ctx.rotate(Math.PI / 5);
+          const rg = ctx.createLinearGradient(0, 0, 0, 300);
+          rg.addColorStop(0, warm ? "rgba(251,146,60,0.20)" : "rgba(254,240,138,0.17)");
+          rg.addColorStop(1, "transparent");
+          ctx.fillStyle = rg;
+          ctx.beginPath(); ctx.moveTo(-13, 0); ctx.lineTo(13, 0); ctx.lineTo(38, 300); ctx.lineTo(-38, 300); ctx.closePath(); ctx.fill();
+        }
+        ctx.restore();
+        ctx.save();
+        ctx.globalAlpha = sVis;
+        const sg = ctx.createRadialGradient(sx, sy, 8, sx, sy, 230);
+        sg.addColorStop(0, warm ? "rgba(254,215,170,0.85)" : "rgba(254,249,195,0.85)");
+        sg.addColorStop(0.24, warm ? "rgba(249,115,22,0.34)" : "rgba(251,191,36,0.26)");
+        sg.addColorStop(1, "transparent");
+        ctx.fillStyle = sg;
+        ctx.beginPath(); ctx.arc(sx, sy, 230, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
+
+      const cCount = scene === "sunny" || scene === "night" ? 2 : scene === "partly" ? 7 : scene === "cloudy" || scene === "rain" || scene === "storm" ? 10 : scene === "wind" ? 8 : scene === "snow" ? 6 : 0;
+      if (cCount > 0) {
+        const cSpeed = Math.max(0.4, wind / 20) * (scene === "storm" || scene === "wind" ? 1.9 : 1.0);
+        const fill = scene === "storm" ? "rgba(20,27,48,0.68)" : scene === "rain" ? "rgba(36,48,72,0.52)" : cloudPalette[0];
+        const rim = scene === "storm" ? "rgba(99,102,241,0.28)" : cloudPalette[1];
+        this._clouds.slice(0, cCount).forEach((c) => {
+          c.x += c.speed * cSpeed;
+          if (c.x > W + 200) c.x = -240;
+          drawCloud(c, fill, rim);
+        });
+      }
+
+      if (scene === "rain" || scene === "storm") {
+        const cnt = scene === "storm" ? 115 : 76;
+        ctx.strokeStyle = scene === "storm" ? "rgba(186,230,253,0.66)" : "rgba(125,211,252,0.50)";
+        ctx.lineWidth = scene === "storm" ? 1.6 : 1.2;
+        this._parts.slice(0, cnt).forEach((p) => {
+          ctx.beginPath();
+          ctx.moveTo(p.x, p.y);
+          ctx.lineTo(p.x - wxPush * 2.4, p.y + 17);
+          ctx.stroke();
+          p.y += p.v * (scene === "storm" ? 2.1 : 1.5);
+          p.x -= wxPush * 1.4;
+          if (p.y > H - 6) {
+            if (Math.random() < 0.2) this._splashes.push({ x: p.x, y: H - 4, r: 2, a: 0.62 });
+            p.y = -18; p.x = Math.random() * (W + 140);
+          }
+          if (p.x < -20) p.x = W + 20;
+        });
+        for (let i = this._splashes.length - 1; i >= 0; i--) {
+          const sp = this._splashes[i];
+          ctx.strokeStyle = `rgba(125,211,252,${sp.a})`;
+          ctx.lineWidth = 1.1;
+          ctx.beginPath(); ctx.ellipse(sp.x, sp.y, sp.r * 2.1, sp.r * 0.65, 0, 0, Math.PI * 2); ctx.stroke();
+          sp.r += 0.65; sp.a -= 0.045;
+          if (sp.a <= 0) this._splashes.splice(i, 1);
+        }
+        if (scene === "storm" && now > this._nextFlash) {
+          const pts = [{ x: W * (0.2 + Math.random() * 0.6), y: 0 }];
+          let bx = pts[0].x, by = 0;
+          while (by < H * 0.72) { bx += (Math.random() - 0.5) * 42; by += 24 + Math.random() * 26; pts.push({ x: bx, y: by }); }
+          this._bolt = { pts, born: now };
+          const fl = this.shadowRoot?.getElementById("wx-flash");
+          if (fl) {
+            fl.style.opacity = "0.72";
+            setTimeout(() => (fl.style.opacity = "0"), 90);
+          }
+          this._nextFlash = now + 3000 + Math.random() * 4000;
+        }
+        if (this._bolt) {
+          const age = now - this._bolt.born;
+          if (age < 240) {
+            ctx.save();
+            ctx.shadowColor = "#38bdf8"; ctx.shadowBlur = 16;
+            ctx.strokeStyle = `rgba(224,242,254,${1 - age / 240})`;
+            ctx.lineWidth = 2.4;
+            ctx.beginPath();
+            this._bolt.pts.forEach((pt, idx) => (idx === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y)));
+            ctx.stroke();
+            ctx.restore();
+          } else this._bolt = null;
+        }
+      }
+
+      if (scene === "wind" || wind >= 34) {
+        const mult = Math.max(1.0, wind / 34);
+        this._streaks.forEach((s) => {
+          s.x += s.speed * mult;
+          if (s.x > W + 160) { s.x = -160; s.y = 30 + Math.random() * (H - 60); }
+          const g = ctx.createLinearGradient(s.x, s.y, s.x + s.len, s.y);
+          g.addColorStop(0, "rgba(186,230,253,0)");
+          g.addColorStop(0.5, `rgba(186,230,253,${s.a})`);
+          g.addColorStop(1, "rgba(186,230,253,0)");
+          ctx.strokeStyle = g; ctx.lineWidth = 1.5;
+          ctx.beginPath(); ctx.moveTo(s.x, s.y); ctx.quadraticCurveTo(s.x + s.len * 0.5, s.y - 7, s.x + s.len, s.y + 3); ctx.stroke();
+        });
+      }
+
+      if (scene === "snow") {
+        this._parts.slice(0, 90).forEach((p) => {
+          const sz = p.depth > 0.8 ? p.r * 1.85 : p.r;
+          ctx.fillStyle = `rgba(224,242,254,${p.depth > 0.8 ? p.a * 0.55 : p.a})`;
+          ctx.beginPath(); ctx.arc(p.x, p.y, sz, 0, Math.PI * 2); ctx.fill();
+          p.y += p.v * (0.16 + p.depth * 0.16);
+          p.x += Math.sin(p.y * 0.025 + p.depth * 6) * 0.8 - wxPush * 0.4;
+          if (p.y > H + 10) { p.y = -10; p.x = Math.random() * W; }
+          if (p.x < -10) p.x = W + 10;
+        });
+      }
+
+      if (scene === "fog") {
+        for (let i = 0; i < 5; i++) {
+          const fx = ((now * 0.018 * (1 + (i % 3) * 0.45) + i * 260) % (W + 460)) - 230;
+          const fy = 60 + i * 78 + Math.sin(now * 0.0008 + i) * 16;
+          const fg = ctx.createRadialGradient(fx, fy, 25, fx, fy, 280);
+          fg.addColorStop(0, "rgba(203,213,225,0.20)");
+          fg.addColorStop(1, "transparent");
+          ctx.fillStyle = fg;
+          ctx.fillRect(0, 0, W, H);
+        }
+      }
+
+      drawHorizon(W, H);
+    };
+
+    this._raf = requestAnimationFrame(tick);
   }
 
   _updateValues() {
-    if (!this._hass) return;
+    if (!this._hass || !this._rendered) return;
     const h = this._hass;
     const e = this._entities;
     const $ = (id) => this.shadowRoot.getElementById(id);
@@ -1714,101 +2297,111 @@ class AuroraWeatherHubCard extends HTMLElement {
     const uv = numState(h, e.uv_index, 0);
     const solar = numState(h, e.solar_irradiance, 0);
     const rain = numState(h, e.rain, 0);
-    const rainH = numState(h, e.hourly_precipitation, 0);
     const rainD = numState(h, e.daily_precipitation, 0);
     const rainW = numState(h, e.weekly_precipitation, 0);
     const rainM = numState(h, e.monthly_precipitation, 0);
-    const rainY = numState(h, e.yearly_precipitation, 0);
-    const gustLimit = Number(this._config.gust_alert_threshold) || 40;
-    const isStorm = gust >= gustLimit;
+    const inT = numState(h, e.indoor_temperature);
+    const inH = numState(h, e.indoor_humidity);
+    const batOut = numState(h, e.outside_battery);
+    const batCon = numState(h, e.console_battery);
 
-    // Auto-detected animated weather scene (correlated with PV + SWS irradiance)
     const scene = this._detectScene(temp, hum, dew, solar, rain, gust);
+    const tod = scene.todInfo.tod;
+
+    this._wxState = {
+      tod,
+      scene: scene.id,
+      wind: Math.max(wind, gust * 0.75),
+      dir,
+      elev: scene.todInfo.elev,
+      azim: scene.todInfo.azim,
+      temp,
+      rain,
+    };
+
+    const todBgs = {
+      dawn: "linear-gradient(170deg,#1a1740 0%,#582c4d 42%,#7c3a3e 78%,#0a0c18 100%)",
+      day: "linear-gradient(165deg,#0c2d57 0%,#153f72 44%,#0b203d 82%,#050b16 100%)",
+      sunset: "linear-gradient(170deg,#121738 0%,#4c1d4b 38%,#8a2f14 74%,#080a16 100%)",
+      night: "linear-gradient(170deg,#030614 0%,#081028 52%,#040816 100%)",
+    };
     const card = $("card");
-    card.style.setProperty("--ambient-glow", scene.glow);
-    card.style.setProperty("--stage-border", scene.border);
-    $("center-aura").setAttribute("fill", scene.color);
-    if ($("scene-aura")) $("scene-aura").setAttribute("fill", scene.color);
-    if ($("scene-label")) {
-      $("scene-label").textContent = scene.label;
-      $("scene-label").style.fill = scene.color;
+    if (card) {
+      card.style.setProperty("background", scene.id === "storm" ? "linear-gradient(170deg,#0c0d22 0%,#141533 55%,#03050c 100%)" : todBgs[tod], "important");
     }
 
-    if ($("scene-box") && this._lastScene !== scene.id) {
+    const isFrost = temp !== null && temp <= 0;
+    const isWet = rain > 0;
+    ["sc-left", "sc-mid", "sc-right"].forEach((id) => {
+      const el = $(id);
+      if (!el) return;
+      el.classList.toggle("is-frost", isFrost);
+      el.classList.toggle("is-wet", isWet);
+    });
+
+    if ($("chip-in")) $("chip-in").innerHTML = `🏠 Dom: <strong>${fmt(inT, 1, "°C")} / ${fmt(inH, 0, "%")}</strong>`;
+    if ($("chip-bat")) {
+      const bStr = batOut !== null ? `${Math.round(batOut)}%` : batCon !== null ? `${Math.round(batCon)}%` : "OK";
+      $("chip-bat").innerHTML = `🔋 Stacja: <strong>${bStr}</strong>`;
+    }
+
+    const thresh = Number(this._config.gust_alert_threshold) || 40;
+    const windAlert = gust >= thresh || scene.id === "storm";
+    const isl = $("island");
+    if (isl) {
+      isl.style.setProperty("--isl-col", windAlert ? "#f43f5e" : scene.color);
+      isl.style.setProperty("--isl-glow", windAlert ? "rgba(244,63,94,0.38)" : "rgba(56,189,248,0.28)");
+    }
+    const pvStr = scene.sky?.pvKw !== null && scene.sky?.pvKw !== undefined ? `${scene.sky.pvKw.toFixed(1)} kW` : `${fmt(solar, 0, " W/m²")}`;
+    $("isl-title").textContent = windAlert
+      ? `⚠️ Silny wiatr (${Math.round(gust)} km/h) · Ochrona rolet Somfy!`
+      : `${scene.label} · ${fmt(temp, 1, "°C")} · ${pvStr}`;
+    $("isl-blinds").textContent = windAlert ? "⚠️ Zwiń rolety!" : "Bezpieczne";
+    $("isl-blinds").style.color = windAlert ? "#fda4af" : "#6ee7b7";
+    $("isl-pv").textContent = scene.sky?.isNight ? "Noc (0 kW)" : pvStr;
+    $("isl-pv").style.color = scene.sky?.isNight ? "#94a3b8" : "#fde047";
+    const ph = auroraMoonPhase();
+    const moonName = ph < 0.06 || ph > 0.94 ? "Nów" : ph < 0.44 ? "Rośnie" : ph < 0.56 ? "Pełnia" : "Ubywa";
+    $("isl-rain").textContent = rain > 0 ? `Pada ${fmt(rain, 1, " mm/h")}` : `Księżyc: ${moonName}`;
+    $("isl-rain").style.color = rain > 0 ? "#60a5fa" : "#c7d2fe";
+
+    if (this._lastScene !== scene.id) {
       this._lastScene = scene.id;
-      $("scene-box").innerHTML = WEATHER_SCENE_SVGS[scene.id] || WEATHER_SCENE_SVGS.partly;
+      $("v-scene-svg").innerHTML = WEATHER_SCENE_SVGS[scene.id] || WEATHER_SCENE_SVGS.partly;
     }
-    if ($("cond-pill")) {
-      const cloudBadge = scene.sky && scene.sky.cloudPct !== null ? ` · Zachm. ~${scene.sky.cloudPct}% (${scene.sky.source})` : "";
-      $("cond-pill").textContent = `${scene.label}${cloudBadge}`;
-      $("cond-pill").style.color = scene.color;
-      $("cond-pill").style.borderColor = scene.border;
-      $("gust-pill").classList.toggle("hidden", !isStorm);
-      const inT = numState(h, e.indoor_temperature);
-      const inH = numState(h, e.indoor_humidity);
-      $("chip-in").innerHTML = `🏠 Dom: <strong>${fmt(inT, 1, "°C")}</strong> · ${fmt(inH, 0, "%")}`;
-      $("chip-bat").innerHTML = `🔋 Konsola: <strong>${strState(h, e.console_battery)}</strong> · Zewn.: <strong>${strState(h, e.outside_battery)}</strong>`;
-    }
-
-    // Center compass & anemometer
-    $("wind-needle").style.transform = `rotate(${dir}deg)`;
-    $("needle-tip").setAttribute("fill", isStorm ? "#f87171" : "#2dd4bf");
-    $("wind-arc").setAttribute("stroke-dasharray", `${Math.min(553, Math.round((wind / 75) * 553))} 553`);
-    $("wind-arc").setAttribute("stroke", isStorm ? "#ef4444" : "#2dd4bf");
-    const anem = $("anem");
-    anem.classList.toggle("rotor-stop", wind < 0.5);
-    anem.style.setProperty("--spin", `${Math.max(0.35, 3.0 - Math.min(1, wind / 70) * 2.6).toFixed(2)}s`);
-
-    const tCol = temp === null ? "#ffffff" : temp <= 0 ? "#60a5fa" : temp < 12 ? "#22d3ee" : temp < 24 ? "#4ade80" : "#f87171";
-    $("v-hero-t").textContent = fmt(temp, 1, "°C");
-    $("v-hero-t").style.fill = tCol;
-    $("v-hero-w").textContent = `Wiatr: ${strState(h, e.wind_speed)} ${bearing ? `(${bearing})` : ""}`;
-    $("v-hero-g").textContent = `Porywy: ${strState(h, e.wind_gust)} • ${Math.round(dir)}°`;
-
-    // Outdoor
+    $("v-cond").textContent = scene.label;
+    const tCol = temp === null ? "#fff" : temp <= 0 ? "#67e8f9" : temp < 12 ? "#38bdf8" : temp < 24 ? "#34d399" : "#fb923c";
     $("v-out-t").textContent = fmt(temp, 1, " °C");
-    $("v-out-t").style.fill = tCol;
-    $("v-app-t").textContent = `Odczuwalna: ${fmt(app, 1, " °C")}`;
-    $("v-chill").textContent = fmt(chill, 1, " °C");
-    $("v-dew").textContent = fmt(dew, 1, " °C");
-    $("v-hum-c").textContent = fmt(hum, 0, "%");
-    $("v-hum-t").textContent = fmt(hum, 0, "% RH");
-    $("hum-arc").setAttribute("stroke-dasharray", `${hum !== null ? Math.round((hum / 100) * 151) : 0} 151`);
+    $("v-out-t").style.color = tCol;
+    $("v-app-t").innerHTML = `Odczuwalna: <strong>${fmt(app, 1, "°C")}</strong> · Punkt rosy: <strong>${fmt(dew, 1, "°C")}</strong>`;
+    $("v-hum").textContent = fmt(hum, 0, "%");
+    $("v-rain-d").textContent = fmt(rainD, 1, " mm");
+    $("v-chill").textContent = fmt(chill, 1, "°C");
 
-    // Sun & UV + PV Cloud Correlation
-    $("v-solar").textContent = `${fmt(solar, 0, " W/m²")}`;
-    const uvTxt = uv < 3 ? "Niski" : uv < 6 ? "Umiark." : uv < 8 ? "Wysoki" : "B. wysoki";
-    $("v-uv-l").textContent = `Indeks UV: ${fmt(uv, 1)} (${uvTxt})`;
-    $("v-uv-n").textContent = `${fmt(uv, 1)} / 11`;
-    $("uv-dot").setAttribute("cx", (20 + Math.min(1, uv / 11) * 252).toFixed(1));
-    if (scene.sky && !scene.sky.isNight && scene.sky.cloudPct !== null) {
-      const pvStr = scene.sky.pvKw !== null ? ` · PV ${scene.sky.pvKw.toFixed(1)}kW` : "";
-      $("v-sol-txt").textContent = `Zachm. ~${scene.sky.cloudPct}%${pvStr}`;
+    $("v-wind-top").textContent = `${fmt(wind, 1, " km/h")} ${bearing ? `· ${bearing}` : ""}`;
+    $("v-gust").textContent = fmt(gust, 1, " km/h");
+    $("w-needle").setAttribute("transform", `rotate(${dir} 100 100)`);
+    const rotor = $("w-rotor");
+    const wSpd = Math.max(wind, gust * 0.65);
+    if (wSpd > 0.5) {
+      rotor.classList.remove("rotor-stop");
+      rotor.style.setProperty("--spin", `${Math.max(0.32, 6 / Math.max(1, wSpd / 5)).toFixed(2)}s`);
     } else {
-      $("v-sol-txt").textContent = "Noc / Brak";
+      rotor.classList.add("rotor-stop");
     }
-    $("sun-orb").setAttribute("fill-opacity", solar > 50 ? "0.28" : "0.05");
-    ["w-sun-bed", "w-sun-r1"].forEach((id) => $(id).classList.toggle("flow-off", solar <= 40));
 
-    // Barometer
     $("v-baro").textContent = fmt(baro, 0, " hPa");
-    const bPct = baro !== null ? Math.max(0.05, Math.min(1, (baro - 970) / 80)) : 0;
-    $("baro-arc").setAttribute("stroke-dasharray", `${Math.round(bPct * 151)} 151`);
-    $("v-dir-t").textContent = `${Math.round(dir)}° ${bearing ? `(${bearing})` : ""}`;
-    $("v-gust-t").textContent = strState(h, e.wind_gust);
-
-    // Rain
-    $("v-rain").textContent = `${fmt(rain, 1, " mm/h")}`;
-    $("v-rain-d").textContent = `Dziś: ${fmt(rainD, 1, " mm")}`;
-    $("v-rain-hw").textContent = `${fmt(rainH, 1, " mm")} · ${fmt(rainW, 1, " mm")}`;
-    $("v-rain-my").textContent = `${fmt(rainM, 1, " mm")} · ${fmt(rainY, 0, " mm")}`;
-    $("v-rain-st").textContent = rain > 0 ? "Pada deszcz!" : "Sucho";
-    $("v-rain-st").style.fill = rain > 0 ? "#60a5fa" : "#34d399";
-    $("rain-lines").classList.toggle("hidden", rain <= 0);
-    const fillH = Math.min(68, Math.max(8, Math.round((rainD / 30) * 68)));
-    $("rain-fill").setAttribute("y", 86 - fillH);
-    $("rain-fill").setAttribute("height", fillH);
-    ["w-rain-bed", "w-rain-r1", "w-rain-c1"].forEach((id) => $(id).classList.toggle("flow-off", rain <= 0));
+    $("v-solar").textContent = scene.sky?.pvKw !== null && scene.sky?.pvKw !== undefined
+      ? `${scene.sky.pvKw.toFixed(1)} kW (${fmt(solar, 0, " W/m²")})`
+      : fmt(solar, 0, " W/m²");
+    const pvPct = scene.sky?.isNight ? 0 : scene.sky?.cloudPct !== null ? Math.max(4, 100 - scene.sky.cloudPct) : Math.min(100, Math.round((solar / 850) * 100));
+    $("v-pv-bar").style.width = `${pvPct}%`;
+    const uvTxt = uv < 3 ? "Niski" : uv < 6 ? "Umiark." : uv < 8 ? "Wysoki" : "B. wysoki";
+    $("v-uv").textContent = `UV: ${fmt(uv, 1)} (${uvTxt})`;
+    $("v-cloud").textContent = scene.sky?.isNight ? "Noc · Orion" : scene.sky?.cloudPct !== null ? `Zachm. ~${scene.sky.cloudPct}%` : "—";
+    $("v-rain-r").textContent = fmt(rain, 1, " mm/h");
+    $("v-rain-w").textContent = fmt(rainW, 1, " mm");
+    $("v-rain-m").textContent = fmt(rainM, 1, " mm");
   }
 }
 
