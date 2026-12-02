@@ -1,0 +1,123 @@
+# SolaX Neon Aurora Hub — Sekcja główna + KPI z zużyciem energii przez Pompę Ciepła (LWZ)
+# Wklej poniższą Sekcję 1 i Sekcję 2 w miejsce dotychczasowej karty picture-elements
+# w swoim dashboardzie SolaX Neon Hub (pozostałe wykresy ApexCharts, pop-up #solax-diag
+# oraz zakładki Bilans i Finanse / Diagnostyka / Analiza pozostają bez zmian!).
+
+views:
+  - title: SolaX Neon Hub
+    path: solax-neon
+    icon: aurora:solax-pv
+    type: sections
+    max_columns: 3
+    sections:
+      # ==========================================================
+      # 1. AURORA SOLAX ENERGY HUB (REALISTYCZNE URZĄDZENIA 2.5D + PC)
+      # ==========================================================
+      - type: grid
+        column_span: 3
+        cards:
+          - type: custom:aurora-solax-hub-card
+            title: SolaX X3 Hybrid + TP30
+            inverter_id: h34t10h7309001
+            battery_id: tp30ah806ad132
+            plant_id: "1556702531429089282"
+            lwz_prefix: kotlownia_stiebel_eltron_lwz_x04_sol_
+            popup_hash: "#solax-diag"
+            pv_peak_w: 10000
+            show_header: true
+            grid_options:
+              columns: full
+
+      # ==========================================================
+      # 2. KAFELKI KPI + ZUŻYCIE ENERGII PRZEZ POMPĘ CIEPŁA (LWZ)
+      # ==========================================================
+      - type: grid
+        column_span: 3
+        cards:
+          - type: custom:mushroom-template-card
+            primary: >-
+              {{ states('sensor.system_solax_developer_plant_1556702531429089282_daily_yield') | float(0) | round(1) }} kWh
+            secondary: >-
+              PV dziś · Mies: {{ states('sensor.system_solax_developer_plant_1556702531429089282_month_pv_generation') | float(0) | round(0) }} kWh
+            icon: aurora:solax-pv
+            icon_color: amber
+            grid_options:
+              columns: 9
+            card_mod:
+              style: |
+                ha-card {
+                  background: linear-gradient(135deg, rgba(250, 204, 21, 0.14), rgba(15, 23, 42, 0.78)) !important;
+                  border: 1px solid rgba(250, 204, 21, 0.35) !important;
+                  border-radius: 18px !important;
+                  --card-primary-font-size: 18px;
+                  --card-secondary-font-size: 13px;
+                  --icon-size: 44px;
+                }
+          - type: custom:mushroom-template-card
+            primary: >-
+              {{ states('sensor.system_solax_developer_battery_soc_device_tp30ah806ad132') | float(0) | round(0) }}%
+            secondary: >-
+              Zapas: {{ states('sensor.system_solax_developer_battery_remainings_device_tp30ah806ad132') }} kWh · Cykle: {{ states('sensor.system_solax_developer_battery_cycle_times_device_tp30ah806ad132') }}
+            icon: aurora:battery
+            icon_color: green
+            grid_options:
+              columns: 9
+            card_mod:
+              style: |
+                ha-card {
+                  background: linear-gradient(135deg, rgba(34, 197, 94, 0.16), rgba(15, 23, 42, 0.78)) !important;
+                  border: 1px solid rgba(34, 197, 94, 0.36) !important;
+                  border-radius: 18px !important;
+                  --card-primary-font-size: 18px;
+                  --card-secondary-font-size: 13px;
+                  --icon-size: 44px;
+                }
+          - type: custom:mushroom-template-card
+            primary: >
+              {% set co = states('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_consumed_heating') | float(0) %}
+              {% set cwu = states('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_consumed_water_heating') | float(0) %}
+              {{ (co + cwu) | round(1) }} kWh
+            secondary: >
+              {% set co = states('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_consumed_heating') | float(0) %}
+              {% set cwu = states('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_consumed_water_heating') | float(0) %}
+              {% set tot = (states('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_consumed_heating_total') | float(0)) + (states('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_consumed_water_heating_total') | float(0)) %}
+              Pompa ciepła dziś (CO: {{ co | round(1) }} · CWU: {{ cwu | round(1) }}) · Łącznie: {{ tot | round(0) }} kWh
+            icon: aurora:lwz-unit
+            icon_color: deep-orange
+            tap_action:
+              action: navigate
+              navigation_path: /pompa-neon
+            grid_options:
+              columns: 9
+            card_mod:
+              style: |
+                ha-card {
+                  background: linear-gradient(135deg, rgba(249, 115, 22, 0.16), rgba(15, 23, 42, 0.78)) !important;
+                  border: 1px solid rgba(249, 115, 22, 0.38) !important;
+                  border-radius: 18px !important;
+                  --card-primary-font-size: 18px;
+                  --card-secondary-font-size: 13px;
+                  --icon-size: 44px;
+                }
+          - type: custom:mushroom-template-card
+            primary: >-
+              {{ states('sensor.system_solax_developer_plant_1556702531429089282_year_earnings') | float(0) | round(0) }} zł
+            secondary: >-
+              Zysk w roku · Pobór: {{ states('sensor.system_solax_developer_plant_1556702531429089282_daily_imported') | float(0) | round(1) }} · Eksp: {{ states('sensor.system_solax_developer_plant_1556702531429089282_daily_exported') | float(0) | round(1) }} kWh
+            icon: mdi:cash-multiple
+            icon_color: teal
+            tap_action:
+              action: navigate
+              navigation_path: "#solax-diag"
+            grid_options:
+              columns: 9
+            card_mod:
+              style: |
+                ha-card {
+                  background: linear-gradient(135deg, rgba(20, 184, 166, 0.16), rgba(15, 23, 42, 0.78)) !important;
+                  border: 1px solid rgba(20, 184, 166, 0.36) !important;
+                  border-radius: 18px !important;
+                  --card-primary-font-size: 18px;
+                  --card-secondary-font-size: 13px;
+                  --icon-size: 44px;
+                }
