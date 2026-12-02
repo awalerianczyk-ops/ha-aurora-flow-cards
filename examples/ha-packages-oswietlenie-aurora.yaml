@@ -19,6 +19,9 @@ input_boolean:
   aurora_sched_morning_enable:
     name: "Harmonogram Poranny (Godzina WŁ → Wschód + przesunięcie)"
     icon: mdi:weather-sunset-up
+  aurora_sched_custom_enable:
+    name: "Harmonogram Własny (Dowolne godziny WŁ → WYŁ)"
+    icon: mdi:clock-time-eight-outline
   aurora_auto_smart_dusk:
     name: "Inteligentny zmierzch (wcześniejsze włączenie przy zachmurzeniu Sencor)"
     icon: mdi:weather-partly-cloudy
@@ -46,6 +49,27 @@ input_datetime:
     has_date: false
     has_time: true
     initial: "05:45:00"
+  aurora_sched_custom_on:
+    name: "Harmonogram Własny — Godzina WŁ"
+    has_date: false
+    has_time: true
+    initial: "17:00:00"
+  aurora_sched_custom_off:
+    name: "Harmonogram Własny — Godzina WYŁ"
+    has_date: false
+    has_time: true
+    initial: "22:00:00"
+
+input_select:
+  aurora_sched_custom_group:
+    name: "Harmonogram Własny — Grupa lamp"
+    icon: mdi:lightbulb-group-outline
+    options:
+      - "Ogród + Elewacja (Hue)"
+      - "Govee Zewnętrzne"
+      - "Twinkly + Świąteczne"
+      - "Wszystkie Zewnętrzne"
+    initial: "Ogród + Elewacja (Hue)"
 
 input_number:
   aurora_dusk_offset_min:
@@ -495,3 +519,63 @@ automation:
       - service: scene.turn_on
         target:
           entity_id: scene.aurora_before_welcome
+
+  # ----------------------------------------------------------------------------
+  # 8A. HARMONOGRAM WŁASNY — WŁĄCZENIE O DOWOLNEJ GODZINIE (wybrana grupa, bez zmiany kolorów)
+  # ----------------------------------------------------------------------------
+  - id: aurora_sched_custom_on_auto
+    alias: "Aurora: Harmonogram Własny — WŁ (Dowolna godzina)"
+    mode: single
+    trigger:
+      - platform: time
+        at: input_datetime.aurora_sched_custom_on
+    condition:
+      - condition: state
+        entity_id: input_boolean.aurora_sched_custom_enable
+        state: "on"
+    action:
+      - variables:
+          grp: "{{ states('input_select.aurora_sched_custom_group') }}"
+          targets: >-
+            {% if grp == 'Govee Zewnętrzne' %}
+              {{ ['light.permanent_lights_2','light.outdoor_strip_light','light.outdoor_spotlights','light.flood_lights','light.flood_lights2','light.flood_lights3','light.triad_flood_light','light.brzoza'] }}
+            {% elif grp == 'Twinkly + Świąteczne' %}
+              {{ ['light.ganek_wejscie','light.garaz_garaz1','light.garaz_garaz2','light.garaz_garaz3','light.garaz_garaz4','light.garaz_garaz5','light.garaz_garaz6','light.chionka_salon_chionka_salon','light.szopka'] }}
+            {% elif grp == 'Wszystkie Zewnętrzne' %}
+              {{ ['light.ogrod_ogrod','light.taras_taras','light.podjazd_podjazd','light.ganek_ganek','light.balkony_balkony','light.permanent_lights_2','light.outdoor_strip_light','light.outdoor_spotlights','light.flood_lights','light.flood_lights2','light.flood_lights3','light.triad_flood_light','light.brzoza'] }}
+            {% else %}
+              {{ ['light.ogrod_ogrod','light.taras_taras','light.podjazd_podjazd','light.ganek_ganek','light.balkony_balkony'] }}
+            {% endif %}
+      - service: light.turn_on
+        target:
+          entity_id: "{{ targets }}"
+
+  # ----------------------------------------------------------------------------
+  # 8B. HARMONOGRAM WŁASNY — WYŁĄCZENIE O DOWOLNEJ GODZINIE
+  # ----------------------------------------------------------------------------
+  - id: aurora_sched_custom_off_auto
+    alias: "Aurora: Harmonogram Własny — WYŁ (Dowolna godzina)"
+    mode: single
+    trigger:
+      - platform: time
+        at: input_datetime.aurora_sched_custom_off
+    condition:
+      - condition: state
+        entity_id: input_boolean.aurora_sched_custom_enable
+        state: "on"
+    action:
+      - variables:
+          grp: "{{ states('input_select.aurora_sched_custom_group') }}"
+          targets: >-
+            {% if grp == 'Govee Zewnętrzne' %}
+              {{ ['light.permanent_lights_2','light.outdoor_strip_light','light.outdoor_spotlights','light.flood_lights','light.flood_lights2','light.flood_lights3','light.triad_flood_light','light.brzoza'] }}
+            {% elif grp == 'Twinkly + Świąteczne' %}
+              {{ ['light.ganek_wejscie','light.garaz_garaz1','light.garaz_garaz2','light.garaz_garaz3','light.garaz_garaz4','light.garaz_garaz5','light.garaz_garaz6','light.chionka_salon_chionka_salon','light.szopka'] }}
+            {% elif grp == 'Wszystkie Zewnętrzne' %}
+              {{ ['light.ogrod_ogrod','light.taras_taras','light.podjazd_podjazd','light.ganek_ganek','light.balkony_balkony','light.permanent_lights_2','light.outdoor_strip_light','light.outdoor_spotlights','light.flood_lights','light.flood_lights2','light.flood_lights3','light.triad_flood_light','light.brzoza'] }}
+            {% else %}
+              {{ ['light.ogrod_ogrod','light.taras_taras','light.podjazd_podjazd','light.ganek_ganek','light.balkony_balkony'] }}
+            {% endif %}
+      - service: light.turn_off
+        target:
+          entity_id: "{{ targets }}"
