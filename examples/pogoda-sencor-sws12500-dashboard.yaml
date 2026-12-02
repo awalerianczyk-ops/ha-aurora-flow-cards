@@ -1,0 +1,256 @@
+views:
+  - title: Stacja Sencor SWS 12500
+    path: pogoda
+    icon: mdi:weather-partly-cloudy
+    type: sections
+    max_columns: 3
+    sections:
+      # ==========================================================
+      # 1. AURORA WEATHER HUB + 9 ANIMOWANYCH GRAFIK STANU POGODY
+      # ==========================================================
+      - type: grid
+        column_span: 3
+        cards:
+          - type: custom:aurora-weather-hub-card
+            title: Stacja Sencor SWS 12500
+            entity_prefix: weather_station_sws_12500_
+            gust_alert_threshold: 40
+            show_header: true
+            grid_options:
+              columns: full
+
+      # ==========================================================
+      # 2. PASEK SZYBKICH SKRÓTÓW (CHIPS)
+      # ==========================================================
+      - type: grid
+        column_span: 3
+        cards:
+          - type: custom:mushroom-chips-card
+            alignment: center
+            grid_options:
+              columns: full
+            chips:
+              - type: template
+                icon: mdi:thermometer
+                icon_color: >
+                  {% set t = states('sensor.weather_station_sws_12500_outside_temperature') | float(0) %}
+                  {{ 'blue' if t <= 0 else ('cyan' if t < 12 else ('green' if t < 24 else 'red')) }}
+                content: >-
+                  Zew: {{ states('sensor.weather_station_sws_12500_outside_temperature') | float(0) | round(1) }}°C
+              - type: template
+                icon: mdi:water-percent
+                icon_color: blue
+                content: >-
+                  {{ states('sensor.weather_station_sws_12500_outside_humidity') | float(0) | round(0) }}%
+              - type: template
+                icon: mdi:weather-windy
+                icon_color: >
+                  {{ 'red' if (states('sensor.weather_station_sws_12500_wind_gust') | float(0)) >= 40 else 'teal' }}
+                content: >-
+                  {{ states('sensor.weather_station_sws_12500_wind_speed') }}
+                  ({{ states('sensor.weather_station_sws_12500_bearing') | upper }})
+              - type: template
+                icon: mdi:gauge
+                icon_color: indigo
+                content: >-
+                  {{ states('sensor.weather_station_sws_12500_barometric_pressure') | float(0) | round(0) }} hPa
+              - type: template
+                icon: mdi:weather-rainy
+                icon_color: >-
+                  {{ 'blue' if (states('sensor.weather_station_sws_12500_rain') | float(0)) > 0 else 'grey' }}
+                content: >-
+                  Dziś: {{ states('sensor.weather_station_sws_12500_daily_precipitation') }} mm
+              - type: template
+                icon: mdi:home-thermometer
+                icon_color: green
+                content: >-
+                  Dom: {{ states('sensor.weather_station_sws_12500_indoor_temperature') | float(0) | round(1) }}°C
+
+      # ==========================================================
+      # 3. WYKRESY GRADIENTOWE 24H (TEMPERATURY + WIATR)
+      # ==========================================================
+      - type: grid
+        column_span: 2
+        cards:
+          - type: custom:apexcharts-card
+            graph_span: 24h
+            header:
+              show: true
+              title: Temperatury (Zewnątrz / Odczuwalna / Dom) — 24h (°C)
+              show_states: true
+              colorize_states: true
+            apex_config:
+              chart:
+                height: 260
+                background: transparent
+              grid:
+                borderColor: "rgba(255, 255, 255, 0.05)"
+              stroke:
+                width: 2.5
+                curve: smooth
+              fill:
+                type: gradient
+                gradient:
+                  shadeIntensity: 1
+                  opacityFrom: 0.38
+                  opacityTo: 0.02
+                  stops: [0, 100]
+            series:
+              - entity: sensor.weather_station_sws_12500_outside_temperature
+                name: Zewnątrz
+                type: area
+                color: "#38bdf8"
+              - entity: sensor.weather_station_sws_12500_apparent_temperature
+                name: Odczuwalna
+                type: line
+                color: "#a855f7"
+              - entity: sensor.weather_station_sws_12500_indoor_temperature
+                name: W domu
+                type: line
+                color: "#34d399"
+            grid_options:
+              columns: full
+            card_mod:
+              style: |
+                ha-card {
+                  background: rgba(15, 23, 42, 0.62) !important;
+                  backdrop-filter: blur(14px);
+                  border: 1px solid rgba(255, 255, 255, 0.09) !important;
+                  border-radius: 20px !important;
+                }
+
+      # ==========================================================
+      # 4. TREND CIŚNIENIA + NASŁONECZNIENIE (PRAWO)
+      # ==========================================================
+      - type: grid
+        column_span: 1
+        cards:
+          - type: custom:apexcharts-card
+            graph_span: 24h
+            header:
+              show: true
+              title: Ciśnienie (hPa) — 24h
+              show_states: true
+              colorize_states: true
+            apex_config:
+              chart:
+                height: 260
+                background: transparent
+              grid:
+                borderColor: "rgba(255, 255, 255, 0.05)"
+              stroke:
+                width: 2.5
+                curve: smooth
+              fill:
+                type: gradient
+                gradient:
+                  shadeIntensity: 1
+                  opacityFrom: 0.4
+                  opacityTo: 0.02
+                  stops: [0, 100]
+            series:
+              - entity: sensor.weather_station_sws_12500_barometric_pressure
+                name: Ciśnienie
+                type: area
+                color: "#818cf8"
+            grid_options:
+              columns: full
+            card_mod:
+              style: |
+                ha-card {
+                  background: rgba(15, 23, 42, 0.62) !important;
+                  backdrop-filter: blur(14px);
+                  border: 1px solid rgba(129, 140, 248, 0.25) !important;
+                  border-radius: 20px !important;
+                }
+
+      # ==========================================================
+      # 5. DÓŁ: WIATR (PRĘDKOŚĆ I PORYWY) + NASŁONECZNIENIE 24H
+      # ==========================================================
+      - type: grid
+        column_span: 2
+        cards:
+          - type: custom:apexcharts-card
+            graph_span: 24h
+            header:
+              show: true
+              title: Wiatr — Prędkość i Porywy (24h)
+              show_states: true
+              colorize_states: true
+            apex_config:
+              chart:
+                height: 220
+                background: transparent
+              grid:
+                borderColor: "rgba(255, 255, 255, 0.05)"
+              stroke:
+                width: 2.5
+                curve: smooth
+              fill:
+                type: gradient
+                gradient:
+                  shadeIntensity: 1
+                  opacityFrom: 0.38
+                  opacityTo: 0.02
+                  stops: [0, 100]
+            series:
+              - entity: sensor.weather_station_sws_12500_wind_speed
+                name: Prędkość
+                type: area
+                color: "#2dd4bf"
+              - entity: sensor.weather_station_sws_12500_wind_gust
+                name: Porywy
+                type: line
+                color: "#f43f5e"
+            grid_options:
+              columns: full
+            card_mod:
+              style: |
+                ha-card {
+                  background: rgba(15, 23, 42, 0.62) !important;
+                  backdrop-filter: blur(14px);
+                  border: 1px solid rgba(45, 212, 191, 0.22) !important;
+                  border-radius: 20px !important;
+                }
+
+      - type: grid
+        column_span: 1
+        cards:
+          - type: custom:apexcharts-card
+            graph_span: 24h
+            header:
+              show: true
+              title: Nasłonecznienie (W/m²) — 24h
+              show_states: true
+              colorize_states: true
+            apex_config:
+              chart:
+                height: 220
+                background: transparent
+              grid:
+                borderColor: "rgba(255, 255, 255, 0.05)"
+              stroke:
+                width: 2.5
+                curve: smooth
+              fill:
+                type: gradient
+                gradient:
+                  shadeIntensity: 1
+                  opacityFrom: 0.42
+                  opacityTo: 0.02
+                  stops: [0, 100]
+            series:
+              - entity: sensor.weather_station_sws_12500_solar_irradiance
+                name: Nasłonecznienie
+                type: area
+                color: "#fbbf24"
+            grid_options:
+              columns: full
+            card_mod:
+              style: |
+                ha-card {
+                  background: rgba(15, 23, 42, 0.62) !important;
+                  backdrop-filter: blur(14px);
+                  border: 1px solid rgba(251, 191, 36, 0.25) !important;
+                  border-radius: 20px !important;
+                }
