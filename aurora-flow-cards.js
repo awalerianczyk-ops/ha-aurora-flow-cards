@@ -14,7 +14,7 @@
  *  - window.customIcons.aurora            (Custom SVG icon pack: aurora:lwz-unit, aurora:solax-pv, aurora:blinds, aurora:lights, etc.)
  */
 
-const CARD_VERSION = "1.7.0";
+const CARD_VERSION = "1.8.0";
 console.info(
   `%c AURORA-FLOW-CARDS %c v${CARD_VERSION} `,
   "color:#fff;background:#f97316;font-weight:700;padding:2px 6px;border-radius:4px 0 0 4px;",
@@ -3733,6 +3733,24 @@ function auroraHexRgba(hex, alpha) {
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${alpha})`;
 }
 
+function auroraHsvToRgb(h, s, v = 1) {
+  const c = v * s;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = v - c;
+  let r = 0, g = 0, b = 0;
+  if (h < 60) [r, g, b] = [c, x, 0];
+  else if (h < 120) [r, g, b] = [x, c, 0];
+  else if (h < 180) [r, g, b] = [0, c, x];
+  else if (h < 240) [r, g, b] = [0, x, c];
+  else if (h < 300) [r, g, b] = [x, 0, c];
+  else [r, g, b] = [c, 0, x];
+  return [
+    Math.round((r + m) * 255),
+    Math.round((g + m) * 255),
+    Math.round((b + m) * 255),
+  ];
+}
+
 function auroraFmtClock(isoStr) {
   if (!isoStr || isoStr === "unknown" || isoStr === "unavailable") return "—";
   const d = new Date(isoStr);
@@ -3907,6 +3925,7 @@ class AuroraLightsHubCard extends HTMLElement {
     this._editingPresetId = null;
     this._copiedFlash = false;
     this._expandedLights = new Set();
+    this._colorPickerEntity = null;
   }
 
   setConfig(config) {
@@ -4184,6 +4203,7 @@ class AuroraLightsHubCard extends HTMLElement {
       this._editingPresetId || "",
       this._copiedFlash ? "1" : "0",
       [...this._expandedLights].sort().join(","),
+      this._colorPickerEntity || "",
     ];
     for (const z of zones) {
       for (const it of z.entities) {
@@ -4496,6 +4516,59 @@ class AuroraLightsHubCard extends HTMLElement {
           position: absolute; top: 2px; right: 3px; font-size: 9px; opacity: 0.72; cursor: pointer;
         }
         .sub-tile-pick:hover { opacity: 1; transform: scale(1.2); }
+        .wheel-btn {
+          width: 20px; height: 20px; border-radius: 50%; cursor: pointer; flex-shrink: 0;
+          border: 2px solid rgba(255,255,255,0.45);
+          background: conic-gradient(#ef4444, #f59e0b, #eab308, #22c55e, #06b6d4, #3b82f6, #a855f7, #ec4899, #ef4444);
+          box-shadow: 0 0 8px rgba(168, 85, 247, 0.35); transition: transform 0.14s ease, border-color 0.14s ease;
+        }
+        .wheel-btn:hover { transform: scale(1.18); border-color: #ffffff; }
+        .cw-overlay {
+          position: fixed; inset: 0; z-index: 9999; background: rgba(2, 6, 18, 0.72);
+          backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+          display: flex; align-items: center; justify-content: center; padding: 16px;
+        }
+        .cw-modal {
+          width: 100%; max-width: 340px; border-radius: 22px; padding: 18px;
+          background: linear-gradient(180deg, #0d1528 0%, #070c18 100%);
+          border: 1px solid rgba(148, 163, 184, 0.24);
+          box-shadow: 0 28px 70px rgba(0, 0, 0, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+          display: flex; flex-direction: column; gap: 14px;
+        }
+        .cw-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+        .cw-title { font-size: 15px; font-weight: 700; color: #f8fafc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .cw-close {
+          width: 30px; height: 30px; border-radius: 9px; border: 1px solid rgba(148, 163, 184, 0.22);
+          background: rgba(30, 41, 59, 0.8); color: #cbd5e1; cursor: pointer; font-size: 14px;
+          display: inline-flex; align-items: center; justify-content: center;
+        }
+        .cw-close:hover { background: rgba(244, 63, 94, 0.25); color: #fff; border-color: rgba(244, 63, 94, 0.5); }
+        .cw-wheel-wrap { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+        .cw-wheel {
+          position: relative; width: 210px; height: 210px; border-radius: 50%; cursor: crosshair; touch-action: none;
+          background:
+            radial-gradient(circle closest-side, #ffffff 0%, rgba(255,255,255,0) 100%),
+            conic-gradient(from 90deg, #ff0000, #ffff00, #00ff00, #00ffff, #0000ff, #ff00ff, #ff0000);
+          box-shadow: 0 0 0 3px rgba(148, 163, 184, 0.24), 0 12px 30px rgba(0, 0, 0, 0.55);
+        }
+        .cw-cursor {
+          position: absolute; width: 20px; height: 20px; border-radius: 50%;
+          border: 3px solid #ffffff; box-shadow: 0 0 0 2px rgba(0,0,0,0.6), 0 0 12px rgba(255,255,255,0.6);
+          transform: translate(-50%, -50%); pointer-events: none;
+        }
+        .cw-preview-row {
+          display: flex; align-items: center; justify-content: space-between; width: 100%;
+          padding: 8px 11px; border-radius: 12px; background: rgba(15, 23, 42, 0.82); border: 1px solid rgba(148, 163, 184, 0.16);
+          font-size: 12px;
+        }
+        .cw-dot { width: 20px; height: 20px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.5); }
+        .cw-cct { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+        .cw-cct-btn {
+          padding: 6px 4px; border-radius: 9px; font-size: 11px; font-weight: 700; cursor: pointer;
+          border: 1px solid rgba(148, 163, 184, 0.22); color: #0f172a; text-align: center;
+          transition: transform 0.12s ease;
+        }
+        .cw-cct-btn:hover { transform: scale(1.04); }
         .empty {
           padding: 26px; text-align: center; color: #94a3b8; font-size: 13px;
           background: rgba(15, 23, 42, 0.55); border-radius: 14px; border: 1px dashed rgba(148, 163, 184, 0.2);
@@ -4568,6 +4641,7 @@ class AuroraLightsHubCard extends HTMLElement {
         ` : ""}
 
         ${mainBody}
+        ${this._renderColorWheelModal(allItems)}
       </div>
     `;
 
@@ -4640,7 +4714,7 @@ class AuroraLightsHubCard extends HTMLElement {
                 return `
                   <div class="sub-tile ${s.on ? "on" : ""}" style="${sv}" data-toggle-light="${this._esc(s.entity)}" title="${this._esc(s.name)} — kliknij aby przełączyć">
                     <span>#${this._esc(s.num)}</span>
-                    <span class="sub-tile-pick" data-more-info="${this._esc(s.entity)}" title="Kolor i jasność (${this._esc(s.name)})">🎨</span>
+                    <span class="sub-tile-pick" data-open-wheel="${this._esc(s.entity)}" title="Koło barw (${this._esc(s.name)})">🎨</span>
                   </div>
                 `;
               })
@@ -4658,7 +4732,7 @@ class AuroraLightsHubCard extends HTMLElement {
                   </button>
                   <div class="sub-info">
                     <div class="sub-name-row">
-                      <span class="sub-name" data-more-info="${this._esc(s.entity)}" title="Otwórz pełny wybór koloru">${this._esc(s.name)}</span>
+                      <span class="sub-name" data-more-info="${this._esc(s.entity)}" title="Szczegóły encji HA">${this._esc(s.name)}</span>
                       <span class="l-pct ${s.offline ? "pct-dead" : s.on ? "pct-on" : "pct-off"}" style="font-size:11px;" data-bri-readout="${this._esc(s.entity)}">
                         ${s.offline ? "OFF" : s.on ? (s.supportsBri ? `${s.bri}%` : "WŁ") : "WYŁ"}
                       </span>
@@ -4673,9 +4747,10 @@ class AuroraLightsHubCard extends HTMLElement {
                   ${s.supportsColor && !s.offline ? `
                     <div class="swatches" style="gap:3px;">
                       ${swatches
-                        .slice(0, 3)
+                        .slice(0, 2)
                         .map((sw) => `<span class="sw" style="width:13px;height:13px;background:${sw.hex}" title="${sw.title}" data-color-entity="${this._esc(s.entity)}" data-rgb="${sw.rgb.join(",")}"></span>`)
                         .join("")}
+                      <span class="wheel-btn" style="width:16px;height:16px;" title="Koło barw (${this._esc(s.name)})" data-open-wheel="${this._esc(s.entity)}"></span>
                     </div>
                   ` : ""}
                 </div>
@@ -4686,7 +4761,7 @@ class AuroraLightsHubCard extends HTMLElement {
       subDrawerHtml = `
         <div class="sub-drawer">
           <div class="sub-head">
-            <span>Punkty (${onSubs}/${l.subLights.length} wł.) · kliknij nazwę/🎨 dla koloru</span>
+            <span>Punkty (${onSubs}/${l.subLights.length} wł.) · kliknij tęczę dla koła barw</span>
             <div class="row-flex" style="gap:4px;">
               <button class="p-btn sm" style="padding:2px 6px;font-size:10px;" data-sub-all="on" data-parent="${this._esc(l.entity)}">Wł.</button>
               <button class="p-btn sm" style="padding:2px 6px;font-size:10px;" data-sub-all="off" data-parent="${this._esc(l.entity)}">Wył.</button>
@@ -4738,11 +4813,73 @@ class AuroraLightsHubCard extends HTMLElement {
                 ${swatches
                   .map((sw) => `<span class="sw" style="background:${sw.hex}" title="${sw.title}" data-color-entity="${this._esc(l.entity)}" data-rgb="${sw.rgb.join(",")}"></span>`)
                   .join("")}
+                <span class="wheel-btn" title="Otwórz koło barw" data-open-wheel="${this._esc(l.entity)}"></span>
               </div>
             ` : ""}
           </div>
         ` : ""}
         ${subDrawerHtml}
+      </div>
+    `;
+  }
+
+  _renderColorWheelModal(allItems) {
+    if (!this._colorPickerEntity) return "";
+    const eid = this._colorPickerEntity;
+    let target = allItems.find((x) => x.entity === eid);
+    if (!target) {
+      for (const it of allItems) {
+        const sub = (it.subLights || []).find((s) => s.entity === eid);
+        if (sub) {
+          target = { ...sub, name: `${it.name} · ${sub.name}` };
+          break;
+        }
+      }
+    }
+    const st = this._hass?.states?.[eid];
+    const name = target?.name || st?.attributes?.friendly_name || eid;
+    const hex = auroraLightHex(st);
+    const bri = target?.bri ?? (st?.state === "on" ? 100 : 0);
+    const modes = Array.isArray(st?.attributes?.supported_color_modes) ? st.attributes.supported_color_modes : [];
+    const hasCct = modes.includes("color_temp");
+
+    return `
+      <div class="cw-overlay" data-cw-close="1">
+        <div class="cw-modal" data-cw-box="1">
+          <div class="cw-head">
+            <div class="cw-title">🎨 ${this._esc(name)}</div>
+            <button class="cw-close" data-cw-close="1" title="Zamknij">✕</button>
+          </div>
+
+          <div class="cw-wheel-wrap">
+            <div class="cw-wheel" data-cw-wheel="${this._esc(eid)}">
+              <div class="cw-cursor" data-cw-cursor="1" style="left:50%;top:50%;background:${hex};"></div>
+            </div>
+
+            <div class="cw-preview-row">
+              <div class="row-flex" style="gap:8px;">
+                <span class="cw-dot" data-cw-dot="1" style="background:${hex};"></span>
+                <span data-cw-hex="1" style="font-family:monospace;font-weight:700;color:#f8fafc;">${hex.toUpperCase()}</span>
+              </div>
+              <button class="p-btn sm" data-more-info="${this._esc(eid)}">Więcej w HA</button>
+            </div>
+          </div>
+
+          <div class="cw-cct">
+            <button class="cw-cct-btn" style="background:#ffb347;" data-cw-cct="${this._esc(eid)}" data-kelvin="2200" data-rgb="255,179,71" data-has-cct="${hasCct ? 1 : 0}">2200K</button>
+            <button class="cw-cct-btn" style="background:#ffdca2;" data-cw-cct="${this._esc(eid)}" data-kelvin="2700" data-rgb="255,220,162" data-has-cct="${hasCct ? 1 : 0}">2700K</button>
+            <button class="cw-cct-btn" style="background:#fff7e8;" data-cw-cct="${this._esc(eid)}" data-kelvin="4000" data-rgb="255,247,232" data-has-cct="${hasCct ? 1 : 0}">4000K</button>
+            <button class="cw-cct-btn" style="background:#d6efff;" data-cw-cct="${this._esc(eid)}" data-kelvin="6500" data-rgb="214,239,255" data-has-cct="${hasCct ? 1 : 0}">6500K</button>
+          </div>
+
+          <div class="param-row" style="padding:4px 0;border:none;">
+            <div class="param-head">
+              <span>Jasność</span>
+              <span class="param-val" data-bri-readout="${this._esc(eid)}">${bri}%</span>
+            </div>
+            <input type="range" min="1" max="100" value="${Math.max(1, bri)}" class="std-sl" data-bri-slider="${this._esc(eid)}" />
+          </div>
+        </div>
       </div>
     `;
   }
@@ -5038,6 +5175,92 @@ class AuroraLightsHubCard extends HTMLElement {
         this._hass?.callService("light", act === "on" ? "turn_on" : "turn_off", { entity_id: ids });
       });
     });
+
+    // Built-in Aurora Color Wheel modal bindings
+    root.querySelectorAll("[data-open-wheel]").forEach((el) => {
+      el.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        this._colorPickerEntity = el.getAttribute("data-open-wheel");
+        this._lastSig = "";
+        this._render();
+      });
+    });
+    root.querySelector("[data-cw-box]")?.addEventListener("click", (ev) => ev.stopPropagation());
+    root.querySelectorAll("[data-cw-close]").forEach((el) => {
+      el.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        this._colorPickerEntity = null;
+        this._dragging = false;
+        this._lastSig = "";
+        this._render();
+      });
+    });
+    root.querySelectorAll("[data-cw-cct]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const eid = el.getAttribute("data-cw-cct");
+        const hasCct = el.getAttribute("data-has-cct") === "1";
+        if (hasCct) {
+          this._hass?.callService("light", "turn_on", {
+            entity_id: eid,
+            color_temp_kelvin: Number(el.getAttribute("data-kelvin")),
+          });
+        } else {
+          const rgb = el.getAttribute("data-rgb").split(",").map(Number);
+          this._hass?.callService("light", "turn_on", { entity_id: eid, rgb_color: rgb });
+        }
+      });
+    });
+    const wheel = root.querySelector("[data-cw-wheel]");
+    if (wheel) {
+      const eid = wheel.getAttribute("data-cw-wheel");
+      const cursor = root.querySelector("[data-cw-cursor]");
+      const dot = root.querySelector("[data-cw-dot]");
+      const hexLbl = root.querySelector("[data-cw-hex]");
+      let activeRgb = null;
+
+      const pickFromEvent = (ev) => {
+        const rect = wheel.getBoundingClientRect();
+        const r = rect.width / 2;
+        const cx = rect.left + r;
+        const cy = rect.top + r;
+        let dx = ev.clientX - cx;
+        let dy = ev.clientY - cy;
+        const dist = Math.hypot(dx, dy);
+        if (dist > r) {
+          dx = (dx / dist) * r;
+          dy = (dy / dist) * r;
+        }
+        const sat = Math.min(1, Math.hypot(dx, dy) / r);
+        const hue = ((Math.atan2(dy, dx) * 180) / Math.PI + 360) % 360;
+        activeRgb = auroraHsvToRgb(hue, sat, 1);
+        const hex = "#" + activeRgb.map((c) => c.toString(16).padStart(2, "0")).join("");
+        if (cursor) {
+          cursor.style.left = `${((dx + r) / (2 * r)) * 100}%`;
+          cursor.style.top = `${((dy + r) / (2 * r)) * 100}%`;
+          cursor.style.background = hex;
+        }
+        if (dot) dot.style.background = hex;
+        if (hexLbl) hexLbl.textContent = hex.toUpperCase();
+      };
+
+      wheel.addEventListener("pointerdown", (ev) => {
+        this._dragging = true;
+        wheel.setPointerCapture(ev.pointerId);
+        pickFromEvent(ev);
+      });
+      wheel.addEventListener("pointermove", (ev) => {
+        if (!this._dragging) return;
+        pickFromEvent(ev);
+      });
+      wheel.addEventListener("pointerup", (ev) => {
+        if (!this._dragging) return;
+        pickFromEvent(ev);
+        this._dragging = false;
+        if (activeRgb) {
+          this._hass?.callService("light", "turn_on", { entity_id: eid, rgb_color: activeRgb });
+        }
+      });
+    }
     root.querySelectorAll("[data-toggle-light]").forEach((el) => {
       el.addEventListener("click", () => {
         this._hass?.callService("light", "toggle", { entity_id: el.getAttribute("data-toggle-light") });
