@@ -1,0 +1,116 @@
+views:
+  - title: Rolety
+    path: rolety
+    icon: aurora:blinds
+    type: sections
+    max_columns: 3
+    sections:
+      - type: grid
+        column_span: 3
+        cards:
+          - type: custom:aurora-blinds-hub-card
+            title: Żaluzje Fasadowe
+            grid_options:
+              columns: full
+            wind_gust_entity: sensor.weather_station_sws_12500_wind_gust
+            solar_entity: sensor.weather_station_sws_12500_solar_irradiance
+            sun_entity: sun.sun
+            wind_warn_kmh: 35
+            wind_alert_kmh: 45
+            tilt_presets:
+              - 0
+              - 35
+              - 65
+              - 100
+            zones:
+              - id: salon
+                name: Salon i Taras
+                icon: 🛋️
+                entities:
+                  - entity: cover.salon_przeszklenie
+                    name: Salon przeszklenie
+                    my_button: button.salon_przeszklenie_my_position
+                  - entity: cover.salon_rog_duze
+                    name: Salon róg duże
+                    my_button: button.salon_rog_duze_my_position
+                  - entity: cover.salaon_rog_male
+                    name: Salon róg małe
+                    my_button: button.salaon_rog_male_my_position
+                  - entity: cover.hswyjscie
+                    name: HS Wyjście
+                    my_button: button.hswyjscie_my_position
+                  - entity: cover.hsszyba
+                    name: HS Szyba
+                    my_button: button.hsszyba_my_position
+                  - entity: cover.taras_1
+                    name: Taras 1
+                    my_button: button.taras_1_my_position
+                  - entity: cover.taras2
+                    name: Taras 2
+                    my_button: button.taras2_my_position
+                  - entity: cover.taras3
+                    name: Taras 3
+                    my_button: button.taras3_my_position
+
+              - id: parter
+                name: Kuchnia, Jadalnia i Parter
+                icon: 🍽️
+                entities:
+                  - entity: cover.jadalania
+                    name: Jadalnia
+                    my_button: button.jadalania_my_position
+                  - entity: cover.kuchnia_duze
+                    name: Kuchnia duże
+                    my_button: button.kuchnia_duze_my_position
+                  - entity: cover.kuchniaboczne
+                    name: Kuchnia boczne
+                    my_button: button.kuchniaboczne_my_position
+                  - entity: cover.gabinet
+                    name: Gabinet
+                    my_button: button.gabinet_my_position
+                  - entity: cover.wiatrolap
+                    name: Wiatrołap
+                    my_button: button.wiatrolap_my_position
+
+              - id: pietro
+                name: Sypialnia i Pokoje (Piętro)
+                icon: 🛏️
+                entities:
+                  - entity: cover.sypialnia_duze
+                    name: Sypialnia duże
+                    my_button: button.sypialnia_duze_my_position
+                  - entity: cover.sypialniataras
+                    name: Sypialnia taras
+                    my_button: button.sypialniataras_my_position
+                  - entity: cover.juliaduze
+                    name: Julia duże
+                    my_button: button.juliaduze_my_position
+                  - entity: cover.juliamale
+                    name: Julia małe
+                    my_button: button.juliamale_my_position
+                  - entity: cover.haniabalkon
+                    name: Hania balkon
+                    my_button: button.haniabalkon_my_position
+                  - entity: cover.haniataras
+                    name: Hania taras
+                    my_button: button.haniataras_my_position
+                  - entity: cover.goscinnyduze
+                    name: Gościnny duże
+                    my_button: button.goscinnyduze_my_position
+                  - entity: cover.goscinnymale
+                    name: Gościnny małe
+                    my_button: button.goscinnymale_my_position
+
+              - id: lazienki
+                name: Łazienki
+                icon: 🚿
+                entities:
+                  - entity: cover.lazienkaduze
+                    name: Łazienka duże
+                    my_button: button.lazienkaduze_my_position
+                  - entity: cover.lazienkamale
+                    name: Łazienka małe
+                    my_button: button.lazienkamale_my_position
+                  - entity: cover.lazienka_pietro
+                    name: Łazienka piętro
+                    my_button: button.lazienka_pietro_my_position
