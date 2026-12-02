@@ -1,0 +1,187 @@
+views:
+  - title: Dom
+    path: start
+    icon: mdi:home-analytics
+    type: sections
+    max_columns: 3
+    sections:
+      - type: grid
+        column_span: 3
+        cards:
+          - type: custom:aurora-home-hub-card
+            title: Dom · Centrum Dowodzenia
+            # Wrzuć zdjęcie swojego domu do /config/www/dom.jpg i odkomentuj poniższą linię:
+            # house_image: /local/dom.jpg
+            grid_options:
+              columns: full
+            energy:
+              nav: '#energia'
+            lwz:
+              nav: '#pompa'
+            dreame:
+              nav: '#odkurzacz'
+            lights:
+              nav: '#ogrod'
+            miele:
+              nav: /miele
+            blinds:
+              nav: /rolety
+            scenes:
+              - label: 🌅 Rolety
+                nav: /rolety
+              - label: 💡 Ogród
+                nav: '#ogrod'
+              - label: 🫧 Miele
+                nav: /miele
+              - label: 🤖 Dreame
+                nav: '#odkurzacz'
+
+      # Zachowane pop-upy Bubble Card dla szybkiego podglądu ze strony głównej
+      - type: grid
+        cards:
+          - type: custom:bubble-card
+            card_type: pop-up
+            hash: '#ogrod'
+            name: Ogród i Oświetlenie Zewnętrzne
+            icon: mdi:outdoor-lamp
+            bg_opacity: 88
+            shadow_opacity: 60
+            cards:
+              - type: custom:bubble-card
+                card_type: button
+                button_type: slider
+                entity: light.ogrod_ogrod
+                name: Ogród (Hue)
+              - type: custom:bubble-card
+                card_type: button
+                button_type: slider
+                entity: light.taras_taras
+                name: Taras (Hue)
+              - type: custom:bubble-card
+                card_type: button
+                button_type: slider
+                entity: light.podjazd_podjazd
+                name: Podjazd (Hue)
+              - type: custom:bubble-card
+                card_type: button
+                button_type: slider
+                entity: light.ganek_ganek
+                name: Ganek (Hue)
+              - type: custom:bubble-card
+                card_type: button
+                button_type: slider
+                entity: light.balkony_balkony
+                name: Balkony (Hue)
+              - type: custom:bubble-card
+                card_type: button
+                button_type: slider
+                entity: light.outdoor_strip_light
+                name: Taśma zew. (Govee)
+              - type: custom:bubble-card
+                card_type: button
+                button_type: slider
+                entity: light.permanent_lights_2
+                name: Permanent Lights 2 (Govee)
+              - type: custom:bubble-card
+                card_type: button
+                button_type: slider
+                entity: light.flood_lights
+                name: Flood Lights (Govee)
+          - type: custom:bubble-card
+            card_type: pop-up
+            hash: '#energia'
+            name: Fotowoltaika SolaX
+            icon: mdi:solar-power
+            bg_opacity: 88
+            cards:
+              - type: custom:bubble-card
+                card_type: button
+                button_type: state
+                entity: sensor.system_solax_developer_mppttotal_input_power_device_h34t10h7309001
+                name: Moc PV (DC)
+                icon: mdi:white-balance-sunny
+                show_state: true
+              - type: custom:bubble-card
+                card_type: button
+                button_type: state
+                entity: sensor.system_solax_developer_battery_soc_device_tp30ah806ad132
+                name: Bateria SOC
+                icon: mdi:battery-high
+                show_state: true
+              - type: custom:bubble-card
+                card_type: button
+                button_type: state
+                entity: sensor.system_solax_developer_grid_power_device_h34t10h7309001
+                name: Bilans sieci
+                icon: mdi:transmission-tower
+                show_state: true
+              - type: custom:bubble-card
+                card_type: button
+                button_type: state
+                entity: sensor.system_solax_developer_plant_1556702531429089282_daily_yield
+                name: Produkcja dziś
+                icon: mdi:lightning-bolt
+                show_state: true
+              - type: custom:bubble-card
+                card_type: button
+                button_type: switch
+                entity: switch.system_solax_developer_live_view_mode
+                name: Tryb Live View
+                icon: mdi:radar
+                sub_button:
+                  - entity: button.system_solax_developer_live_view_boost
+                    icon: mdi:rocket-launch
+                    name: Boost
+                    tap_action:
+                      action: perform-action
+                      perform_action: button.press
+                      target:
+                        entity_id: button.system_solax_developer_live_view_boost
+          - type: custom:bubble-card
+            card_type: pop-up
+            hash: '#pompa'
+            name: Pompa Ciepła Stiebel Eltron
+            icon: mdi:heat-pump
+            bg_opacity: 88
+            cards:
+              - type: custom:bubble-card
+                card_type: climate
+                entity: climate.kotlownia_stiebel_eltron_lwz_x04_sol_heat_circuit_1
+                name: Obieg HK1
+              - type: custom:bubble-card
+                card_type: climate
+                entity: climate.kotlownia_stiebel_eltron_lwz_x04_sol_heat_circuit_2
+                name: Obieg HK2
+              - type: custom:bubble-card
+                card_type: select
+                entity: select.kotlownia_stiebel_eltron_lwz_x04_sol_operation_mode
+                name: Tryb pracy pompy
+              - type: custom:bubble-card
+                card_type: button
+                button_type: switch
+                entity: switch.kotlownia_stiebel_eltron_lwz_x04_sol_sg_ready_active
+                name: SG Ready (nadwyżka PV)
+                icon: mdi:solar-power
+          - type: custom:bubble-card
+            card_type: pop-up
+            hash: '#odkurzacz'
+            name: Dreame S10
+            icon: mdi:robot-vacuum
+            bg_opacity: 88
+            cards:
+              - type: custom:xiaomi-vacuum-map-card
+                entity: vacuum.s10
+                vacuum_platform: Tasshack/dreame-vacuum
+                language: pl
+                map_source:
+                  camera: camera.s10_map
+                calibration_source:
+                  camera: true
+              - type: custom:bubble-card
+                card_type: select
+                entity: select.s10_cleaning_mode
+                name: Tryb sprzątania
+              - type: custom:bubble-card
+                card_type: select
+                entity: select.s10_suction_level
+                name: Moc ssania
