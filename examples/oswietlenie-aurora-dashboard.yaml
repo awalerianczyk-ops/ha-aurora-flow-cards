@@ -24,6 +24,9 @@ views:
               - entity: input_boolean.aurora_sched_morning_enable
                 name: 🌅 Harmonogram Poranny (Nadrzędny)
                 desc: Włącza rano o zadanej godzinie (tylko gdy ciemno) i wyłącza o wschodzie słońca
+              - entity: input_boolean.aurora_sched_custom_enable
+                name: ⏱️ Harmonogram Własny (Dowolne godziny)
+                desc: Włącza i wyłącza wybraną grupę lamp dokładnie w zadanych godzinach (bez zmiany kolorów)
               - entity: input_boolean.aurora_auto_smart_dusk
                 name: 🌥️ Inteligentny zmierzch (Sencor)
                 desc: Włącza wcześniej w pochmurne popołudnia, gdy czujnik Sencor spadnie poniżej progu W/m²
@@ -48,6 +51,12 @@ views:
                 name: Godzina włączenia (Poranek WŁ)
               - entity: input_number.aurora_dawn_offset_min
                 name: Przesunięcie od wschodu słońca (Poranek WYŁ)
+              - entity: input_select.aurora_sched_custom_group
+                name: Harmonogram Własny — Grupa lamp
+              - entity: input_datetime.aurora_sched_custom_on
+                name: Harmonogram Własny — Godzina WŁ
+              - entity: input_datetime.aurora_sched_custom_off
+                name: Harmonogram Własny — Godzina WYŁ
               - entity: input_number.aurora_dusk_solar_threshold
                 name: Próg zachmurzenia Sencor
               - entity: input_number.aurora_goodnight_delay_min
