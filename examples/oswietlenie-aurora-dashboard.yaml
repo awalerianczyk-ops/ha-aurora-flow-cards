@@ -18,12 +18,18 @@ views:
             mqtt_status_entity: sensor.govee_integration_mqtt_status
             hide_offline_default: true
             aurora_automations:
+              - entity: input_boolean.aurora_sched_evening_enable
+                name: 🌆 Harmonogram Wieczorny (Nadrzędny)
+                desc: Włącza po zachodzie (+ przesunięcie) bez zmiany kolorów, wyłącza o zadanej godzinie
+              - entity: input_boolean.aurora_sched_morning_enable
+                name: 🌅 Harmonogram Poranny (Nadrzędny)
+                desc: Włącza rano o zadanej godzinie (tylko gdy ciemno) i wyłącza o wschodzie słońca
               - entity: input_boolean.aurora_auto_smart_dusk
-                name: 🌇 Inteligentny zmierzch
-                desc: Włącza ogród i podjazd wg zachodu + przesunięcia lub zachmurzenia Sencor (W/m²)
+                name: 🌥️ Inteligentny zmierzch (Sencor)
+                desc: Włącza wcześniej w pochmurne popołudnia, gdy czujnik Sencor spadnie poniżej progu W/m²
               - entity: input_boolean.aurora_auto_lights_watchdog
                 name: 🛡️ Watchdog Hue/Govee
-                desc: Weryfikuje co 15 min po zmierzchu, ponawia po awarii sieci/MQTT i wysyła alert
+                desc: Weryfikuje co 15 min (respektuje godzinę WYŁ!), ponawia bez zerowania kolorów i wysyła alert
               - entity: input_boolean.aurora_auto_goodnight_blinds
                 name: 🌙 Tryb Dobranoc (Rolety)
                 desc: Po zamknięciu rolet salonu po 20:00 wygasza ogród i zostawia ganek na 20%
@@ -32,10 +38,16 @@ views:
                 desc: Po 22:30 przy niskim SOC baterii SolaX wyłącza reflektory Govee i Twinkly
               - entity: input_boolean.aurora_auto_welcome_home
                 name: 🏠 Scena Powitanie
-                desc: Po powrocie do domu po zmroku rozjaśnia Podjazd i Ganek na 100% na 5 min
+                desc: Po powrocie po zmroku rozjaśnia na 5 min, a potem przywraca dokładne poprzednie kolory
             parameters:
               - entity: input_number.aurora_dusk_offset_min
-                name: Przesunięcie od zachodu słońca
+                name: Przesunięcie od zachodu słońca (Wieczór WŁ)
+              - entity: input_datetime.aurora_sched_evening_off
+                name: Godzina wyłączenia (Wieczór WYŁ)
+              - entity: input_datetime.aurora_sched_morning_on
+                name: Godzina włączenia (Poranek WŁ)
+              - entity: input_number.aurora_dawn_offset_min
+                name: Przesunięcie od wschodu słońca (Poranek WYŁ)
               - entity: input_number.aurora_dusk_solar_threshold
                 name: Próg zachmurzenia Sencor
               - entity: input_number.aurora_goodnight_delay_min
