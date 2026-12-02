@@ -17,7 +17,7 @@
  *  - window.customIcons.aurora            (Custom SVG icon pack: aurora:lwz-unit, aurora:solax-pv, aurora:blinds, aurora:lights, aurora:miele, aurora:vacuum, etc.)
  */
 
-const CARD_VERSION = "2.0.0";
+const CARD_VERSION = "2.1.0";
 console.info(
   `%c AURORA-FLOW-CARDS %c v${CARD_VERSION} `,
   "color:#fff;background:#f97316;font-weight:700;padding:2px 6px;border-radius:4px 0 0 4px;",
@@ -2890,6 +2890,7 @@ function defaultSolaxEntities(cfg = {}) {
   const bat = cfg.battery_id || "tp30ah806ad132";
   const plant = cfg.plant_id || "1556702531429089282";
   const lwz = cfg.lwz_prefix || "kotlownia_stiebel_eltron_lwz_x04_sol_";
+  const wxp = cfg.weather_prefix || "sencor_sws12500_";
   return {
     pv_total: `sensor.system_solax_developer_mppttotal_input_power_device_${inv}`,
     mppt1: `sensor.system_solax_developer_mppt_map_mppt1_power_device_${inv}`,
@@ -2912,6 +2913,8 @@ function defaultSolaxEntities(cfg = {}) {
     bat_temp: `sensor.system_solax_developer_battery_temperature_device_${bat}`,
     bat_cycles: `sensor.system_solax_developer_battery_cycle_times_device_${bat}`,
     daily_yield: `sensor.system_solax_developer_plant_${plant}_daily_yield`,
+    month_yield: `sensor.system_solax_developer_plant_${plant}_month_pv_generation`,
+    year_earnings: `sensor.system_solax_developer_plant_${plant}_year_earnings`,
     daily_import: `sensor.system_solax_developer_plant_${plant}_daily_imported`,
     daily_export: `sensor.system_solax_developer_plant_${plant}_daily_exported`,
     // Heat pump energy correlation (Stiebel Eltron LWZ)
@@ -2919,6 +2922,10 @@ function defaultSolaxEntities(cfg = {}) {
     hp_consumed_cwu: lwz ? `sensor.${lwz}consumed_water_heating` : "",
     hp_compressor: lwz ? `binary_sensor.${lwz}compressor` : "",
     hp_freq: lwz ? `sensor.${lwz}compressor_frequency` : "",
+    // Live weather sky correlation
+    weather_entity: cfg.weather_entity || "weather.dom",
+    wx_temp: `sensor.${wxp}temperatura_zewnetrzna`,
+    wx_rain: `sensor.${wxp}opad_deszczu_h`,
   };
 }
 
@@ -2929,6 +2936,19 @@ class AuroraSolaxHubCard extends HTMLElement {
     this._config = {};
     this._hass = null;
     this._rendered = false;
+    this._variant = "cinema";
+    this._wxMode = "sun";
+    this._raf = null;
+    this._lastFrame = 0;
+    this._lightning = 0;
+    this._histCache = null;
+    this._histTs = 0;
+    this._histFetching = false;
+    this._onVisChange = () => {
+      if (document.hidden) this._stopCanvas();
+      else this._startCanvas();
+    };
+    this._onResize = () => this._resizeCanvas();
   }
 
   static getConfigElement() {
@@ -2944,6 +2964,8 @@ class AuroraSolaxHubCard extends HTMLElement {
       lwz_prefix: "kotlownia_stiebel_eltron_lwz_x04_sol_",
       popup_hash: "#solax-diag",
       pv_peak_w: 10000,
+      default_view: "cinema",
+      weather_entity: "weather.dom",
       show_header: true,
     };
   }
@@ -2957,6 +2979,8 @@ class AuroraSolaxHubCard extends HTMLElement {
       lwz_prefix: "kotlownia_stiebel_eltron_lwz_x04_sol_",
       popup_hash: "#solax-diag",
       pv_peak_w: 10000,
+      default_view: "cinema",
+      weather_entity: "weather.dom",
       show_header: true,
       ...config,
     };
@@ -2964,6 +2988,14 @@ class AuroraSolaxHubCard extends HTMLElement {
       ...defaultSolaxEntities(this._config),
       ...(this._config.entities || {}),
     };
+    this._storageKey = `aurora_solax_variant_${this._config.inverter_id || "default"}`;
+    let saved = null;
+    try { saved = localStorage.getItem(this._storageKey); } catch (_) {}
+    const valid = ["cinema", "cockpit", "house"];
+    this._variant = valid.includes(saved)
+      ? saved
+      : (valid.includes(this._config.default_view) ? this._config.default_view : "cinema");
+
     this._rendered = false;
     this._renderSkeleton();
     if (this._hass) this._updateValues();
@@ -2973,287 +3005,867 @@ class AuroraSolaxHubCard extends HTMLElement {
     this._hass = hass;
     if (!this._rendered) this._renderSkeleton();
     this._updateValues();
+    this._maybeFetchHistory();
+  }
+
+  connectedCallback() {
+    document.addEventListener("visibilitychange", this._onVisChange);
+    window.addEventListener("resize", this._onResize);
+    if (this._rendered) this._startCanvas();
+  }
+
+  disconnectedCallback() {
+    document.removeEventListener("visibilitychange", this._onVisChange);
+    window.removeEventListener("resize", this._onResize);
+    this._stopCanvas();
   }
 
   getCardSize() {
     return 8;
   }
 
-  _setFlow(ids, on) {
-    ids.forEach((id) => {
-      const el = this.shadowRoot.getElementById(id);
-      if (el) el.classList.toggle("flow-off", !on);
+  _setVariant(v) {
+    if (!["cinema", "cockpit", "house"].includes(v)) return;
+    this._variant = v;
+    try { localStorage.setItem(this._storageKey, v); } catch (_) {}
+    this.shadowRoot.querySelectorAll(".v-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.v === v);
     });
+    this.shadowRoot.querySelectorAll(".v-pane").forEach((p) => {
+      p.classList.toggle("active", p.dataset.pane === v);
+    });
+    setTimeout(() => this._resizeCanvas(), 30);
+  }
+
+  _initParticles() {
+    this._stars = Array.from({ length: 64 }, () => ({
+      x: Math.random(), y: Math.random() * 0.65, r: 0.5 + Math.random() * 1.4, ph: Math.random() * 6.28,
+    }));
+    this._clouds = Array.from({ length: 7 }, (_, i) => ({
+      x: i * 0.2, y: 0.08 + (i % 3) * 0.08, rx: 115 + (i % 4) * 42, sp: 0.00014 + (i % 3) * 0.00008,
+    }));
+    this._rain = Array.from({ length: 78 }, () => ({
+      x: Math.random(), y: Math.random(), len: 10 + Math.random() * 14, sp: 0.012 + Math.random() * 0.011,
+    }));
+    this._snow = Array.from({ length: 58 }, () => ({
+      x: Math.random(), y: Math.random(), r: 1.2 + Math.random() * 3.0, sp: 0.0012 + Math.random() * 0.002, ph: Math.random() * 6.28,
+    }));
+    this._motes = Array.from({ length: 24 }, () => ({
+      x: Math.random(), y: Math.random(), sp: 0.00038 + Math.random() * 0.00048, r: 1.1 + Math.random() * 1.7,
+    }));
+    this._orion = {
+      betelgeuse: [0.68, 0.14, 2.6, "#fdba74"],
+      bellatrix:  [0.76, 0.16, 2.0, "#e0f2fe"],
+      mintaka:    [0.74, 0.27, 1.8, "#e0f2fe"],
+      alnilam:    [0.72, 0.28, 2.0, "#ffffff"],
+      alnitak:    [0.70, 0.29, 1.8, "#e0f2fe"],
+      saiph:      [0.67, 0.40, 1.8, "#bae6fd"],
+      rigel:      [0.77, 0.39, 2.6, "#93c5fd"],
+    };
+    this._orionLines = [
+      ["betelgeuse", "bellatrix"], ["betelgeuse", "alnitak"], ["bellatrix", "mintaka"],
+      ["mintaka", "alnilam"], ["alnilam", "alnitak"], ["alnitak", "saiph"], ["mintaka", "rigel"], ["saiph", "rigel"],
+    ];
+  }
+
+  _resizeCanvas() {
+    const c = this.shadowRoot.getElementById("sky-canvas");
+    const card = this.shadowRoot.getElementById("card");
+    if (!c || !card) return;
+    const r = card.getBoundingClientRect();
+    if (r.width < 10 || r.height < 10) return;
+    c.width = Math.round(r.width);
+    c.height = Math.round(r.height);
+  }
+
+  _startCanvas() {
+    if (this._raf || document.hidden) return;
+    this._resizeCanvas();
+    const tick = (ts) => {
+      const minInterval = window.innerWidth < 768 ? 33 : 16;
+      if (ts - this._lastFrame >= minInterval) {
+        this._lastFrame = ts;
+        this._drawSky(ts * 0.001);
+      }
+      this._raf = requestAnimationFrame(tick);
+    };
+    this._raf = requestAnimationFrame(tick);
+  }
+
+  _stopCanvas() {
+    if (this._raf) {
+      cancelAnimationFrame(this._raf);
+      this._raf = null;
+    }
+  }
+
+  _drawSky(t) {
+    const c = this.shadowRoot.getElementById("sky-canvas");
+    if (!c) return;
+    const ctx = c.getContext("2d");
+    const cw = c.width, ch = c.height;
+    if (!cw || !ch) return;
+    ctx.clearRect(0, 0, cw, ch);
+
+    const mode = this._wxMode;
+    const bg = ctx.createLinearGradient(0, 0, 0, ch);
+    if (mode === "sun") {
+      bg.addColorStop(0, "rgba(30, 58, 138, 0.42)");
+      bg.addColorStop(0.5, "rgba(15, 23, 42, 0.30)");
+      bg.addColorStop(1, "rgba(5, 9, 19, 0.78)");
+    } else if (mode === "clouds") {
+      bg.addColorStop(0, "rgba(51, 65, 85, 0.46)");
+      bg.addColorStop(1, "rgba(5, 9, 19, 0.82)");
+    } else if (mode === "rain") {
+      bg.addColorStop(0, "rgba(15, 23, 42, 0.78)");
+      bg.addColorStop(1, "rgba(4, 7, 15, 0.92)");
+    } else if (mode === "snow") {
+      bg.addColorStop(0, "rgba(30, 41, 59, 0.56)");
+      bg.addColorStop(1, "rgba(7, 13, 28, 0.86)");
+    } else {
+      bg.addColorStop(0, "rgba(9, 13, 34, 0.76)");
+      bg.addColorStop(1, "rgba(3, 6, 15, 0.94)");
+    }
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, cw, ch);
+
+    if (mode === "sun") {
+      const sx = cw * 0.16, sy = ch * 0.12;
+      const sg = ctx.createRadialGradient(sx, sy, 8, sx, sy, cw * 0.42);
+      sg.addColorStop(0, "rgba(254, 240, 138, 0.36)");
+      sg.addColorStop(0.28, "rgba(250, 204, 21, 0.15)");
+      sg.addColorStop(1, "transparent");
+      ctx.fillStyle = sg;
+      ctx.fillRect(0, 0, cw, ch);
+      ctx.beginPath();
+      ctx.arc(sx, sy, 16, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(254, 240, 138, 0.92)";
+      ctx.fill();
+      for (const m of this._motes) {
+        m.y -= m.sp;
+        if (m.y < 0) { m.y = 1; m.x = Math.random(); }
+        ctx.beginPath();
+        ctx.arc(m.x * cw, m.y * ch, m.r, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(253, 224, 71, ${(0.12 + 0.16 * Math.sin(t * 2 + m.x * 9)).toFixed(2)})`;
+        ctx.fill();
+      }
+    }
+
+    if (mode === "clouds" || mode === "rain") {
+      if (mode === "clouds") {
+        const sx = cw * 0.22, sy = ch * 0.14;
+        const sg = ctx.createRadialGradient(sx, sy, 6, sx, sy, 120);
+        sg.addColorStop(0, "rgba(254, 240, 138, 0.24)");
+        sg.addColorStop(1, "transparent");
+        ctx.fillStyle = sg;
+        ctx.fillRect(0, 0, cw, ch);
+      }
+      for (const cl of this._clouds) {
+        cl.x = (cl.x + cl.sp) % 1.35;
+        const cx = (cl.x - 0.17) * cw, cy = cl.y * ch;
+        const cg = ctx.createRadialGradient(cx, cy, 10, cx, cy, cl.rx);
+        cg.addColorStop(0, mode === "rain" ? "rgba(71, 85, 105, 0.34)" : "rgba(148, 163, 184, 0.22)");
+        cg.addColorStop(1, "transparent");
+        ctx.fillStyle = cg;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, cl.rx, cl.rx * 0.36, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    if (mode === "rain") {
+      ctx.strokeStyle = "rgba(147, 197, 253, 0.32)";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      for (const d of this._rain) {
+        d.y += d.sp; d.x -= d.sp * 0.18;
+        if (d.y > 1) { d.y = -0.05; d.x = Math.random() * 1.15; }
+        const x = d.x * cw, y = d.y * ch;
+        ctx.moveTo(x, y); ctx.lineTo(x - 3, y + d.len);
+      }
+      ctx.stroke();
+      if (Math.random() < 0.003) this._lightning = 0.24;
+      if (this._lightning > 0.01) {
+        ctx.fillStyle = `rgba(224, 242, 254, ${this._lightning.toFixed(3)})`;
+        ctx.fillRect(0, 0, cw, ch);
+        this._lightning *= 0.86;
+      }
+    }
+
+    if (mode === "snow") {
+      for (const f of this._snow) {
+        f.y += f.sp;
+        f.x += Math.sin(t + f.ph) * 0.0004;
+        if (f.y > 1) { f.y = -0.02; f.x = Math.random(); }
+        ctx.beginPath();
+        ctx.arc(f.x * cw, f.y * ch, f.r, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(224, 242, 254, ${f.r > 2.6 ? 0.35 : 0.65})`;
+        ctx.fill();
+      }
+    }
+
+    if (mode === "night") {
+      for (const s of this._stars) {
+        const a = 0.22 + 0.62 * (0.5 + 0.5 * Math.sin(t * 1.7 + s.ph));
+        ctx.beginPath();
+        ctx.arc(s.x * cw, s.y * ch, s.r, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(226, 232, 240, ${a.toFixed(2)})`;
+        ctx.fill();
+      }
+      // Orion Constellation + M42 Nebula
+      ctx.save();
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.22)";
+      ctx.setLineDash([3, 4]);
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (const [a, b] of this._orionLines) {
+        ctx.moveTo(this._orion[a][0] * cw, this._orion[a][1] * ch);
+        ctx.lineTo(this._orion[b][0] * cw, this._orion[b][1] * ch);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const neb = ctx.createRadialGradient(0.72 * cw, 0.33 * ch, 1, 0.72 * cw, 0.33 * ch, 13);
+      neb.addColorStop(0, "rgba(244, 114, 182, 0.34)");
+      neb.addColorStop(1, "transparent");
+      ctx.fillStyle = neb;
+      ctx.beginPath(); ctx.arc(0.72 * cw, 0.33 * ch, 13, 0, Math.PI * 2); ctx.fill();
+      for (const k in this._orion) {
+        const [ox, oy, r, col] = this._orion[k];
+        ctx.beginPath(); ctx.arc(ox * cw, oy * ch, r, 0, Math.PI * 2);
+        ctx.fillStyle = col; ctx.fill();
+      }
+      ctx.restore();
+
+      // Astronomical Moon Phase
+      const mp = typeof auroraMoonPhase === "function" ? auroraMoonPhase() : { illum: 0.68, waxing: true };
+      const mx = cw * 0.88, my = ch * 0.14, mr = 14;
+      const mg = ctx.createRadialGradient(mx, my, 4, mx, my, 48);
+      mg.addColorStop(0, "rgba(199, 210, 254, 0.30)");
+      mg.addColorStop(1, "transparent");
+      ctx.fillStyle = mg; ctx.beginPath(); ctx.arc(mx, my, 48, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(mx, my, mr, 0, Math.PI * 2);
+      ctx.fillStyle = "#e0e7ff"; ctx.fill();
+      if (mp.illum < 0.96) {
+        const shift = (mp.waxing ? -1 : 1) * (mr * (0.25 + mp.illum * 1.15));
+        ctx.beginPath(); ctx.arc(mx + shift, my - 1, mr * 0.96, 0, Math.PI * 2);
+        ctx.fillStyle = "#080d22"; ctx.fill();
+      }
+    }
+  }
+
+  async _maybeFetchHistory() {
+    if (!this._hass || this._histFetching) return;
+    if (Date.now() - this._histTs < 15 * 60 * 1000 && this._histCache) return;
+    const e = this._entities;
+    if (!e.pv_total || !e.ac_power) return;
+    this._histFetching = true;
+    try {
+      const start = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+      const url = `history/period/${encodeURIComponent(start)}?filter_entity_id=${encodeURIComponent(e.pv_total + "," + e.ac_power)}&minimal_response&no_attributes`;
+      const res = await this._hass.callApi("GET", url);
+      if (Array.isArray(res) && res.length) {
+        const buckets = Array.from({ length: 12 }, (_, i) => ({
+          ts: Date.now() - (11 - i) * 2 * 3600 * 1000, pvSum: 0, pvN: 0, ldSum: 0, ldN: 0,
+        }));
+        const t0 = Date.now() - 24 * 3600 * 1000;
+        for (const series of res) {
+          if (!Array.isArray(series) || !series.length) continue;
+          const eid = series[0].entity_id;
+          const isPv = eid === e.pv_total;
+          for (const pt of series) {
+            const v = parseFloat(pt.state);
+            if (!Number.isFinite(v)) continue;
+            const t = new Date(pt.last_changed || pt.last_updated).getTime();
+            const idx = Math.max(0, Math.min(11, Math.floor(((t - t0) / (24 * 3600 * 1000)) * 12)));
+            if (isPv) { buckets[idx].pvSum += v; buckets[idx].pvN++; }
+            else { buckets[idx].ldSum += v; buckets[idx].ldN++; }
+          }
+        }
+        this._histCache = buckets.map((b) => ({
+          h: new Date(b.ts).toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" }),
+          pv: b.pvN ? b.pvSum / b.pvN : 0,
+          ld: b.ldN ? b.ldSum / b.ldN : 0,
+        }));
+        this._histTs = Date.now();
+        this._renderSpline();
+      }
+    } catch (_) {
+      // Fallback handled in _renderSpline
+    } finally {
+      this._histFetching = false;
+    }
+  }
+
+  _buildSmoothPath(pts) {
+    if (!pts.length) return "";
+    let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p0 = pts[i], p1 = pts[i + 1];
+      const cx = ((p0.x + p1.x) / 2).toFixed(1);
+      d += ` C ${cx} ${p0.y.toFixed(1)}, ${cx} ${p1.y.toFixed(1)}, ${p1.x.toFixed(1)} ${p1.y.toFixed(1)}`;
+    }
+    return d;
+  }
+
+  _renderSpline(livePv = 0, liveLd = 0) {
+    const svg = this.shadowRoot.getElementById("solax-spline");
+    if (!svg) return;
+    const peak = Number(this._config.pv_peak_w) || 10000;
+    const data = this._histCache || Array.from({ length: 12 }, (_, i) => {
+      const t = new Date(Date.now() - (11 - i) * 2 * 3600 * 1000);
+      const hr = t.getHours();
+      const bell = Math.max(0, Math.sin(((hr - 5) / 14) * Math.PI));
+      return {
+        h: t.toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" }),
+        pv: i === 11 ? livePv : bell * Math.max(livePv, peak * 0.45),
+        ld: i === 11 ? liveLd : Math.max(400, liveLd * (0.7 + 0.35 * Math.sin(i))),
+      };
+    });
+    const maxV = Math.max(peak * 0.5, ...data.map((d) => Math.max(d.pv, d.ld)), 1000);
+    const w = 960, h = 92, pL = 22, pR = 22, pT = 10, pB = 20;
+    const baseY = h - pB;
+    const pvPts = data.map((d, i) => ({
+      x: pL + (i / (data.length - 1)) * (w - pL - pR),
+      y: pT + (1 - Math.min(1, d.pv / maxV)) * (baseY - pT),
+    }));
+    const ldPts = data.map((d, i) => ({
+      x: pL + (i / (data.length - 1)) * (w - pL - pR),
+      y: pT + (1 - Math.min(1, d.ld / maxV)) * (baseY - pT),
+    }));
+    const pvD = this._buildSmoothPath(pvPts);
+    const ldD = this._buildSmoothPath(ldPts);
+    const pvArea = `${pvD} L ${pvPts[pvPts.length - 1].x.toFixed(1)} ${baseY} L ${pvPts[0].x.toFixed(1)} ${baseY} Z`;
+    const ldArea = `${ldD} L ${ldPts[ldPts.length - 1].x.toFixed(1)} ${baseY} L ${ldPts[0].x.toFixed(1)} ${baseY} Z`;
+    const lp = pvPts[pvPts.length - 1], ll = ldPts[ldPts.length - 1];
+    const lblIdx = [0, 3, 6, 9, 11];
+    svg.innerHTML = `
+      <defs>
+        <linearGradient id="spPv" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#facc15" stop-opacity="0.34"/><stop offset="100%" stop-color="#facc15" stop-opacity="0"/></linearGradient>
+        <linearGradient id="spLd" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#38bdf8" stop-opacity="0.28"/><stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/></linearGradient>
+      </defs>
+      <line x1="${pL}" y1="${baseY}" x2="${w - pR}" y2="${baseY}" stroke="rgba(148,163,184,0.18)"/>
+      <path d="${pvArea}" fill="url(#spPv)"/>
+      <path d="${ldArea}" fill="url(#spLd)"/>
+      <path d="${pvD}" fill="none" stroke="#facc15" stroke-width="2.5"/>
+      <path d="${ldD}" fill="none" stroke="#38bdf8" stroke-width="2.2"/>
+      <circle cx="${lp.x.toFixed(1)}" cy="${lp.y.toFixed(1)}" r="4.5" fill="#facc15" stroke="#050811" stroke-width="1.8"/>
+      <circle cx="${ll.x.toFixed(1)}" cy="${ll.y.toFixed(1)}" r="4" fill="#38bdf8" stroke="#050811" stroke-width="1.8"/>
+      ${lblIdx.map((idx) => `<text x="${pvPts[idx].x.toFixed(1)}" y="${h - 4}" text-anchor="${idx === 0 ? "start" : idx === 11 ? "end" : "middle"}" font-size="10.5" fill="${idx === 11 ? "#fde047" : "#94a3b8"}" font-weight="${idx === 11 ? "700" : "500"}">${idx === 11 ? "Teraz" : data[idx].h}</text>`).join("")}
+    `;
   }
 
   _renderSkeleton() {
     this._rendered = true;
+    this._initParticles();
     const e = this._entities;
+    const v = this._variant;
     this.shadowRoot.innerHTML = `
       <style>
         :host { display: block; font-family: var(--paper-font-body1_-_font-family, system-ui, -apple-system, sans-serif); }
-        @keyframes auroraGlide { 0% { stroke-dashoffset: 240; } 100% { stroke-dashoffset: 0; } }
-        @keyframes auroraGlideRev { 0% { stroke-dashoffset: -240; } 100% { stroke-dashoffset: 0; } }
-        @keyframes ambientBreath { 0%, 100% { opacity: 0.45; transform: scale(0.97); } 50% { opacity: 0.92; transform: scale(1.04); } }
-        @keyframes shimmerSweep { 0% { transform: translateX(-80px) skewX(-24deg); opacity: 0; } 22% { opacity: 0.3; } 46% { opacity: 0; } 100% { transform: translateX(170px) skewX(-24deg); opacity: 0; } }
-        @keyframes waveFlow { 0% { transform: translateX(0); } 100% { transform: translateX(-40px); } }
-        @keyframes pulseLed { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
-
+        @keyframes dashFlow { to { stroke-dashoffset: -48; } }
+        @keyframes dashFlowRev { to { stroke-dashoffset: 48; } }
+        @keyframes pulseDot { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
         ha-card {
-          background:
-            radial-gradient(56% 52% at 50% 42%, var(--ambient-glow, rgba(250,204,21,0.16)), transparent 70%),
-            radial-gradient(42% 45% at 50% 90%, rgba(34,197,94,0.10), transparent 65%),
-            radial-gradient(42% 45% at 86% 45%, rgba(59,130,246,0.09), transparent 65%),
-            linear-gradient(165deg, #060911 0%, #0a101d 52%, #05080f 100%) !important;
-          border: 1px solid var(--stage-border, rgba(250,204,21,0.42)) !important;
+          position: relative;
           border-radius: 26px !important;
-          box-shadow: 0 24px 64px rgba(0,0,0,0.55), 0 0 32px var(--stage-shadow, rgba(250,204,21,0.15)), inset 0 1px 0 rgba(255,255,255,0.12) !important;
-          padding: 18px;
-          color: #f8fafc;
           overflow: hidden;
-          transition: border-color 0.5s ease;
+          background: linear-gradient(160deg, rgba(10,17,34,0.92), rgba(5,9,19,0.96)) !important;
+          border: 1px solid var(--stage-border, rgba(148,163,184,0.22)) !important;
+          box-shadow: 0 24px 60px rgba(0,0,0,0.56), 0 0 32px var(--stage-shadow, rgba(250,204,21,0.12)), inset 0 1px 0 rgba(255,255,255,0.10) !important;
+          color: #f8fafc;
+          transition: transform 0.18s ease-out, border-color 0.45s ease, box-shadow 0.45s ease;
+          isolation: isolate;
         }
-        .header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
-        .h-left { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-        .title { font-size: 16px; font-weight: 700; margin: 0; color: #fff; }
-        .pill { font-size: 11px; font-weight: 600; padding: 3px 10px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.06); color: #e2e8f0; }
-        .pill-hp { background: rgba(249,115,22,0.18); border-color: rgba(251,146,60,0.45); color: #fdba74; cursor: pointer; }
-        .pill-alert { background: rgba(239,68,68,0.22); border-color: rgba(239,68,68,0.55); color: #fca5a5; }
-        .btn-ctrl { cursor: pointer; font-size: 12px; font-weight: 600; color: #f8fafc; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.18); border-radius: 12px; padding: 6px 12px; }
-        .btn-ctrl:hover { background: rgba(255,255,255,0.16); }
+        ha-card.is-wet::before {
+          content: "";
+          position: absolute; top: 0; left: 0; right: 0; height: 4px; z-index: 6;
+          background: linear-gradient(90deg, transparent, rgba(125,211,252,0.75) 20%, rgba(224,242,254,0.95) 50%, rgba(125,211,252,0.75) 80%, transparent);
+          filter: blur(0.5px);
+        }
+        ha-card.is-frost {
+          border-color: rgba(186,230,253,0.58) !important;
+          box-shadow: 0 24px 60px rgba(0,0,0,0.58), inset 0 0 26px rgba(186,230,253,0.22) !important;
+        }
+        #sky-canvas {
+          position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none;
+        }
+        .glare {
+          position: absolute; inset: 0; z-index: 5; pointer-events: none;
+          background: radial-gradient(460px circle at var(--gx, 50%) var(--gy, 20%), rgba(255,255,255,0.08), transparent 60%);
+          opacity: 0; transition: opacity 0.3s ease;
+        }
+        ha-card:hover .glare { opacity: 1; }
+        .inner {
+          position: relative; z-index: 3; padding: 18px 20px 18px;
+          display: flex; flex-direction: column; gap: 14px;
+        }
+        .top-row {
+          display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+        }
+        .brand { display: flex; align-items: center; gap: 11px; }
+        .brand-ico {
+          width: 38px; height: 38px; border-radius: 12px; flex-shrink: 0;
+          background: linear-gradient(135deg, rgba(250,204,21,0.24), rgba(56,189,248,0.18));
+          border: 1px solid rgba(250,204,21,0.42);
+          display: grid; place-items: center;
+        }
+        .brand h2 { margin: 0; font-size: 16px; font-weight: 760; color: #fff; line-height: 1.2; }
+        .brand-sub { font-size: 11.5px; color: #cbd5e1; display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-top: 2px; }
+        .wx-chip {
+          display: inline-flex; align-items: center; gap: 5px;
+          padding: 2px 8px; border-radius: 999px;
+          background: rgba(15,23,42,0.68); border: 1px solid rgba(148,163,184,0.28);
+          font-size: 11px; font-weight: 650; color: #e2e8f0;
+        }
+        .controls {
+          display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+        }
+        .v-switch {
+          display: inline-flex; padding: 3px; border-radius: 999px;
+          background: rgba(7,12,24,0.75); border: 1px solid rgba(148,163,184,0.22);
+          backdrop-filter: blur(12px);
+        }
+        .v-btn {
+          border: 0; background: transparent; color: #94a3b8;
+          padding: 5px 11px; border-radius: 999px; font-size: 11.5px; font-weight: 700;
+          cursor: pointer; transition: all 0.2s ease; white-space: nowrap;
+        }
+        .v-btn:hover { color: #f8fafc; }
+        .v-btn.active {
+          background: linear-gradient(135deg, rgba(250,204,21,0.28), rgba(56,189,248,0.24));
+          color: #fff; box-shadow: inset 0 0 0 1px rgba(250,204,21,0.65);
+        }
+        .btn-diag {
+          cursor: pointer; font-size: 11.5px; font-weight: 700; color: #e2e8f0;
+          background: rgba(15,23,42,0.68); border: 1px solid rgba(148,163,184,0.26);
+          border-radius: 999px; padding: 6px 11px;
+        }
+        .btn-diag:hover { border-color: rgba(250,204,21,0.6); color: #fff; }
 
-        .svg-wrap { width: 100%; overflow-x: auto; }
-        svg { width: 100%; min-width: 680px; height: auto; display: block; user-select: none; }
+        .island-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+        .dynamic-island {
+          display: inline-flex; align-items: center; gap: 9px;
+          padding: 7px 14px; border-radius: 999px;
+          background: rgba(5,9,19,0.76); border: 1px solid rgba(250,204,21,0.38);
+          backdrop-filter: blur(16px); font-size: 12px; font-weight: 600; color: #f8fafc;
+          box-shadow: 0 8px 22px rgba(0,0,0,0.38);
+        }
+        .i-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; animation: pulseDot 2s infinite; }
+        .i-tag {
+          font-size: 10.5px; font-weight: 750; padding: 2px 8px; border-radius: 999px;
+          background: rgba(255,255,255,0.09); letter-spacing: 0.05em; white-space: nowrap;
+        }
+        .v-alert {
+          font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 999px;
+          background: rgba(239,68,68,0.22); border: 1px solid rgba(239,68,68,0.55); color: #fca5a5;
+        }
+        .hidden { display: none !important; }
+
+        .v-pane { display: none; flex-direction: column; gap: 12px; }
+        .v-pane.active { display: flex; }
+
+        .glass {
+          border-radius: 18px; background: rgba(8,13,26,0.56);
+          border: 1px solid rgba(148,163,184,0.16); backdrop-filter: blur(10px); padding: 13px 15px;
+        }
+        .stage-glass {
+          border-radius: 18px; background: rgba(6,10,22,0.34);
+          border: 1px solid rgba(148,163,184,0.16); backdrop-filter: blur(6px); padding: 10px 8px 6px;
+          overflow-x: auto;
+        }
+        .box-head {
+          display: flex; align-items: center; justify-content: space-between;
+          font-size: 11px; font-weight: 750; letter-spacing: 0.06em; text-transform: uppercase;
+          color: #94a3b8; margin-bottom: 9px;
+        }
+        .tag-sm {
+          font-size: 10.5px; padding: 2px 8px; border-radius: 999px;
+          background: rgba(56,189,248,0.14); color: #7dd3fc; border: 1px solid rgba(56,189,248,0.28);
+          text-transform: none; letter-spacing: 0;
+        }
+        .svg-full { width: 100%; height: auto; display: block; user-select: none; }
         .clickable { cursor: pointer; }
-        .clickable:hover rect.card-bg { stroke: rgba(255,255,255,0.38); }
+        .clickable:hover { filter: brightness(1.09); }
+        .anim-flow { stroke-dasharray: 8 16; animation: dashFlow 1.2s linear infinite; transition: opacity 0.35s ease; }
+        .anim-flow-rev { stroke-dasharray: 8 16; animation: dashFlowRev 1.2s linear infinite; transition: opacity 0.35s ease; }
+        .flow-off { opacity: 0.08 !important; animation-play-state: paused !important; }
 
-        .conduit-outer { fill: none; stroke: rgba(255,255,255,0.055); stroke-linecap: round; }
-        .conduit-spec { fill: none; stroke: rgba(255,255,255,0.11); stroke-width: 1; stroke-linecap: round; }
-        .aurora-bed { fill: none; stroke-linecap: round; transition: opacity 0.4s ease; }
-        .aurora-r1 { fill: none; stroke-linecap: round; stroke-dasharray: 62 178; animation: auroraGlide var(--dur, 1.5s) linear infinite; transition: opacity 0.4s ease; }
-        .aurora-r1-rev { fill: none; stroke-linecap: round; stroke-dasharray: 62 178; animation: auroraGlideRev var(--dur, 1.5s) linear infinite; transition: opacity 0.4s ease; }
-        .aurora-core { fill: none; stroke: #ffffff; stroke-linecap: round; stroke-dasharray: 18 222; opacity: 0.88; animation: auroraGlide var(--dur, 1.5s) linear infinite; transition: opacity 0.4s ease; }
-        .aurora-core-rev { fill: none; stroke: #ffffff; stroke-linecap: round; stroke-dasharray: 18 222; opacity: 0.88; animation: auroraGlideRev var(--dur, 1.5s) linear infinite; transition: opacity 0.4s ease; }
-        .flow-off { opacity: 0 !important; animation-play-state: paused !important; }
-        .breath { transform-box: fill-box; transform-origin: center; animation: ambientBreath 3s ease-in-out infinite; }
-        .shimmer { animation: shimmerSweep 4.8s ease-in-out infinite; }
-        .wave-anim { animation: waveFlow 2.4s linear infinite; }
-        .led-pulse { animation: pulseLed 1.8s ease-in-out infinite; }
-        .hidden { display: none; }
+        .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 11px; }
+        .grid-2-cp { display: grid; grid-template-columns: 1.32fr 1fr; gap: 12px; align-items: stretch; }
+        .bento-col { display: flex; flex-direction: column; gap: 10px; }
+        .kpi-strip { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+        .kpi-tile {
+          border-radius: 14px; padding: 10px 12px; background: rgba(8,13,26,0.58);
+          border: 1px solid rgba(148,163,184,0.16); backdrop-filter: blur(10px);
+        }
+        .kpi-tile .k { font-size: 11px; color: #94a3b8; font-weight: 600; }
+        .kpi-tile .v { font-size: 17px; font-weight: 800; margin-top: 2px; font-variant-numeric: tabular-nums; }
+        .kpi-tile .s { font-size: 11px; color: #cbd5e1; margin-top: 2px; }
 
-        .t-title { font-size: 13px; font-weight: 700; fill: #f8fafc; }
-        .t-big { font-size: 19px; font-weight: 800; fill: #ffffff; font-variant-numeric: tabular-nums; }
-        .t-val { font-size: 12px; font-weight: 600; fill: #e2e8f0; font-variant-numeric: tabular-nums; }
-        .t-sub { font-size: 12px; font-weight: 500; fill: #94a3b8; font-variant-numeric: tabular-nums; }
+        .phase-row {
+          display: grid; grid-template-columns: 24px 1fr 58px 44px;
+          align-items: center; gap: 7px; font-size: 11.5px; margin-bottom: 6px;
+        }
+        .phase-row:last-child { margin-bottom: 0; }
+        .bar-bg { height: 7px; border-radius: 999px; background: rgba(148,163,184,0.16); overflow: hidden; }
+        .bar-fill { height: 100%; border-radius: 999px; transition: width 0.45s ease; }
+        .v-high { color: #fb7185 !important; font-weight: 700; }
+
+        @media (max-width: 820px) {
+          .grid-3, .grid-2-cp { grid-template-columns: 1fr; }
+          .kpi-strip { grid-template-columns: repeat(2, 1fr); }
+          .inner { padding: 14px; }
+        }
       </style>
 
       <ha-card id="card">
-        ${this._config.show_header !== false ? `
-        <div class="header">
-          <div class="h-left">
-            <h2 class="title">${this._config.title}</h2>
-            <span class="pill" id="st-pill">Ładowanie...</span>
-            <span class="pill pill-hp clickable" data-entity="${e.hp_consumed_co}" id="hp-pill">🔥 Pompa ciepła: —</span>
-            <span class="pill pill-alert hidden" id="v-pill">⚠ Napięcie ≥ 250V</span>
+        <canvas id="sky-canvas"></canvas>
+        <div class="glare"></div>
+
+        <div class="inner">
+          ${this._config.show_header !== false ? `
+          <div class="top-row">
+            <div class="brand">
+              <div class="brand-ico">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+                  <circle cx="12" cy="12" r="4.5" fill="#facc15"/>
+                  <path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1" stroke="#fde047" stroke-width="2" stroke-linecap="round"/>
+                </svg>
+              </div>
+              <div>
+                <h2>${this._config.title}</h2>
+                <div class="brand-sub">
+                  <span class="wx-chip" id="wx-chip">☀️ SolaX Live</span>
+                  <span id="sub-meta">10.0 kWp · 50.0 Hz</span>
+                </div>
+              </div>
+            </div>
+            <div class="controls">
+              <div class="v-switch" role="tablist" aria-label="Wybór wizualizacji PV">
+                <button class="v-btn ${v === "cinema" ? "active" : ""}" data-v="cinema">🎬 Cinema</button>
+                <button class="v-btn ${v === "cockpit" ? "active" : ""}" data-v="cockpit">🛸 Cockpit</button>
+                <button class="v-btn ${v === "house" ? "active" : ""}" data-v="house">🏠 Dom 2.5D</button>
+              </div>
+              ${this._config.popup_hash ? `<button class="btn-diag" id="btn-diag">⚙ Diagnostyka</button>` : ""}
+            </div>
+          </div>` : ""}
+
+          <div class="island-row">
+            <div class="dynamic-island" id="dyn-island">
+              <span class="i-dot" id="i-dot" style="background:#facc15;box-shadow:0 0 10px #facc15"></span>
+              <span id="i-text">Ładowanie telemetrii SolaX...</span>
+              <span class="i-tag" id="i-tag" style="color:#fde047">LIVE</span>
+            </div>
+            <span class="v-alert hidden" id="v-alert">⚠ Napięcie ≥ 250V</span>
           </div>
-          ${this._config.popup_hash ? `<button class="btn-ctrl" id="btn-diag">⚙ Diagnostyka / Live</button>` : ""}
-        </div>` : ""}
 
-        <div class="svg-wrap">
-          <svg viewBox="0 0 1060 510">
-            <defs>
-              <filter id="glow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
-              <filter id="glowWide" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="14"/></filter>
-              <linearGradient id="glassCard" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#1e293b" stop-opacity="0.72"/><stop offset="100%" stop-color="#0b1120" stop-opacity="0.90"/></linearGradient>
-              <linearGradient id="glassBorder" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="100%" stop-color="#ffffff" stop-opacity="0.04"/></linearGradient>
-              <linearGradient id="solaxChassis" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#f8fafc"/><stop offset="55%" stop-color="#cbd5e1"/><stop offset="100%" stop-color="#64748b"/></linearGradient>
-              <linearGradient id="solaxVisor" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#1e293b"/><stop offset="100%" stop-color="#020617"/></linearGradient>
-              <linearGradient id="tp30Body" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#e2e8f0"/><stop offset="70%" stop-color="#94a3b8"/><stop offset="100%" stop-color="#475569"/></linearGradient>
-              <linearGradient id="pvCell" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#1e3a8a"/><stop offset="45%" stop-color="#0f172a"/><stop offset="100%" stop-color="#1d4ed8"/></linearGradient>
-              <linearGradient id="houseWall" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#e2e8f0"/><stop offset="100%" stop-color="#64748b"/></linearGradient>
-              <linearGradient id="houseSide" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#475569"/><stop offset="100%" stop-color="#1e293b"/></linearGradient>
-              <linearGradient id="houseRoof" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#334155"/><stop offset="100%" stop-color="#0f172a"/></linearGradient>
-              <linearGradient id="winGlow" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#fef08a"/><stop offset="100%" stop-color="#f59e0b"/></linearGradient>
+          <!-- ═══ WARIANT A: SOLAR CINEMA 2.5D ═══ -->
+          <div class="v-pane ${v === "cinema" ? "active" : ""}" data-pane="cinema">
+            <div class="stage-glass">
+              <svg class="svg-full" viewBox="0 0 1020 300" style="min-width:620px">
+                <defs>
+                  <filter id="gA" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+                  <linearGradient id="pvG" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#1e3a8a"/><stop offset="100%" stop-color="#0f172a"/></linearGradient>
+                  <linearGradient id="batG" x1="0" y1="1" x2="0" y2="0"><stop offset="0%" stop-color="#16a34a"/><stop offset="100%" stop-color="#4ade80"/></linearGradient>
+                </defs>
+                <path d="M 195 82 C 325 82, 365 148, 455 148" fill="none" stroke="rgba(148,163,184,0.18)" stroke-width="5"/>
+                <path class="anim-flow flow-off" id="a-beam-pv" d="M 195 82 C 325 82, 365 148, 455 148" fill="none" stroke="#facc15" stroke-width="4.5" filter="url(#gA)"/>
 
-              <linearGradient id="gPv" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#fef08a"/><stop offset="50%" stop-color="#facc15"/><stop offset="100%" stop-color="#f59e0b"/></linearGradient>
-              <linearGradient id="gHome" x1="1" y1="0" x2="0" y2="0"><stop offset="0%" stop-color="#e2e8f0"/><stop offset="100%" stop-color="#38bdf8"/></linearGradient>
-              <linearGradient id="gBatChg" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#86efac"/><stop offset="100%" stop-color="#22c55e"/></linearGradient>
-              <linearGradient id="gBatDis" x1="0" y1="1" x2="0" y2="0"><stop offset="0%" stop-color="#22d3ee"/><stop offset="100%" stop-color="#38bdf8"/></linearGradient>
-              <linearGradient id="gGridExp" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#4ade80"/><stop offset="100%" stop-color="#10b981"/></linearGradient>
-              <linearGradient id="gGridImp" x1="1" y1="0" x2="0" y2="0"><stop offset="0%" stop-color="#60a5fa"/><stop offset="100%" stop-color="#ef4444"/></linearGradient>
-              <linearGradient id="batBarGrad" x1="0" y1="1" x2="0" y2="0"><stop offset="0%" stop-color="#16a34a"/><stop offset="100%" stop-color="#4ade80"/></linearGradient>
+                <path d="M 195 224 C 325 224, 365 166, 455 166" fill="none" stroke="rgba(148,163,184,0.18)" stroke-width="5"/>
+                <path class="anim-flow-rev flow-off" id="a-beam-bc" d="M 195 224 C 325 224, 365 166, 455 166" fill="none" stroke="#22c55e" stroke-width="4" filter="url(#gA)"/>
+                <path class="anim-flow flow-off" id="a-beam-bd" d="M 195 224 C 325 224, 365 166, 455 166" fill="none" stroke="#38bdf8" stroke-width="4" filter="url(#gA)"/>
 
-              <clipPath id="pvSheenClip"><polygon points="10,16 74,6 84,56 16,66"/></clipPath>
-              <clipPath id="invSheenClip"><rect x="14" y="6" width="144" height="176" rx="18"/></clipPath>
-              <clipPath id="batBarClip"><rect x="33" y="24" width="12" height="54" rx="4"/></clipPath>
-            </defs>
+                <path d="M 565 148 C 655 148, 695 82, 825 82" fill="none" stroke="rgba(148,163,184,0.18)" stroke-width="5"/>
+                <path class="anim-flow flow-off" id="a-beam-hm" d="M 565 148 C 655 148, 695 82, 825 82" fill="none" stroke="#38bdf8" stroke-width="4" filter="url(#gA)"/>
 
-            <!-- BIDIRECTIONAL AURORA CONDUITS -->
-            <path d="M 530 112 L 530 152" class="conduit-outer" stroke-width="16"/>
-            <path id="f-pv-bed" d="M 530 112 L 530 152" class="aurora-bed flow-off" stroke="url(#gPv)" stroke-width="13" opacity="0.34" filter="url(#glow)"/>
-            <path id="f-pv-r1" d="M 530 112 L 530 152" class="aurora-r1 flow-off" stroke="url(#gPv)" stroke-width="7" filter="url(#glow)" style="--dur:1.2s"/>
-            <path id="f-pv-c1" d="M 530 112 L 530 152" class="aurora-core flow-off" stroke-width="2.2" style="--dur:1.2s"/>
+                <path d="M 565 166 C 655 166, 695 224, 825 224" fill="none" stroke="rgba(148,163,184,0.18)" stroke-width="5"/>
+                <path class="anim-flow flow-off" id="a-beam-ge" d="M 565 166 C 655 166, 695 224, 825 224" fill="none" stroke="#14b8a6" stroke-width="4" filter="url(#gA)"/>
+                <path class="anim-flow-rev flow-off" id="a-beam-gi" d="M 565 166 C 655 166, 695 224, 825 224" fill="none" stroke="#f97316" stroke-width="4" filter="url(#gA)"/>
 
-            <path d="M 412 254 L 278 254" class="conduit-outer" stroke-width="16"/>
-            <path d="M 412 247 L 278 247" class="conduit-spec"/>
-            <path id="f-hm-bed" d="M 412 254 L 278 254" class="aurora-bed flow-off" stroke="url(#gHome)" stroke-width="12" opacity="0.28" filter="url(#glow)"/>
-            <path id="f-hm-r1" d="M 412 254 L 278 254" class="aurora-r1 flow-off" stroke="url(#gHome)" stroke-width="6.5" filter="url(#glow)" style="--dur:1.5s"/>
-            <path id="f-hm-c1" d="M 412 254 L 278 254" class="aurora-core flow-off" stroke-width="2" style="--dur:1.5s"/>
-
-            <path d="M 648 254 L 782 254" class="conduit-outer" stroke-width="16"/>
-            <path d="M 648 247 L 782 247" class="conduit-spec"/>
-            <path id="f-ge-bed" d="M 648 254 L 782 254" class="aurora-bed flow-off" stroke="url(#gGridExp)" stroke-width="12" opacity="0.3" filter="url(#glow)"/>
-            <path id="f-ge-r1" d="M 648 254 L 782 254" class="aurora-r1 flow-off" stroke="url(#gGridExp)" stroke-width="6.5" filter="url(#glow)" style="--dur:1.3s"/>
-            <path id="f-ge-c1" d="M 648 254 L 782 254" class="aurora-core flow-off" stroke-width="2" style="--dur:1.3s"/>
-
-            <path id="f-gi-bed" d="M 648 254 L 782 254" class="aurora-bed flow-off" stroke="url(#gGridImp)" stroke-width="12" opacity="0.32" filter="url(#glow)"/>
-            <path id="f-gi-r1" d="M 648 254 L 782 254" class="aurora-r1-rev flow-off" stroke="url(#gGridImp)" stroke-width="6.5" filter="url(#glow)" style="--dur:1.3s"/>
-            <path id="f-gi-c1" d="M 648 254 L 782 254" class="aurora-core-rev flow-off" stroke-width="2" style="--dur:1.3s"/>
-
-            <path d="M 530 356 L 530 392" class="conduit-outer" stroke-width="16"/>
-            <path id="f-bc-bed" d="M 530 356 L 530 392" class="aurora-bed flow-off" stroke="url(#gBatChg)" stroke-width="13" opacity="0.32" filter="url(#glow)"/>
-            <path id="f-bc-r1" d="M 530 356 L 530 392" class="aurora-r1 flow-off" stroke="url(#gBatChg)" stroke-width="7" filter="url(#glow)" style="--dur:1.3s"/>
-            <path id="f-bc-c1" d="M 530 356 L 530 392" class="aurora-core flow-off" stroke-width="2.2" style="--dur:1.3s"/>
-
-            <path id="f-bd-bed" d="M 530 356 L 530 392" class="aurora-bed flow-off" stroke="url(#gBatDis)" stroke-width="13" opacity="0.34" filter="url(#glow)"/>
-            <path id="f-bd-r1" d="M 530 356 L 530 392" class="aurora-r1-rev flow-off" stroke="url(#gBatDis)" stroke-width="7" filter="url(#glow)" style="--dur:1.3s"/>
-            <path id="f-bd-c1" d="M 530 356 L 530 392" class="aurora-core-rev flow-off" stroke-width="2.2" style="--dur:1.3s"/>
-
-            <!-- 1. TOP NODE: 2.5D MONOCRYSTALLINE SOLAR ARRAY -->
-            <g class="clickable" data-entity="${e.pv_total}" transform="translate(300, 6)">
-              <rect class="card-bg" width="460" height="106" rx="26" fill="url(#glassCard)" stroke="url(#glassBorder)" stroke-width="1.5"/>
-              <g transform="translate(14, 14)">
-                <circle id="pv-sun" cx="76" cy="14" r="22" fill="#facc15" fill-opacity="0.22" filter="url(#glow)" class="breath"/>
-                <circle cx="76" cy="14" r="8" fill="#fef08a" filter="url(#glow)"/>
-                <path d="M22 66 L16 74 M72 58 L76 68" stroke="#475569" stroke-width="3" stroke-linecap="round"/>
-                <polygon points="8,14 76,4 87,58 14,68" fill="#94a3b8" stroke="#e2e8f0" stroke-width="1"/>
-                <polygon points="11,17 73,8 83,55 17,64" fill="url(#pvCell)"/>
-                <g stroke="#60a5fa" stroke-opacity="0.55" stroke-width="1">
-                  <line x1="27" y1="15" x2="34" y2="62"/><line x1="43" y1="12" x2="50" y2="60"/><line x1="59" y1="10" x2="67" y2="57"/>
-                  <line x1="13" y1="33" x2="77" y2="24"/><line x1="15" y1="49" x2="80" y2="40"/>
+                <!-- PV Node -->
+                <g transform="translate(20, 22)" class="clickable" data-entity="${e.pv_total}">
+                  <rect width="175" height="114" rx="16" fill="rgba(9,15,30,0.72)" stroke="rgba(250,204,21,0.36)"/>
+                  <polygon points="20,42 74,20 132,32 78,54" fill="url(#pvG)" stroke="#60a5fa" stroke-width="1.2"/>
+                  <line x1="46" y1="31" x2="104" y2="43" stroke="rgba(147,197,253,0.45)"/>
+                  <line x1="50" y1="48" x2="104" y2="26" stroke="rgba(147,197,253,0.45)"/>
+                  <text x="16" y="75" font-size="11" font-weight="700" fill="#94a3b8">PRODUKCJA PV</text>
+                  <text x="16" y="98" font-size="19" font-weight="800" fill="#f8fafc" class="m-pv">—</text>
+                  <text x="160" y="98" text-anchor="end" font-size="11.5" font-weight="700" fill="#fde047" class="m-pv-pct">—</text>
                 </g>
-                <g clip-path="url(#pvSheenClip)"><rect x="0" y="0" width="24" height="80" fill="#ffffff" fill-opacity="0.26" class="shimmer"/></g>
-              </g>
-              <text x="114" y="34" class="t-title">Panele PV (DC)</text>
-              <text id="v-pv" x="114" y="61" class="t-big" style="fill:#fde047">— W</text>
-              <text id="v-pv-sub" x="114" y="83" class="t-sub">Dziś: — kWh</text>
-              <line x1="296" y1="18" x2="296" y2="88" stroke="rgba(255,255,255,0.1)"/>
-              <text x="312" y="32" class="t-sub">String 1</text><text id="v-s1" x="442" y="32" text-anchor="end" class="t-val" style="fill:#fde047">—</text>
-              <rect x="312" y="40" width="130" height="6" rx="3" fill="rgba(255,255,255,0.08)"/>
-              <rect id="bar-s1" x="312" y="40" width="0" height="6" rx="3" fill="#facc15"/>
-              <text x="312" y="70" class="t-sub">String 2</text><text id="v-s2" x="442" y="70" text-anchor="end" class="t-val" style="fill:#fb923c">—</text>
-              <rect x="312" y="78" width="130" height="6" rx="3" fill="rgba(255,255,255,0.08)"/>
-              <rect id="bar-s2" x="312" y="78" width="0" height="6" rx="3" fill="#fb923c"/>
-            </g>
 
-            <!-- 2. CENTER HERO: 2.5D SOLAX X3 HYBRID G4 INVERTER -->
-            <g class="clickable" data-entity="${e.inv_status}" transform="translate(412, 152)">
-              <ellipse id="center-aura" cx="118" cy="102" rx="138" ry="110" fill="#facc15" fill-opacity="0.16" filter="url(#glowWide)" class="breath"/>
-              <rect class="card-bg" width="236" height="204" rx="28" fill="url(#glassCard)" stroke="url(#glassBorder)" stroke-width="1.6"/>
-              <g transform="translate(32, 10)">
-                <rect x="6" y="22" width="10" height="142" rx="3" fill="#334155"/>
-                <rect x="156" y="22" width="10" height="142" rx="3" fill="#1e293b"/>
-                <rect x="34" y="178" width="10" height="8" rx="2" fill="#475569"/>
-                <rect x="52" y="178" width="10" height="8" rx="2" fill="#475569"/>
-                <rect x="110" y="178" width="12" height="8" rx="2" fill="#334155"/>
-                <rect x="128" y="178" width="10" height="8" rx="2" fill="#334155"/>
-                <rect x="14" y="6" width="144" height="174" rx="18" fill="url(#solaxChassis)" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1.2"/>
-                <path d="M 24 20 Q 86 12 148 20 L 148 144 Q 86 154 24 144 Z" fill="url(#solaxVisor)" stroke="#475569" stroke-width="1"/>
-                <g clip-path="url(#invSheenClip)"><rect x="0" y="0" width="34" height="180" fill="#ffffff" fill-opacity="0.22" class="shimmer"/></g>
-                <text x="86" y="37" text-anchor="middle" font-size="11" font-weight="800" fill="#e2e8f0" letter-spacing="1.5">SOLAX X3</text>
-                <rect id="inv-led" x="48" y="44" width="76" height="4" rx="2" fill="#facc15" filter="url(#glow)" class="led-pulse"/>
-                <g transform="translate(86, 98)">
-                  <circle cx="0" cy="0" r="34" fill="#020617" stroke="rgba(255,255,255,0.1)" stroke-width="4"/>
-                  <circle id="inv-ring" cx="0" cy="0" r="34" fill="none" stroke="#facc15" stroke-width="4" stroke-dasharray="0 214" stroke-linecap="round" transform="rotate(-90)" filter="url(#glow)"/>
-                  <text id="v-eff" x="0" y="-1" text-anchor="middle" font-size="15" font-weight="800" fill="#ffffff">—%</text>
-                  <text id="v-inv-t" x="0" y="15" text-anchor="middle" font-size="10" fill="#94a3b8">— °C</text>
+                <!-- Battery TP30 Node -->
+                <g transform="translate(20, 166)" class="clickable" data-entity="${e.bat_soc}">
+                  <rect width="175" height="114" rx="16" fill="rgba(9,15,30,0.72)" stroke="rgba(34,197,94,0.36)"/>
+                  <rect x="16" y="18" width="34" height="58" rx="7" fill="#0f172a" stroke="#334155" stroke-width="1.4"/>
+                  <rect id="a-bat-liq" x="20" y="28" width="26" height="44" rx="4" fill="url(#batG)"/>
+                  <line x1="18" y1="38" x2="48" y2="38" stroke="#050811" stroke-width="2"/>
+                  <line x1="18" y1="56" x2="48" y2="56" stroke="#050811" stroke-width="2"/>
+                  <text x="60" y="32" font-size="10.5" font-weight="700" fill="#94a3b8">MAGAZYN TP30</text>
+                  <text x="60" y="56" font-size="19" font-weight="800" fill="#f8fafc" class="m-soc">—</text>
+                  <text x="60" y="74" font-size="12" font-weight="700" fill="#4ade80" class="m-bat">—</text>
+                  <text x="16" y="100" font-size="10.5" fill="#cbd5e1" class="m-bat-sub">—</text>
                 </g>
-                <text id="v-inv-st" x="86" y="168" text-anchor="middle" font-size="10" font-weight="700" fill="#1e293b">HYBRID G4</text>
-              </g>
-            </g>
 
-            <!-- 3. LEFT NODE: 2.5D SMART HOME + 3 PHASES + HEAT PUMP CONSUMPTION -->
-            <g class="clickable" data-entity="${e.ac_power}" transform="translate(16, 142)">
-              <rect class="card-bg" width="262" height="224" rx="26" fill="url(#glassCard)" stroke="url(#glassBorder)" stroke-width="1.5"/>
-              <g transform="translate(14, 16)">
-                <ellipse cx="42" cy="70" rx="38" ry="7" fill="#020617" fill-opacity="0.65"/>
-                <polygon points="56,34 80,26 80,68 56,72" fill="url(#houseSide)"/>
-                <polygon points="12,34 56,34 56,72 12,72" fill="url(#houseWall)"/>
-                <polygon points="4,36 34,12 64,36" fill="url(#houseRoof)" stroke="#64748b" stroke-width="1.2"/>
-                <polygon points="34,12 60,6 86,27 64,36" fill="#1e293b" stroke="#475569" stroke-width="1"/>
-                <rect id="win-1" x="18" y="42" width="14" height="14" rx="2" fill="url(#winGlow)" filter="url(#glow)"/>
-                <rect x="38" y="42" width="12" height="26" rx="2" fill="#38bdf8" fill-opacity="0.85" filter="url(#glow)"/>
-                <polygon points="62,42 74,38 74,56 62,59" fill="url(#winGlow)" fill-opacity="0.75"/>
-              </g>
-              <text x="108" y="40" class="t-title">Dom (Odbiory AC)</text>
-              <text id="v-hm" x="108" y="66" class="t-big">— W</text>
-              <text id="v-hm-hp-st" x="108" y="86" class="t-sub">PC: —</text>
-              <line x1="20" y1="108" x2="242" y2="108" stroke="rgba(255,255,255,0.08)"/>
-              <text x="20" y="132" class="t-sub">Faza L1</text><text id="v-l1" x="242" y="132" text-anchor="end" class="t-val" style="fill:#fbbf24">—</text>
-              <text x="20" y="154" class="t-sub">Faza L2</text><text id="v-l2" x="242" y="154" text-anchor="end" class="t-val" style="fill:#38bdf8">—</text>
-              <text x="20" y="176" class="t-sub">Faza L3</text><text id="v-l3" x="242" y="176" text-anchor="end" class="t-val" style="fill:#a855f7">—</text>
-              <line x1="20" y1="190" x2="242" y2="190" stroke="rgba(255,255,255,0.08)"/>
-              <text x="20" y="210" class="t-val" style="fill:#fdba74">🔥 Pompa ciepła dziś</text>
-              <text id="v-hp-kwh" x="242" y="210" text-anchor="end" class="t-val" style="fill:#fdba74">— kWh</text>
-            </g>
-
-            <!-- 4. RIGHT NODE: STEEL LATTICE HV PYLON + 3-PHASE VOLTAGE -->
-            <g class="clickable" data-entity="${e.grid_power}" transform="translate(782, 142)">
-              <rect class="card-bg" width="262" height="224" rx="26" fill="url(#glassCard)" stroke="url(#glassBorder)" stroke-width="1.5"/>
-              <g transform="translate(14, 14)">
-                <circle id="grid-aura" cx="40" cy="40" r="30" fill="#22c55e" fill-opacity="0.16" filter="url(#glow)" class="breath"/>
-                <path d="M 4 28 Q 10 34 16 28 M 64 28 Q 70 34 76 28 M 0 46 Q 8 53 14 46 M 66 46 Q 72 53 80 46" stroke="#64748b" stroke-width="1.2" fill="none"/>
-                <g id="grid-ico" stroke="#4ade80" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M 40 6 L 22 76 M 40 6 L 58 76 M 16 26 H 64 M 26 20 L 16 26 M 54 20 L 64 26 M 12 44 H 68 M 24 37 L 12 44 M 56 37 L 68 44"/>
-                  <path d="M 33 26 L 49 44 M 47 26 L 31 44 M 30 44 L 53 62 M 50 44 L 27 62 M 26 62 L 57 76 M 54 62 L 23 76" stroke-width="1.3" opacity="0.85"/>
-                  <line x1="16" y1="26" x2="16" y2="32" stroke="#e2e8f0" stroke-width="2.4"/><line x1="64" y1="26" x2="64" y2="32" stroke="#e2e8f0" stroke-width="2.4"/>
-                  <line x1="12" y1="44" x2="12" y2="50" stroke="#e2e8f0" stroke-width="2.4"/><line x1="68" y1="44" x2="68" y2="50" stroke="#e2e8f0" stroke-width="2.4"/>
+                <!-- Center Inverter -->
+                <g transform="translate(454, 78)" class="clickable" data-entity="${e.inv_status}">
+                  <circle id="a-inv-halo" cx="56" cy="78" r="64" fill="rgba(250,204,21,0.12)" filter="url(#gA)"/>
+                  <rect x="8" y="10" width="96" height="134" rx="18" fill="rgba(18,27,48,0.9)" stroke="rgba(148,163,184,0.42)" stroke-width="1.5"/>
+                  <text x="56" y="34" text-anchor="middle" font-size="11" font-weight="800" fill="#e2e8f0" letter-spacing="0.1em">SOLAX X3</text>
+                  <circle cx="56" cy="78" r="24" fill="#050811" stroke="#facc15" stroke-width="3.5" stroke-dasharray="95 35" filter="url(#gA)" id="a-inv-ring"/>
+                  <text x="56" y="82" text-anchor="middle" font-size="12" font-weight="800" fill="#fff" class="m-eff">—</text>
+                  <rect x="20" y="114" width="72" height="18" rx="6" fill="#050811" stroke="rgba(56,189,248,0.35)"/>
+                  <text x="56" y="127" text-anchor="middle" font-size="10.5" font-weight="700" fill="#7dd3fc" class="m-inv-t">—</text>
                 </g>
-              </g>
-              <text x="104" y="40" class="t-title">Sieć Energetyczna</text>
-              <text id="v-grid" x="104" y="66" class="t-big">— W</text>
-              <text id="v-grid-st" x="104" y="86" class="t-sub">—</text>
-              <line x1="20" y1="108" x2="242" y2="108" stroke="rgba(255,255,255,0.08)"/>
-              <text x="20" y="134" class="t-sub">Napięcia L1 / L2 / L3</text>
-              <text id="v-volts" x="20" y="158" class="t-val" style="fill:#7dd3fc">—</text>
-              <text x="20" y="186" class="t-sub">Limit zabezpieczenia</text><text x="242" y="186" text-anchor="end" class="t-sub">253.0 V</text>
-              <text x="20" y="210" class="t-sub">Dziś Imp / Eksp</text><text id="v-grid-day" x="242" y="210" text-anchor="end" class="t-val">—</text>
-            </g>
 
-            <!-- 5. BOTTOM NODE: 2.5D SOLAX TRIPLE POWER T30 STACKED BATTERY -->
-            <g class="clickable" data-entity="${e.bat_soc}" transform="translate(300, 392)">
-              <rect class="card-bg" width="460" height="106" rx="26" fill="url(#glassCard)" stroke="url(#glassBorder)" stroke-width="1.5"/>
-              <g transform="translate(18, 12)">
-                <polygon points="68,8 80,14 80,82 68,86" fill="#1e293b" stroke="#475569" stroke-width="0.8"/>
-                <rect x="10" y="6" width="58" height="18" rx="4" fill="#334155" stroke="#94a3b8" stroke-width="1"/>
-                <circle cx="22" cy="15" r="2.5" fill="#4ade80" filter="url(#glow)" class="led-pulse"/>
-                <rect x="10" y="26" width="58" height="18" rx="3" fill="url(#tp30Body)"/>
-                <rect x="10" y="46" width="58" height="18" rx="3" fill="url(#tp30Body)"/>
-                <rect x="10" y="66" width="58" height="18" rx="3" fill="url(#tp30Body)"/>
-                <rect x="31" y="22" width="16" height="58" rx="5" fill="#020617" stroke="#475569" stroke-width="1"/>
-                <g clip-path="url(#batBarClip)">
-                  <rect id="bat-fill" x="33" y="68" width="12" height="10" fill="url(#batBarGrad)" filter="url(#glow)"/>
-                  <path d="M25 34 Q33 30 41 34 T57 34 L57 46 L25 46 Z" fill="#ffffff" fill-opacity="0.24" class="wave-anim"/>
+                <!-- Home + LWZ Node -->
+                <g transform="translate(825, 22)" class="clickable" data-entity="${e.ac_power}">
+                  <rect width="175" height="114" rx="16" fill="rgba(9,15,30,0.72)" stroke="rgba(56,189,248,0.36)"/>
+                  <polygon points="36,16 58,34 58,58 14,58 14,34" fill="#1e293b" stroke="#38bdf8" stroke-width="1.3"/>
+                  <polygon points="10,35 36,13 62,35" fill="none" stroke="#38bdf8" stroke-width="2.4"/>
+                  <rect x="24" y="39" width="10" height="10" rx="1.5" fill="#fde047"/>
+                  <text x="70" y="32" font-size="10.5" font-weight="700" fill="#94a3b8">DOM + LWZ</text>
+                  <text x="70" y="56" font-size="19" font-weight="800" fill="#f8fafc" class="m-hm">—</text>
+                  <text x="70" y="74" font-size="11.5" font-weight="700" fill="#fb923c" class="m-lwz">—</text>
+                  <text x="16" y="100" font-size="10.5" fill="#cbd5e1" class="m-hm-sub">—</text>
                 </g>
-              </g>
-              <text x="114" y="34" class="t-title">Magazyn SolaX Triple Power T30</text>
-              <text id="v-soc" x="114" y="62" class="t-big" style="fill:#4ade80">—%</text>
-              <text id="v-bat-sub" x="114" y="84" class="t-sub">Zapas: —</text>
-              <line x1="306" y1="18" x2="306" y2="88" stroke="rgba(255,255,255,0.1)"/>
-              <text x="324" y="38" class="t-sub">Moc baterii</text>
-              <text id="v-bat-w" x="324" y="66" class="t-big">— W</text>
-              <text id="v-bat-st" x="324" y="84" class="t-sub">Czuwanie</text>
-            </g>
-          </svg>
+
+                <!-- Grid Node -->
+                <g transform="translate(825, 166)" class="clickable" data-entity="${e.grid_power}">
+                  <rect width="175" height="114" rx="16" fill="rgba(9,15,30,0.72)" stroke="rgba(20,184,166,0.36)"/>
+                  <g transform="translate(16, 18)" stroke="#14b8a6" stroke-width="1.7" fill="none" id="a-pylon">
+                    <path d="M20,2 L8,54 M20,2 L32,54 M5,18 L35,18 M9,34 L31,34 M12,46 L28,46"/>
+                  </g>
+                  <text x="60" y="32" font-size="10.5" font-weight="700" fill="#94a3b8" class="m-grid-lbl">SIEĆ</text>
+                  <text x="60" y="56" font-size="19" font-weight="800" fill="#5eead4" class="m-grid">—</text>
+                  <text x="60" y="74" font-size="11.5" fill="#cbd5e1" class="m-volts-sm">—</text>
+                  <text x="16" y="100" font-size="10.5" fill="#cbd5e1" class="m-grid-day">—</text>
+                </g>
+              </svg>
+            </div>
+
+            <div class="grid-3">
+              <div class="glass">
+                <div class="box-head"><span>3 Fazy L1 / L2 / L3</span><span class="tag-sm m-ph-badge">Symetria OK</span></div>
+                <div class="m-phases-box"></div>
+              </div>
+              <div class="glass clickable" data-entity="${e.hp_consumed_co}">
+                <div class="box-head"><span>Pompa Ciepła LWZ</span><span class="tag-sm" style="color:#fdba74;border-color:rgba(249,115,22,0.35);background:rgba(249,115,22,0.14)">Stiebel</span></div>
+                <div style="font-size:19px;font-weight:800;color:#fb923c"><span class="m-hp-kwh">—</span> <span style="font-size:11.5px;color:#94a3b8;font-weight:600">dziś (CO + CWU)</span></div>
+                <div style="font-size:11.5px;color:#cbd5e1;margin-top:6px" class="m-hp-status">—</div>
+              </div>
+              <div class="glass clickable" data-entity="${e.daily_yield}">
+                <div class="box-head"><span>Autarkia & Bilans</span><span class="tag-sm" style="color:#86efac;border-color:rgba(34,197,94,0.35);background:rgba(34,197,94,0.14)">Dziś</span></div>
+                <div style="font-size:19px;font-weight:800;color:#4ade80"><span class="m-aut">—</span> <span style="font-size:11.5px;color:#94a3b8;font-weight:600">autarkii</span></div>
+                <div style="font-size:11.5px;color:#cbd5e1;margin-top:6px">PV: <b style="color:#fde047" class="m-daily-pv">—</b> · Rok: <b style="color:#5eead4" class="m-year-pln">—</b></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- ═══ WARIANT B: COMMAND COCKPIT (ORBITAL + BENTO) ═══ -->
+          <div class="v-pane ${v === "cockpit" ? "active" : ""}" data-pane="cockpit">
+            <div class="grid-2-cp">
+              <div class="stage-glass" style="display:flex;align-items:center;justify-content:center">
+                <svg class="svg-full" viewBox="0 0 540 356">
+                  <defs>
+                    <filter id="gB" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="4.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+                  </defs>
+                  <circle cx="270" cy="178" r="126" fill="none" stroke="rgba(148,163,184,0.15)" stroke-width="1.5" stroke-dasharray="4 6"/>
+                  <line id="b-beam-pv" x1="270" y1="178" x2="270" y2="54" stroke="#facc15" stroke-width="4" class="anim-flow-rev flow-off" filter="url(#gB)"/>
+                  <line id="b-beam-bat" x1="270" y1="178" x2="112" y2="222" stroke="#22c55e" stroke-width="3.5" class="anim-flow flow-off" filter="url(#gB)"/>
+                  <line id="b-beam-hm" x1="270" y1="178" x2="428" y2="222" stroke="#38bdf8" stroke-width="3.5" class="anim-flow flow-off" filter="url(#gB)"/>
+                  <line id="b-beam-gr" x1="270" y1="178" x2="270" y2="302" stroke="#14b8a6" stroke-width="3.5" class="anim-flow flow-off" filter="url(#gB)"/>
+
+                  <g class="clickable" data-entity="${e.inv_status}">
+                    <circle cx="270" cy="178" r="62" fill="rgba(7,12,24,0.9)" stroke="rgba(250,204,21,0.35)" stroke-width="2"/>
+                    <circle id="b-inv-ring" cx="270" cy="178" r="52" fill="none" stroke="#facc15" stroke-width="5" stroke-dasharray="240 90" stroke-linecap="round" filter="url(#gB)"/>
+                    <text x="270" y="164" text-anchor="middle" font-size="10.5" font-weight="700" fill="#94a3b8">SOLAX X3</text>
+                    <text x="270" y="188" text-anchor="middle" font-size="20" font-weight="800" fill="#fff" class="m-pv">—</text>
+                    <text x="270" y="206" text-anchor="middle" font-size="10.5" font-weight="700" fill="#86efac">Autarkia <tspan class="m-aut">—</tspan></text>
+                  </g>
+
+                  <g transform="translate(175, 8)" class="clickable" data-entity="${e.pv_total}">
+                    <rect width="190" height="50" rx="25" fill="rgba(12,18,34,0.88)" stroke="rgba(250,204,21,0.5)"/>
+                    <text x="95" y="21" text-anchor="middle" font-size="10.5" font-weight="700" fill="#fde047">☀ PANELE PV (MPPT 1+2)</text>
+                    <text x="95" y="39" text-anchor="middle" font-size="12.5" font-weight="800" fill="#fff" class="m-mppt">—</text>
+                  </g>
+                  <g transform="translate(10, 192)" class="clickable" data-entity="${e.bat_soc}">
+                    <rect width="148" height="62" rx="18" fill="rgba(12,18,34,0.88)" stroke="rgba(34,197,94,0.5)"/>
+                    <text x="74" y="21" text-anchor="middle" font-size="10.5" font-weight="700" fill="#4ade80">🔋 MAGAZYN TP30</text>
+                    <text x="74" y="40" text-anchor="middle" font-size="15" font-weight="800" fill="#fff"><tspan class="m-soc">—</tspan> · <tspan class="m-bat">—</tspan></text>
+                    <text x="74" y="54" text-anchor="middle" font-size="10" fill="#94a3b8" class="m-bat-rem">—</text>
+                  </g>
+                  <g transform="translate(382, 192)" class="clickable" data-entity="${e.ac_power}">
+                    <rect width="148" height="62" rx="18" fill="rgba(12,18,34,0.88)" stroke="rgba(56,189,248,0.5)"/>
+                    <text x="74" y="21" text-anchor="middle" font-size="10.5" font-weight="700" fill="#7dd3fc">⌂ DOM + LWZ</text>
+                    <text x="74" y="40" text-anchor="middle" font-size="15" font-weight="800" fill="#fff" class="m-hm">—</text>
+                    <text x="74" y="54" text-anchor="middle" font-size="10" fill="#fb923c" class="m-lwz">—</text>
+                  </g>
+                  <g transform="translate(175, 296)" class="clickable" data-entity="${e.grid_power}">
+                    <rect width="190" height="50" rx="25" fill="rgba(12,18,34,0.88)" stroke="rgba(20,184,166,0.5)"/>
+                    <text x="95" y="21" text-anchor="middle" font-size="10.5" font-weight="700" fill="#5eead4" class="m-grid-lbl">⚡ SIEĆ</text>
+                    <text x="95" y="39" text-anchor="middle" font-size="14" font-weight="800" fill="#fff" class="m-grid">—</text>
+                  </g>
+                </svg>
+              </div>
+              <div class="bento-col">
+                <div class="glass clickable" data-entity="${e.daily_yield}">
+                  <div class="box-head"><span>Uzysk PV & Miesiąc</span><span class="tag-sm m-pv-pct">—</span></div>
+                  <div style="display:flex;justify-content:space-between;align-items:baseline">
+                    <div style="font-size:21px;font-weight:800;color:#fde047" class="m-daily-pv">—</div>
+                    <div style="font-size:11.5px;color:#cbd5e1">Miesiąc: <b style="color:#fde047" class="m-month-pv">—</b></div>
+                  </div>
+                </div>
+                <div class="glass">
+                  <div class="box-head"><span>3 Fazy + Napięcie</span><span class="tag-sm m-ph-badge">OK</span></div>
+                  <div class="m-phases-box"></div>
+                </div>
+                <div class="glass clickable" data-entity="${e.hp_consumed_co}">
+                  <div class="box-head"><span>Stiebel LWZ & Bilans</span><span class="tag-sm" style="color:#86efac" class="m-year-pln">—</span></div>
+                  <div style="display:grid;grid-template-columns:1fr 1fr;gap:7px;font-size:12px">
+                    <div>Pompa dziś: <b style="color:#fb923c" class="m-hp-kwh">—</b></div>
+                    <div>Status: <b style="color:#e2e8f0" class="m-hp-short">—</b></div>
+                    <div>Bilans sieci: <b style="color:#5eead4" class="m-grid-day">—</b></div>
+                    <div>Rok: <b style="color:#4ade80" class="m-year-pln">—</b></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- ═══ WARIANT C: ARCHITEKTONICZNY DOM 2.5D + WSTĘGI ═══ -->
+          <div class="v-pane ${v === "house" ? "active" : ""}" data-pane="house">
+            <div class="stage-glass" style="background:rgba(5,9,20,0.28)">
+              <svg class="svg-full" viewBox="0 0 1020 315" style="min-width:620px">
+                <defs>
+                  <filter id="gC" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+                  <linearGradient id="groundG" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="rgba(15,23,42,0.72)"/><stop offset="100%" stop-color="rgba(4,7,15,0.96)"/></linearGradient>
+                </defs>
+                <path d="M 0 258 Q 240 244 510 254 T 1020 248 L 1020 315 L 0 315 Z" fill="url(#groundG)"/>
+                <path d="M 48 258 L 62 210 L 76 258 Z M 78 258 L 89 224 L 100 258 Z M 930 252 L 946 202 L 962 252 Z" fill="rgba(15,23,42,0.85)"/>
+
+                <g transform="translate(220, 70)">
+                  <rect x="20" y="72" width="380" height="118" rx="6" fill="rgba(15,23,42,0.84)" stroke="rgba(148,163,184,0.36)" stroke-width="1.5"/>
+                  <polygon points="0,78 210,4 420,78" fill="#1e293b" stroke="#64748b" stroke-width="1.8"/>
+                  <polygon class="clickable" data-entity="${e.pv_total}" points="62,62 204,14 344,62" fill="#1e3a8a" stroke="#60a5fa" stroke-width="1.4" opacity="0.95"/>
+                  <line x1="112" y1="45" x2="294" y2="45" stroke="rgba(147,197,253,0.5)"/>
+                  <line x1="158" y1="29" x2="248" y2="29" stroke="rgba(147,197,253,0.5)"/>
+                  <line x1="204" y1="14" x2="204" y2="62" stroke="rgba(147,197,253,0.5)"/>
+
+                  <g class="clickable" data-entity="${e.bat_soc}">
+                    <rect x="34" y="88" width="142" height="90" rx="8" fill="rgba(7,11,22,0.78)" stroke="rgba(34,197,94,0.3)"/>
+                    <text x="44" y="104" font-size="10" font-weight="700" fill="#94a3b8">KOTŁOWNIA · SOLAX</text>
+                    <rect x="46" y="116" width="26" height="50" rx="4" fill="#0f172a" stroke="#4ade80"/>
+                    <rect id="c-bat-liq" x="49" y="124" width="20" height="39" rx="2" fill="#22c55e"/>
+                    <rect x="86" y="116" width="32" height="44" rx="6" fill="#1e293b" stroke="#facc15" stroke-width="1.5"/>
+                    <circle cx="102" cy="136" r="7" fill="none" stroke="#facc15" stroke-width="2.4"/>
+                    <text x="126" y="136" font-size="12" font-weight="800" fill="#4ade80" class="m-soc">—</text>
+                    <text x="126" y="153" font-size="10" fill="#cbd5e1" class="m-bat">—</text>
+                  </g>
+
+                  <g class="clickable" data-entity="${e.ac_power}">
+                    <rect x="190" y="88" width="196" height="90" rx="8" fill="rgba(7,11,22,0.78)" stroke="rgba(56,189,248,0.3)"/>
+                    <text x="202" y="104" font-size="10" font-weight="700" fill="#94a3b8">DOM + POMPA STIEBEL LWZ</text>
+                    <text x="202" y="133" font-size="19" font-weight="800" fill="#38bdf8" class="m-hm">—</text>
+                    <text x="202" y="152" font-size="11.5" font-weight="700" fill="#fb923c" class="m-lwz">—</text>
+                    <text x="202" y="168" font-size="10" fill="#86efac" class="m-hm-sub">—</text>
+                  </g>
+                </g>
+
+                <g transform="translate(805, 114)" class="clickable" data-entity="${e.grid_power}">
+                  <g stroke="#14b8a6" stroke-width="2.2" fill="none">
+                    <path d="M40,0 L16,136 M40,0 L64,136 M10,32 L70,32 M16,66 L64,66 M22,100 L58,100"/>
+                    <path d="M22,32 L58,66 M58,32 L22,66" stroke-width="1.3" opacity="0.7"/>
+                  </g>
+                  <rect x="-14" y="142" width="114" height="44" rx="12" fill="rgba(9,15,30,0.88)" stroke="rgba(20,184,166,0.45)"/>
+                  <text x="43" y="160" text-anchor="middle" font-size="10" font-weight="700" fill="#94a3b8" class="m-grid-lbl">SIEĆ</text>
+                  <text x="43" y="178" text-anchor="middle" font-size="13.5" font-weight="800" fill="#5eead4" class="m-grid">—</text>
+                </g>
+
+                <path id="c-beam-pv" class="anim-flow flow-off" d="M 424 114 C 380 116, 322 142, 322 186" fill="none" stroke="#facc15" stroke-width="4.5" filter="url(#gC)"/>
+                <path id="c-beam-hm" class="anim-flow flow-off" d="M 340 208 L 410 208" fill="none" stroke="#38bdf8" stroke-width="4" filter="url(#gC)"/>
+                <path id="c-beam-gr" class="anim-flow flow-off" d="M 620 198 C 700 198, 745 148, 825 148" fill="none" stroke="#14b8a6" stroke-width="4" filter="url(#gC)"/>
+
+                <g transform="translate(345, 14)" class="clickable" data-entity="${e.pv_total}">
+                  <rect width="164" height="42" rx="21" fill="rgba(9,15,30,0.84)" stroke="rgba(250,204,21,0.55)"/>
+                  <text x="82" y="17" text-anchor="middle" font-size="10" font-weight="700" fill="#fde047">PRODUKCJA DACHU PV</text>
+                  <text x="82" y="34" text-anchor="middle" font-size="14.5" font-weight="800" fill="#fff" class="m-pv">—</text>
+                </g>
+              </svg>
+            </div>
+
+            <div class="kpi-strip">
+              <div class="kpi-tile clickable" data-entity="${e.daily_yield}"><div class="k">PV Dziś</div><div class="v" style="color:#fde047" class="m-daily-pv"><span class="m-daily-pv">—</span></div><div class="s">Mies: <span class="m-month-pv">—</span></div></div>
+              <div class="kpi-tile clickable" data-entity="${e.bat_soc}"><div class="k">Magazyn TP30</div><div class="v" style="color:#4ade80"><span class="m-soc">—</span></div><div class="s" class="m-bat-rem"><span class="m-bat-rem">—</span></div></div>
+              <div class="kpi-tile clickable" data-entity="${e.hp_consumed_co}"><div class="k">Pompa Ciepła LWZ</div><div class="v" style="color:#fb923c"><span class="m-hp-kwh">—</span></div><div class="s"><span class="m-hp-short">—</span></div></div>
+              <div class="kpi-tile clickable" data-entity="${e.grid_power}"><div class="k">Bilans & 3 Fazy</div><div class="v" style="color:#5eead4"><span class="m-year-pln">—</span></div><div class="s"><span class="m-volts-sm">—</span></div></div>
+            </div>
+          </div>
+
+          <!-- Shared 24h Glowing Spline Footer -->
+          <div class="glass" style="padding:11px 14px">
+            <div class="box-head" style="margin-bottom:5px">
+              <span>24h Oś Energii · Produkcja PV vs Zużycie Domu</span>
+              <span style="font-size:11px;color:#cbd5e1;text-transform:none;letter-spacing:0">
+                <b style="color:#fde047">● PV</b> &nbsp; <b style="color:#38bdf8">● Dom</b>
+              </span>
+            </div>
+            <svg class="svg-full" id="solax-spline" viewBox="0 0 960 92" style="height:88px"></svg>
+          </div>
         </div>
       </ha-card>
     `;
 
+    // Bind variant switcher
+    this.shadowRoot.querySelectorAll(".v-btn").forEach((btn) => {
+      btn.addEventListener("click", () => this._setVariant(btn.dataset.v));
+    });
     const diagBtn = this.shadowRoot.getElementById("btn-diag");
     if (diagBtn) diagBtn.addEventListener("click", () => navigateTo(this._config.popup_hash));
     this.shadowRoot.querySelectorAll(".clickable").forEach((el) => {
-      el.addEventListener("click", () => openMoreInfo(this, el.dataset.entity));
+      el.addEventListener("click", () => {
+        if (el.dataset.entity) openMoreInfo(this, el.dataset.entity);
+      });
     });
+
+    // 3D Spatial Glass Tilt on desktop hover devices
+    const card = this.shadowRoot.getElementById("card");
+    if (card && window.matchMedia && window.matchMedia("(hover: hover)").matches) {
+      card.addEventListener("mousemove", (ev) => {
+        const r = card.getBoundingClientRect();
+        const x = (ev.clientX - r.left) / r.width;
+        const y = (ev.clientY - r.top) / r.height;
+        card.style.transform = `perspective(1200px) rotateX(${((0.5 - y) * 2.6).toFixed(2)}deg) rotateY(${((x - 0.5) * 3.4).toFixed(2)}deg)`;
+        card.style.setProperty("--gx", `${(x * 100).toFixed(1)}%`);
+        card.style.setProperty("--gy", `${(y * 100).toFixed(1)}%`);
+      });
+      card.addEventListener("mouseleave", () => {
+        card.style.transform = "perspective(1200px) rotateX(0deg) rotateY(0deg)";
+      });
+    }
+
+    this._startCanvas();
+  }
+
+  _detectWeatherMode(h, e, pv) {
+    const sunSt = h.states["sun.sun"] ? h.states["sun.sun"].state : "above_horizon";
+    const wxObj = e.weather_entity ? h.states[e.weather_entity] : null;
+    const wxSt = wxObj ? String(wxObj.state || "").toLowerCase() : "";
+    const temp = numState(h, e.wx_temp, wxObj && wxObj.attributes ? wxObj.attributes.temperature : null);
+    const rain = numState(h, e.wx_rain, 0);
+
+    if (wxSt.includes("snow") || (temp !== null && temp <= 0 && (rain > 0 || wxSt.includes("sleet")))) {
+      return { mode: "snow", icon: "❄️", label: "Śnieg / Mróz", temp, wet: false, frost: true };
+    }
+    if (rain > 0.1 || wxSt.includes("rain") || wxSt.includes("pour") || wxSt.includes("lightning")) {
+      return { mode: "rain", icon: "🌧️", label: "Deszcz / Burza", temp, wet: true, frost: false };
+    }
+    if (sunSt === "below_horizon") {
+      return { mode: "night", icon: "🌌", label: "Noc + Orion", temp, wet: false, frost: temp !== null && temp <= 0 };
+    }
+    if (wxSt.includes("cloud") || wxSt.includes("fog") || (pv < 1800 && wxSt !== "sunny" && wxSt !== "clear-night")) {
+      return { mode: "clouds", icon: "⛅", label: "Zachmurzenie", temp, wet: false, frost: temp !== null && temp <= 0 };
+    }
+    return { mode: "sun", icon: "☀️", label: "Słonecznie", temp, wet: false, frost: temp !== null && temp <= 0 };
   }
 
   _updateValues() {
@@ -3261,6 +3873,7 @@ class AuroraSolaxHubCard extends HTMLElement {
     const h = this._hass;
     const e = this._entities;
     const $ = (id) => this.shadowRoot.getElementById(id);
+    const setAll = (sel, txt) => this.shadowRoot.querySelectorAll(sel).forEach((el) => { el.textContent = txt; });
 
     const pv = numState(h, e.pv_total, 0);
     const s1 = numState(h, e.mppt1, 0);
@@ -3271,116 +3884,144 @@ class AuroraSolaxHubCard extends HTMLElement {
     const soc = numState(h, e.bat_soc, 0);
     const peak = Number(this._config.pv_peak_w) || 10000;
 
-    // PV
-    $("v-pv").textContent = `${Math.round(pv).toLocaleString("pl-PL")} W`;
-    $("v-pv-sub").textContent = `${Math.round((pv / peak) * 100)}% mocy • Dziś ${fmt(numState(h, e.daily_yield), 1, " kWh")}`;
-    $("v-s1").textContent = `${Math.round(s1)} W`;
-    $("v-s2").textContent = `${Math.round(s2)} W`;
-    $("bar-s1").setAttribute("width", Math.min(130, Math.round((s1 / (peak * 0.55)) * 130)));
-    $("bar-s2").setAttribute("width", Math.min(130, Math.round((s2 / (peak * 0.55)) * 130)));
-    $("pv-sun").setAttribute("fill-opacity", pv > 150 ? "0.3" : "0.04");
-    this._setFlow(["f-pv-bed", "f-pv-r1", "f-pv-c1"], pv > 50);
-
-    // Inverter
-    $("v-eff").textContent = fmt(numState(h, e.inv_eff), 1, "%");
-    $("v-inv-t").textContent = `${fmt(numState(h, e.inv_temp), 0, "°C")} • ${fmt(numState(h, e.ac_freq), 1, "Hz")}`;
-    $("v-inv-st").textContent = strState(h, e.inv_status, "HYBRID G4").toUpperCase().slice(0, 16);
-    const invDash = Math.min(214, Math.round((Math.max(pv, hm) / peak) * 214));
-    $("inv-ring").setAttribute("stroke-dasharray", `${invDash} 214`);
-
-    // Home + 3 phases + Heat pump energy consumption
-    $("v-hm").textContent = `${Math.round(hm).toLocaleString("pl-PL")} W`;
-    $("win-1").setAttribute("opacity", Math.min(1, 0.35 + (hm / 6000) * 0.65).toFixed(2));
-    $("v-l1").textContent = `${fmt(numState(h, e.ac_p1), 0, " W")}`;
-    $("v-l2").textContent = `${fmt(numState(h, e.ac_p2), 0, " W")}`;
-    $("v-l3").textContent = `${fmt(numState(h, e.ac_p3), 0, " W")}`;
-    this._setFlow(["f-hm-bed", "f-hm-r1", "f-hm-c1"], hm > 50);
+    const p1 = numState(h, e.ac_p1, 0), p2 = numState(h, e.ac_p2, 0), p3 = numState(h, e.ac_p3, 0);
+    const v1 = numState(h, e.ac_v1, 0), v2 = numState(h, e.ac_v2, 0), v3 = numState(h, e.ac_v3, 0);
+    const maxV = Math.max(v1, v2, v3);
+    const overV = maxV >= 250;
 
     const hpCo = numState(h, e.hp_consumed_co, 0);
     const hpCwu = numState(h, e.hp_consumed_cwu, 0);
     const hpTot = hpCo + hpCwu;
     const hpHz = numState(h, e.hp_freq, 0);
     const hpOn = boolState(h, e.hp_compressor) || hpHz > 0;
-    $("v-hp-kwh").textContent = `${hpTot.toFixed(1)} kWh`;
-    $("v-hm-hp-st").textContent = hpOn ? `PC aktywna (${Math.round(hpHz)} Hz)` : "PC: Postój";
-    $("v-hm-hp-st").style.fill = hpOn ? "#fdba74" : "#94a3b8";
-    if ($("hp-pill")) {
-      $("hp-pill").textContent = `🔥 Pompa ciepła dziś: ${hpTot.toFixed(1)} kWh${hpOn ? ` (${Math.round(hpHz)} Hz)` : ""}`;
-    }
 
-    // Battery TP30
-    $("v-soc").textContent = `${Math.round(soc)}%`;
-    $("v-bat-sub").textContent = `Zapas: ${fmt(numState(h, e.bat_rem), 1, " kWh")} • ${fmt(numState(h, e.bat_temp), 0, "°C")} • ${fmt(numState(h, e.bat_cycles), 0)} cykli`;
-    const fillH = Math.max(6, Math.round((soc / 100) * 54));
-    $("bat-fill").setAttribute("y", 78 - fillH);
-    $("bat-fill").setAttribute("height", fillH);
-    if (batW > 50) {
-      $("v-bat-w").textContent = `+${Math.round(batW)} W`;
-      $("v-bat-w").style.fill = "#4ade80";
-      $("v-bat-st").textContent = "Ładowanie";
-      this._setFlow(["f-bc-bed", "f-bc-r1", "f-bc-c1"], true);
-      this._setFlow(["f-bd-bed", "f-bd-r1", "f-bd-c1"], false);
-    } else if (batW < -50) {
-      $("v-bat-w").textContent = `${Math.round(batW)} W`;
-      $("v-bat-w").style.fill = "#22d3ee";
-      $("v-bat-st").textContent = "Rozładowywanie";
-      this._setFlow(["f-bc-bed", "f-bc-r1", "f-bc-c1"], false);
-      this._setFlow(["f-bd-bed", "f-bd-r1", "f-bd-c1"], true);
-    } else {
-      $("v-bat-w").textContent = "0 W";
-      $("v-bat-w").style.fill = "#94a3b8";
-      $("v-bat-st").textContent = "Postój";
-      this._setFlow(["f-bc-bed", "f-bc-r1", "f-bc-c1", "f-bd-bed", "f-bd-r1", "f-bd-c1"], false);
-    }
+    const dailyPv = numState(h, e.daily_yield, 0);
+    const monthPv = numState(h, e.month_yield, 0);
+    const yearPln = numState(h, e.year_earnings, 0);
+    const dImp = numState(h, e.daily_import, 0);
+    const dExp = numState(h, e.daily_export, 0);
+    const batRem = numState(h, e.bat_rem, 0);
+    const batCyc = numState(h, e.bat_cycles, 0);
 
-    // Grid & Voltages
-    const v1 = numState(h, e.ac_v1), v2 = numState(h, e.ac_v2), v3 = numState(h, e.ac_v3);
-    const maxV = Math.max(v1 || 0, v2 || 0, v3 || 0);
-    const overV = maxV >= 250;
-    $("v-volts").textContent = `${fmt(v1, 0, "V")} · ${fmt(v2, 0, "V")} · ${fmt(v3, 0, "V")}`;
-    $("v-volts").style.fill = overV ? "#f87171" : "#7dd3fc";
-    $("v-grid-day").textContent = `${fmt(numState(h, e.daily_import), 1)} / ${fmt(numState(h, e.daily_export), 1, " kWh")}`;
-    if ($("v-pill")) $("v-pill").classList.toggle("hidden", !overV);
+    const fmtKw = (w, sign = false) => {
+      const s = sign ? (w > 20 ? "+" : w < -20 ? "−" : "") : "";
+      return `${s}${(Math.abs(w) / 1000).toFixed(2)} kW`;
+    };
 
-    if (grid > 50) {
-      $("v-grid").textContent = `+${Math.round(grid)} W`;
-      $("v-grid").style.fill = "#4ade80";
-      $("v-grid-st").textContent = "Eksport do sieci";
-      $("grid-ico").setAttribute("stroke", "#4ade80");
-      $("grid-aura").setAttribute("fill", "#22c55e");
-      this._setFlow(["f-ge-bed", "f-ge-r1", "f-ge-c1"], true);
-      this._setFlow(["f-gi-bed", "f-gi-r1", "f-gi-c1"], false);
-    } else if (grid < -50) {
-      $("v-grid").textContent = `${Math.round(grid)} W`;
-      $("v-grid").style.fill = "#60a5fa";
-      $("v-grid-st").textContent = "Pobór z sieci";
-      $("grid-ico").setAttribute("stroke", "#60a5fa");
-      $("grid-aura").setAttribute("fill", "#3b82f6");
-      this._setFlow(["f-ge-bed", "f-ge-r1", "f-ge-c1"], false);
-      this._setFlow(["f-gi-bed", "f-gi-r1", "f-gi-c1"], true);
-    } else {
-      $("v-grid").textContent = "0 W";
-      $("v-grid").style.fill = "#94a3b8";
-      $("v-grid-st").textContent = "Autokonsumpcja";
-      this._setFlow(["f-ge-bed", "f-ge-r1", "f-ge-c1", "f-gi-bed", "f-gi-r1", "f-gi-c1"], false);
-    }
-
-    // Ambient lighting
+    // Weather sky sync
+    const wx = this._detectWeatherMode(h, e, pv);
+    this._wxMode = wx.mode;
     const card = $("card");
-    let theme = { glow: "rgba(59,130,246,0.15)", border: "rgba(96,165,250,0.4)", color: "#3b82f6", label: "🌙 Praca z sieci" };
-    if (pv > 500) theme = { glow: "rgba(250,204,21,0.16)", border: "rgba(250,204,21,0.45)", color: "#facc15", label: grid > 50 ? "☀ PV • Eksport" : "☀ PV • Autokonsumpcja" };
-    else if (batW < -50) theme = { glow: "rgba(34,211,238,0.16)", border: "rgba(34,211,238,0.45)", color: "#22d3ee", label: "🔋 Zasilanie z baterii" };
-
-    card.style.setProperty("--ambient-glow", theme.glow);
-    card.style.setProperty("--stage-border", theme.border);
-    $("center-aura").setAttribute("fill", theme.color);
-    $("inv-led").setAttribute("fill", theme.color);
-    $("inv-ring").setAttribute("stroke", theme.color);
-    if ($("st-pill")) {
-      $("st-pill").textContent = theme.label;
-      $("st-pill").style.color = theme.color;
-      $("st-pill").style.borderColor = theme.border;
+    if (card) {
+      card.classList.toggle("is-wet", wx.wet);
+      card.classList.toggle("is-frost", wx.frost);
     }
+    if ($("wx-chip")) {
+      const tStr = wx.temp !== null && Number.isFinite(wx.temp) ? `${wx.temp.toFixed(1)}°C · ` : "";
+      $("wx-chip").textContent = `${wx.icon} ${tStr}${wx.label}`;
+    }
+    if ($("sub-meta")) {
+      $("sub-meta").textContent = `${(peak / 1000).toFixed(1)} kWp · ${fmt(numState(h, e.inv_temp), 0, "°C")} · ${fmt(numState(h, e.ac_freq), 1, " Hz")}`;
+    }
+
+    // Autarky estimate
+    const autarky = hm > 20 ? Math.max(0, Math.min(100, Math.round((1 - Math.max(0, -grid) / hm) * 100))) : 100;
+
+    // Broadcast values across all 3 variants
+    setAll(".m-pv", fmtKw(pv));
+    setAll(".m-pv-pct", `${Math.round((pv / peak) * 100)}%`);
+    setAll(".m-mppt", `PV1: ${(s1 / 1000).toFixed(2)} · PV2: ${(s2 / 1000).toFixed(2)} kW`);
+    setAll(".m-soc", `${Math.round(soc)}%`);
+    setAll(".m-bat", fmtKw(batW, true));
+    setAll(".m-bat-rem", `Zapas: ${batRem.toFixed(1)} kWh · ${Math.round(batCyc)} cykli`);
+    setAll(".m-bat-sub", batW > 50 ? `Ładowanie · ${batRem.toFixed(1)} kWh` : batW < -50 ? `Rozładowanie · ${batRem.toFixed(1)} kWh` : `Postój · ${batRem.toFixed(1)} kWh`);
+    setAll(".m-eff", fmt(numState(h, e.inv_eff), 0, "%"));
+    setAll(".m-inv-t", `${fmt(numState(h, e.inv_temp), 0, "°C")} · ON`);
+    setAll(".m-hm", fmtKw(hm));
+    setAll(".m-lwz", hpOn ? `LWZ: ${Math.round(hpHz)} Hz` : `LWZ dziś: ${hpTot.toFixed(1)} kWh`);
+    setAll(".m-hm-sub", grid < -80 ? `Z sieci: ${fmtKw(Math.abs(grid))}` : "100% ze Słońca / TP30");
+    setAll(".m-grid-lbl", grid > 50 ? "SIEĆ · EKSPORT" : grid < -50 ? "SIEĆ · POBÓR" : "SIEĆ · BALANS");
+    setAll(".m-grid", fmtKw(grid, true));
+    setAll(".m-volts-sm", `${Math.round(v1)}·${Math.round(v2)}·${Math.round(v3)}V`);
+    setAll(".m-grid-day", `↑${dExp.toFixed(1)} · ↓${dImp.toFixed(1)} kWh`);
+    setAll(".m-hp-kwh", `${hpTot.toFixed(1)} kWh`);
+    setAll(".m-hp-status", hpOn ? `Sprężarka aktywna (${Math.round(hpHz)} Hz) · CO ${hpCo.toFixed(1)} / CWU ${hpCwu.toFixed(1)} kWh` : `Postój · CO ${hpCo.toFixed(1)} / CWU ${hpCwu.toFixed(1)} kWh`);
+    setAll(".m-hp-short", hpOn ? `Praca ${Math.round(hpHz)} Hz` : "Postój");
+    setAll(".m-aut", `${autarky}%`);
+    setAll(".m-daily-pv", `${dailyPv.toFixed(1)} kWh`);
+    setAll(".m-month-pv", `${Math.round(monthPv)} kWh`);
+    setAll(".m-year-pln", yearPln > 0 ? `${Math.round(yearPln).toLocaleString("pl-PL")} zł` : `↑${dExp.toFixed(1)} kWh`);
+    setAll(".m-ph-badge", overV ? `Uwaga ${Math.round(maxV)}V` : `Max ${Math.round(maxV)}V`);
+
+    // Liquid battery bars
+    const liqA = Math.max(4, Math.round((soc / 100) * 50));
+    if ($("a-bat-liq")) { $("a-bat-liq").setAttribute("y", 72 - liqA); $("a-bat-liq").setAttribute("height", liqA); }
+    const liqC = Math.max(4, Math.round((soc / 100) * 44));
+    if ($("c-bat-liq")) { $("c-bat-liq").setAttribute("y", 163 - liqC); $("c-bat-liq").setAttribute("height", liqC); }
+
+    // 3-Phase bars in Cinema & Cockpit
+    const phHtml = [
+      { n: "L1", w: p1, v: v1, c: "#facc15" },
+      { n: "L2", w: p2, v: v2, c: "#38bdf8" },
+      { n: "L3", w: p3, v: v3, c: "#a78bfa" },
+    ].map((p) => `
+      <div class="phase-row">
+        <b>${p.n}</b>
+        <div class="bar-bg"><div class="bar-fill" style="width:${Math.min(100, Math.round((Math.abs(p.w) / 3500) * 100))}%;background:${p.c}"></div></div>
+        <span style="text-align:right;font-variant-numeric:tabular-nums">${(p.w / 1000).toFixed(2)} kW</span>
+        <span style="text-align:right;color:#94a3b8;font-variant-numeric:tabular-nums" class="${p.v >= 248 ? "v-high" : ""}">${Math.round(p.v)}V</span>
+      </div>
+    `).join("");
+    this.shadowRoot.querySelectorAll(".m-phases-box").forEach((el) => { el.innerHTML = phHtml; });
+
+    // Flows on/off across all 3 variants
+    const tog = (id, on) => { const el = $(id); if (el) el.classList.toggle("flow-off", !on); };
+    tog("a-beam-pv", pv > 50);
+    tog("a-beam-bc", batW > 50);
+    tog("a-beam-bd", batW < -50);
+    tog("a-beam-hm", hm > 50);
+    tog("a-beam-ge", grid > 50);
+    tog("a-beam-gi", grid < -50);
+
+    tog("b-beam-pv", pv > 50);
+    tog("b-beam-bat", Math.abs(batW) > 50);
+    tog("b-beam-hm", hm > 50);
+    tog("b-beam-gr", Math.abs(grid) > 50);
+    if ($("b-beam-bat")) $("b-beam-bat").setAttribute("stroke", batW >= 0 ? "#22c55e" : "#38bdf8");
+    if ($("b-beam-gr")) $("b-beam-gr").setAttribute("stroke", grid >= 0 ? "#14b8a6" : "#f97316");
+
+    tog("c-beam-pv", pv > 50);
+    tog("c-beam-hm", hm > 50);
+    tog("c-beam-gr", Math.abs(grid) > 50);
+    if ($("c-beam-gr")) $("c-beam-gr").setAttribute("stroke", grid >= 0 ? "#14b8a6" : "#f97316");
+
+    // Voltage Alert + Dynamic Island Advisor
+    if ($("v-alert")) $("v-alert").classList.toggle("hidden", !overV);
+
+    let iColor = "#38bdf8", iText = "Autokonsumpcja — bilans energii w normie", iTag = `AUTARKIA ${autarky}%`;
+    if (overV) {
+      iColor = "#f43f5e"; iText = `Wysokie napięcie w sieci (${Math.round(maxV)}V) — rozważ włączenie odbiornika`; iTag = "NAPIĘCIE!";
+    } else if (grid > 1500) {
+      iColor = "#facc15"; iText = `Nadwyżka PV ${fmtKw(grid, true)} — idealny moment na Miele lub CWU LWZ`; iTag = "EKSPORT PV";
+    } else if (hpOn && pv > 800) {
+      iColor = "#fb923c"; iText = `Pompa ciepła LWZ pracuje (${Math.round(hpHz)} Hz) ze wsparciem PV`; iTag = "LWZ + PV";
+    } else if (batW < -100 && pv < 100) {
+      iColor = "#22c55e"; iText = `Dom zasilany z magazynu TP30 (${Math.round(soc)}% · ${batRem.toFixed(1)} kWh)`; iTag = "MAGAZYN TP30";
+    } else if (grid < -1000) {
+      iColor = "#f97316"; iText = `Pobór z sieci ${fmtKw(Math.abs(grid))} · ${hpOn ? "aktywna pompa ciepła LWZ" : "szczyt obciążenia"}`; iTag = "POBÓR SIECI";
+    }
+    if ($("i-dot")) { $("i-dot").style.background = iColor; $("i-dot").style.boxShadow = `0 0 10px ${iColor}`; }
+    if ($("dyn-island")) $("dyn-island").style.borderColor = `${iColor}66`;
+    if ($("i-text")) $("i-text").textContent = iText;
+    if ($("i-tag")) { $("i-tag").textContent = iTag; $("i-tag").style.color = iColor; }
+    if ($("a-inv-ring")) $("a-inv-ring").setAttribute("stroke", iColor);
+    if ($("b-inv-ring")) $("b-inv-ring").setAttribute("stroke", iColor);
+    if (card) {
+      card.style.setProperty("--stage-border", `${iColor}55`);
+      card.style.setProperty("--stage-shadow", `${iColor}22`);
+    }
+
+    this._renderSpline(pv, hm);
   }
 }
 
