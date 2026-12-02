@@ -1,17 +1,18 @@
 /**
- * Aurora Flow Cards for Home Assistant (v1.2.0)
+ * Aurora Flow Cards for Home Assistant (v1.3.0)
  * Modular Spatial Obsidian + Multi-Layer Aurora Ribbons cards & custom icons
- * Designed for Stiebel Eltron LWZ (stiebel_eltron_isg) & Sencor SWS 12500 Weather Station.
+ * Designed for Stiebel Eltron LWZ, Sencor SWS 12500 Weather Station & SolaX X3 + TP30 PV.
  *
  * Registered components:
- *  - custom:aurora-lwz-hub-card         (Animated thermal & ventilation flow hub)
- *  - custom:aurora-lwz-analytics-card   (Multi-period COP/SCOP & outdoor-temp analytics via HA Recorder)
- *  - custom:aurora-weather-hub-card     (Sencor SWS 12500 hub with centered 2.5D weather icon above wind rose)
+ *  - custom:aurora-lwz-hub-card           (Animated thermal & ventilation flow hub)
+ *  - custom:aurora-lwz-analytics-card     (Multi-period COP/SCOP & outdoor-temp analytics via HA Recorder)
+ *  - custom:aurora-weather-hub-card       (Sencor SWS 12500 hub with centered 2.5D weather icon + PV correlation)
  *  - custom:aurora-weather-analytics-card (Multi-period weather stats, extremes & insights via HA Recorder)
- *  - window.customIcons.aurora          (Custom SVG icon pack: aurora:lwz-unit, aurora:floor-heating, etc.)
+ *  - custom:aurora-solax-hub-card         (SolaX X3 + TP30 realistic 2.5D hardware hub + LWZ heat pump energy)
+ *  - window.customIcons.aurora            (Custom SVG icon pack: aurora:lwz-unit, aurora:solax-pv, etc.)
  */
 
-const CARD_VERSION = "1.2.0";
+const CARD_VERSION = "1.3.0";
 console.info(
   `%c AURORA-FLOW-CARDS %c v${CARD_VERSION} `,
   "color:#fff;background:#f97316;font-weight:700;padding:2px 6px;border-radius:4px 0 0 4px;",
@@ -2274,6 +2275,547 @@ class AuroraWeatherAnalyticsCardEditor extends HTMLElement {
 }
 
 /* ============================================================================
+ * 6. CARD 5: custom:aurora-solax-hub-card
+ * SolaX X3 Hybrid G4 + Triple Power T30 Realistic 2.5D Hardware Hub
+ * + Live Stiebel Eltron LWZ Heat Pump Energy Consumption Integration
+ * ============================================================================ */
+function defaultSolaxEntities(cfg = {}) {
+  const inv = cfg.inverter_id || "h34t10h7309001";
+  const bat = cfg.battery_id || "tp30ah806ad132";
+  const plant = cfg.plant_id || "1556702531429089282";
+  const lwz = cfg.lwz_prefix || "kotlownia_stiebel_eltron_lwz_x04_sol_";
+  return {
+    pv_total: `sensor.system_solax_developer_mppttotal_input_power_device_${inv}`,
+    mppt1: `sensor.system_solax_developer_mppt_map_mppt1_power_device_${inv}`,
+    mppt2: `sensor.system_solax_developer_mppt_map_mppt2_power_device_${inv}`,
+    ac_power: "sensor.system_solax_developer_system_ac_power_solax",
+    grid_power: `sensor.system_solax_developer_grid_power_device_${inv}`,
+    inv_status: `sensor.system_solax_developer_device_status_device_${inv}`,
+    inv_temp: `sensor.system_solax_developer_inverter_temperature_device_${inv}`,
+    inv_eff: "sensor.system_solax_developer_system_efficiency_solax",
+    ac_p1: `sensor.system_solax_developer_ac_power1_device_${inv}`,
+    ac_p2: `sensor.system_solax_developer_ac_power2_device_${inv}`,
+    ac_p3: `sensor.system_solax_developer_ac_power3_device_${inv}`,
+    ac_v1: `sensor.system_solax_developer_ac_voltage1_device_${inv}`,
+    ac_v2: `sensor.system_solax_developer_ac_voltage2_device_${inv}`,
+    ac_v3: `sensor.system_solax_developer_ac_voltage3_device_${inv}`,
+    ac_freq: `sensor.system_solax_developer_ac_frequency1_device_${inv}`,
+    bat_soc: `sensor.system_solax_developer_battery_soc_device_${bat}`,
+    bat_power: `sensor.system_solax_developer_charge_discharge_power_device_${bat}`,
+    bat_rem: `sensor.system_solax_developer_battery_remainings_device_${bat}`,
+    bat_temp: `sensor.system_solax_developer_battery_temperature_device_${bat}`,
+    bat_cycles: `sensor.system_solax_developer_battery_cycle_times_device_${bat}`,
+    daily_yield: `sensor.system_solax_developer_plant_${plant}_daily_yield`,
+    daily_import: `sensor.system_solax_developer_plant_${plant}_daily_imported`,
+    daily_export: `sensor.system_solax_developer_plant_${plant}_daily_exported`,
+    // Heat pump energy correlation (Stiebel Eltron LWZ)
+    hp_consumed_co: lwz ? `sensor.${lwz}consumed_heating` : "",
+    hp_consumed_cwu: lwz ? `sensor.${lwz}consumed_water_heating` : "",
+    hp_compressor: lwz ? `binary_sensor.${lwz}compressor` : "",
+    hp_freq: lwz ? `sensor.${lwz}compressor_frequency` : "",
+  };
+}
+
+class AuroraSolaxHubCard extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._config = {};
+    this._hass = null;
+    this._rendered = false;
+  }
+
+  static getConfigElement() {
+    return document.createElement("aurora-solax-hub-card-editor");
+  }
+
+  static getStubConfig() {
+    return {
+      title: "SolaX X3 Hybrid + TP30",
+      inverter_id: "h34t10h7309001",
+      battery_id: "tp30ah806ad132",
+      plant_id: "1556702531429089282",
+      lwz_prefix: "kotlownia_stiebel_eltron_lwz_x04_sol_",
+      popup_hash: "#solax-diag",
+      pv_peak_w: 10000,
+      show_header: true,
+    };
+  }
+
+  setConfig(config) {
+    this._config = {
+      title: "SolaX X3 Hybrid + TP30",
+      inverter_id: "h34t10h7309001",
+      battery_id: "tp30ah806ad132",
+      plant_id: "1556702531429089282",
+      lwz_prefix: "kotlownia_stiebel_eltron_lwz_x04_sol_",
+      popup_hash: "#solax-diag",
+      pv_peak_w: 10000,
+      show_header: true,
+      ...config,
+    };
+    this._entities = {
+      ...defaultSolaxEntities(this._config),
+      ...(this._config.entities || {}),
+    };
+    this._rendered = false;
+    this._renderSkeleton();
+    if (this._hass) this._updateValues();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    if (!this._rendered) this._renderSkeleton();
+    this._updateValues();
+  }
+
+  getCardSize() {
+    return 8;
+  }
+
+  _setFlow(ids, on) {
+    ids.forEach((id) => {
+      const el = this.shadowRoot.getElementById(id);
+      if (el) el.classList.toggle("flow-off", !on);
+    });
+  }
+
+  _renderSkeleton() {
+    this._rendered = true;
+    const e = this._entities;
+    this.shadowRoot.innerHTML = `
+      <style>
+        :host { display: block; font-family: var(--paper-font-body1_-_font-family, system-ui, -apple-system, sans-serif); }
+        @keyframes auroraGlide { 0% { stroke-dashoffset: 240; } 100% { stroke-dashoffset: 0; } }
+        @keyframes auroraGlideRev { 0% { stroke-dashoffset: -240; } 100% { stroke-dashoffset: 0; } }
+        @keyframes ambientBreath { 0%, 100% { opacity: 0.45; transform: scale(0.97); } 50% { opacity: 0.92; transform: scale(1.04); } }
+        @keyframes shimmerSweep { 0% { transform: translateX(-80px) skewX(-24deg); opacity: 0; } 22% { opacity: 0.3; } 46% { opacity: 0; } 100% { transform: translateX(170px) skewX(-24deg); opacity: 0; } }
+        @keyframes waveFlow { 0% { transform: translateX(0); } 100% { transform: translateX(-40px); } }
+        @keyframes pulseLed { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+
+        ha-card {
+          background:
+            radial-gradient(56% 52% at 50% 42%, var(--ambient-glow, rgba(250,204,21,0.16)), transparent 70%),
+            radial-gradient(42% 45% at 50% 90%, rgba(34,197,94,0.10), transparent 65%),
+            radial-gradient(42% 45% at 86% 45%, rgba(59,130,246,0.09), transparent 65%),
+            linear-gradient(165deg, #060911 0%, #0a101d 52%, #05080f 100%) !important;
+          border: 1px solid var(--stage-border, rgba(250,204,21,0.42)) !important;
+          border-radius: 26px !important;
+          box-shadow: 0 24px 64px rgba(0,0,0,0.55), 0 0 32px var(--stage-shadow, rgba(250,204,21,0.15)), inset 0 1px 0 rgba(255,255,255,0.12) !important;
+          padding: 18px;
+          color: #f8fafc;
+          overflow: hidden;
+          transition: border-color 0.5s ease;
+        }
+        .header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+        .h-left { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+        .title { font-size: 16px; font-weight: 700; margin: 0; color: #fff; }
+        .pill { font-size: 11px; font-weight: 600; padding: 3px 10px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.06); color: #e2e8f0; }
+        .pill-hp { background: rgba(249,115,22,0.18); border-color: rgba(251,146,60,0.45); color: #fdba74; cursor: pointer; }
+        .pill-alert { background: rgba(239,68,68,0.22); border-color: rgba(239,68,68,0.55); color: #fca5a5; }
+        .btn-ctrl { cursor: pointer; font-size: 12px; font-weight: 600; color: #f8fafc; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.18); border-radius: 12px; padding: 6px 12px; }
+        .btn-ctrl:hover { background: rgba(255,255,255,0.16); }
+
+        .svg-wrap { width: 100%; overflow-x: auto; }
+        svg { width: 100%; min-width: 680px; height: auto; display: block; user-select: none; }
+        .clickable { cursor: pointer; }
+        .clickable:hover rect.card-bg { stroke: rgba(255,255,255,0.38); }
+
+        .conduit-outer { fill: none; stroke: rgba(255,255,255,0.055); stroke-linecap: round; }
+        .conduit-spec { fill: none; stroke: rgba(255,255,255,0.11); stroke-width: 1; stroke-linecap: round; }
+        .aurora-bed { fill: none; stroke-linecap: round; transition: opacity 0.4s ease; }
+        .aurora-r1 { fill: none; stroke-linecap: round; stroke-dasharray: 62 178; animation: auroraGlide var(--dur, 1.5s) linear infinite; transition: opacity 0.4s ease; }
+        .aurora-r1-rev { fill: none; stroke-linecap: round; stroke-dasharray: 62 178; animation: auroraGlideRev var(--dur, 1.5s) linear infinite; transition: opacity 0.4s ease; }
+        .aurora-core { fill: none; stroke: #ffffff; stroke-linecap: round; stroke-dasharray: 18 222; opacity: 0.88; animation: auroraGlide var(--dur, 1.5s) linear infinite; transition: opacity 0.4s ease; }
+        .aurora-core-rev { fill: none; stroke: #ffffff; stroke-linecap: round; stroke-dasharray: 18 222; opacity: 0.88; animation: auroraGlideRev var(--dur, 1.5s) linear infinite; transition: opacity 0.4s ease; }
+        .flow-off { opacity: 0 !important; animation-play-state: paused !important; }
+        .breath { transform-box: fill-box; transform-origin: center; animation: ambientBreath 3s ease-in-out infinite; }
+        .shimmer { animation: shimmerSweep 4.8s ease-in-out infinite; }
+        .wave-anim { animation: waveFlow 2.4s linear infinite; }
+        .led-pulse { animation: pulseLed 1.8s ease-in-out infinite; }
+        .hidden { display: none; }
+
+        .t-title { font-size: 13px; font-weight: 700; fill: #f8fafc; }
+        .t-big { font-size: 19px; font-weight: 800; fill: #ffffff; font-variant-numeric: tabular-nums; }
+        .t-val { font-size: 12px; font-weight: 600; fill: #e2e8f0; font-variant-numeric: tabular-nums; }
+        .t-sub { font-size: 12px; font-weight: 500; fill: #94a3b8; font-variant-numeric: tabular-nums; }
+      </style>
+
+      <ha-card id="card">
+        ${this._config.show_header !== false ? `
+        <div class="header">
+          <div class="h-left">
+            <h2 class="title">${this._config.title}</h2>
+            <span class="pill" id="st-pill">Ładowanie...</span>
+            <span class="pill pill-hp clickable" data-entity="${e.hp_consumed_co}" id="hp-pill">🔥 Pompa ciepła: —</span>
+            <span class="pill pill-alert hidden" id="v-pill">⚠ Napięcie ≥ 250V</span>
+          </div>
+          ${this._config.popup_hash ? `<button class="btn-ctrl" id="btn-diag">⚙ Diagnostyka / Live</button>` : ""}
+        </div>` : ""}
+
+        <div class="svg-wrap">
+          <svg viewBox="0 0 1060 510">
+            <defs>
+              <filter id="glow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+              <filter id="glowWide" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="14"/></filter>
+              <linearGradient id="glassCard" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#1e293b" stop-opacity="0.72"/><stop offset="100%" stop-color="#0b1120" stop-opacity="0.90"/></linearGradient>
+              <linearGradient id="glassBorder" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="100%" stop-color="#ffffff" stop-opacity="0.04"/></linearGradient>
+              <linearGradient id="solaxChassis" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#f8fafc"/><stop offset="55%" stop-color="#cbd5e1"/><stop offset="100%" stop-color="#64748b"/></linearGradient>
+              <linearGradient id="solaxVisor" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#1e293b"/><stop offset="100%" stop-color="#020617"/></linearGradient>
+              <linearGradient id="tp30Body" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#e2e8f0"/><stop offset="70%" stop-color="#94a3b8"/><stop offset="100%" stop-color="#475569"/></linearGradient>
+              <linearGradient id="pvCell" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#1e3a8a"/><stop offset="45%" stop-color="#0f172a"/><stop offset="100%" stop-color="#1d4ed8"/></linearGradient>
+              <linearGradient id="houseWall" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#e2e8f0"/><stop offset="100%" stop-color="#64748b"/></linearGradient>
+              <linearGradient id="houseSide" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#475569"/><stop offset="100%" stop-color="#1e293b"/></linearGradient>
+              <linearGradient id="houseRoof" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#334155"/><stop offset="100%" stop-color="#0f172a"/></linearGradient>
+              <linearGradient id="winGlow" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#fef08a"/><stop offset="100%" stop-color="#f59e0b"/></linearGradient>
+
+              <linearGradient id="gPv" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#fef08a"/><stop offset="50%" stop-color="#facc15"/><stop offset="100%" stop-color="#f59e0b"/></linearGradient>
+              <linearGradient id="gHome" x1="1" y1="0" x2="0" y2="0"><stop offset="0%" stop-color="#e2e8f0"/><stop offset="100%" stop-color="#38bdf8"/></linearGradient>
+              <linearGradient id="gBatChg" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#86efac"/><stop offset="100%" stop-color="#22c55e"/></linearGradient>
+              <linearGradient id="gBatDis" x1="0" y1="1" x2="0" y2="0"><stop offset="0%" stop-color="#22d3ee"/><stop offset="100%" stop-color="#38bdf8"/></linearGradient>
+              <linearGradient id="gGridExp" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#4ade80"/><stop offset="100%" stop-color="#10b981"/></linearGradient>
+              <linearGradient id="gGridImp" x1="1" y1="0" x2="0" y2="0"><stop offset="0%" stop-color="#60a5fa"/><stop offset="100%" stop-color="#ef4444"/></linearGradient>
+              <linearGradient id="batBarGrad" x1="0" y1="1" x2="0" y2="0"><stop offset="0%" stop-color="#16a34a"/><stop offset="100%" stop-color="#4ade80"/></linearGradient>
+
+              <clipPath id="pvSheenClip"><polygon points="10,16 74,6 84,56 16,66"/></clipPath>
+              <clipPath id="invSheenClip"><rect x="14" y="6" width="144" height="176" rx="18"/></clipPath>
+              <clipPath id="batBarClip"><rect x="33" y="24" width="12" height="54" rx="4"/></clipPath>
+            </defs>
+
+            <!-- BIDIRECTIONAL AURORA CONDUITS -->
+            <path d="M 530 112 L 530 152" class="conduit-outer" stroke-width="16"/>
+            <path id="f-pv-bed" d="M 530 112 L 530 152" class="aurora-bed flow-off" stroke="url(#gPv)" stroke-width="13" opacity="0.34" filter="url(#glow)"/>
+            <path id="f-pv-r1" d="M 530 112 L 530 152" class="aurora-r1 flow-off" stroke="url(#gPv)" stroke-width="7" filter="url(#glow)" style="--dur:1.2s"/>
+            <path id="f-pv-c1" d="M 530 112 L 530 152" class="aurora-core flow-off" stroke-width="2.2" style="--dur:1.2s"/>
+
+            <path d="M 412 254 L 278 254" class="conduit-outer" stroke-width="16"/>
+            <path d="M 412 247 L 278 247" class="conduit-spec"/>
+            <path id="f-hm-bed" d="M 412 254 L 278 254" class="aurora-bed flow-off" stroke="url(#gHome)" stroke-width="12" opacity="0.28" filter="url(#glow)"/>
+            <path id="f-hm-r1" d="M 412 254 L 278 254" class="aurora-r1 flow-off" stroke="url(#gHome)" stroke-width="6.5" filter="url(#glow)" style="--dur:1.5s"/>
+            <path id="f-hm-c1" d="M 412 254 L 278 254" class="aurora-core flow-off" stroke-width="2" style="--dur:1.5s"/>
+
+            <path d="M 648 254 L 782 254" class="conduit-outer" stroke-width="16"/>
+            <path d="M 648 247 L 782 247" class="conduit-spec"/>
+            <path id="f-ge-bed" d="M 648 254 L 782 254" class="aurora-bed flow-off" stroke="url(#gGridExp)" stroke-width="12" opacity="0.3" filter="url(#glow)"/>
+            <path id="f-ge-r1" d="M 648 254 L 782 254" class="aurora-r1 flow-off" stroke="url(#gGridExp)" stroke-width="6.5" filter="url(#glow)" style="--dur:1.3s"/>
+            <path id="f-ge-c1" d="M 648 254 L 782 254" class="aurora-core flow-off" stroke-width="2" style="--dur:1.3s"/>
+
+            <path id="f-gi-bed" d="M 648 254 L 782 254" class="aurora-bed flow-off" stroke="url(#gGridImp)" stroke-width="12" opacity="0.32" filter="url(#glow)"/>
+            <path id="f-gi-r1" d="M 648 254 L 782 254" class="aurora-r1-rev flow-off" stroke="url(#gGridImp)" stroke-width="6.5" filter="url(#glow)" style="--dur:1.3s"/>
+            <path id="f-gi-c1" d="M 648 254 L 782 254" class="aurora-core-rev flow-off" stroke-width="2" style="--dur:1.3s"/>
+
+            <path d="M 530 356 L 530 392" class="conduit-outer" stroke-width="16"/>
+            <path id="f-bc-bed" d="M 530 356 L 530 392" class="aurora-bed flow-off" stroke="url(#gBatChg)" stroke-width="13" opacity="0.32" filter="url(#glow)"/>
+            <path id="f-bc-r1" d="M 530 356 L 530 392" class="aurora-r1 flow-off" stroke="url(#gBatChg)" stroke-width="7" filter="url(#glow)" style="--dur:1.3s"/>
+            <path id="f-bc-c1" d="M 530 356 L 530 392" class="aurora-core flow-off" stroke-width="2.2" style="--dur:1.3s"/>
+
+            <path id="f-bd-bed" d="M 530 356 L 530 392" class="aurora-bed flow-off" stroke="url(#gBatDis)" stroke-width="13" opacity="0.34" filter="url(#glow)"/>
+            <path id="f-bd-r1" d="M 530 356 L 530 392" class="aurora-r1-rev flow-off" stroke="url(#gBatDis)" stroke-width="7" filter="url(#glow)" style="--dur:1.3s"/>
+            <path id="f-bd-c1" d="M 530 356 L 530 392" class="aurora-core-rev flow-off" stroke-width="2.2" style="--dur:1.3s"/>
+
+            <!-- 1. TOP NODE: 2.5D MONOCRYSTALLINE SOLAR ARRAY -->
+            <g class="clickable" data-entity="${e.pv_total}" transform="translate(300, 6)">
+              <rect class="card-bg" width="460" height="106" rx="26" fill="url(#glassCard)" stroke="url(#glassBorder)" stroke-width="1.5"/>
+              <g transform="translate(14, 14)">
+                <circle id="pv-sun" cx="76" cy="14" r="22" fill="#facc15" fill-opacity="0.22" filter="url(#glow)" class="breath"/>
+                <circle cx="76" cy="14" r="8" fill="#fef08a" filter="url(#glow)"/>
+                <path d="M22 66 L16 74 M72 58 L76 68" stroke="#475569" stroke-width="3" stroke-linecap="round"/>
+                <polygon points="8,14 76,4 87,58 14,68" fill="#94a3b8" stroke="#e2e8f0" stroke-width="1"/>
+                <polygon points="11,17 73,8 83,55 17,64" fill="url(#pvCell)"/>
+                <g stroke="#60a5fa" stroke-opacity="0.55" stroke-width="1">
+                  <line x1="27" y1="15" x2="34" y2="62"/><line x1="43" y1="12" x2="50" y2="60"/><line x1="59" y1="10" x2="67" y2="57"/>
+                  <line x1="13" y1="33" x2="77" y2="24"/><line x1="15" y1="49" x2="80" y2="40"/>
+                </g>
+                <g clip-path="url(#pvSheenClip)"><rect x="0" y="0" width="24" height="80" fill="#ffffff" fill-opacity="0.26" class="shimmer"/></g>
+              </g>
+              <text x="114" y="34" class="t-title">Panele PV (DC)</text>
+              <text id="v-pv" x="114" y="61" class="t-big" style="fill:#fde047">— W</text>
+              <text id="v-pv-sub" x="114" y="83" class="t-sub">Dziś: — kWh</text>
+              <line x1="296" y1="18" x2="296" y2="88" stroke="rgba(255,255,255,0.1)"/>
+              <text x="312" y="32" class="t-sub">String 1</text><text id="v-s1" x="442" y="32" text-anchor="end" class="t-val" style="fill:#fde047">—</text>
+              <rect x="312" y="40" width="130" height="6" rx="3" fill="rgba(255,255,255,0.08)"/>
+              <rect id="bar-s1" x="312" y="40" width="0" height="6" rx="3" fill="#facc15"/>
+              <text x="312" y="70" class="t-sub">String 2</text><text id="v-s2" x="442" y="70" text-anchor="end" class="t-val" style="fill:#fb923c">—</text>
+              <rect x="312" y="78" width="130" height="6" rx="3" fill="rgba(255,255,255,0.08)"/>
+              <rect id="bar-s2" x="312" y="78" width="0" height="6" rx="3" fill="#fb923c"/>
+            </g>
+
+            <!-- 2. CENTER HERO: 2.5D SOLAX X3 HYBRID G4 INVERTER -->
+            <g class="clickable" data-entity="${e.inv_status}" transform="translate(412, 152)">
+              <ellipse id="center-aura" cx="118" cy="102" rx="138" ry="110" fill="#facc15" fill-opacity="0.16" filter="url(#glowWide)" class="breath"/>
+              <rect class="card-bg" width="236" height="204" rx="28" fill="url(#glassCard)" stroke="url(#glassBorder)" stroke-width="1.6"/>
+              <g transform="translate(32, 10)">
+                <rect x="6" y="22" width="10" height="142" rx="3" fill="#334155"/>
+                <rect x="156" y="22" width="10" height="142" rx="3" fill="#1e293b"/>
+                <rect x="34" y="178" width="10" height="8" rx="2" fill="#475569"/>
+                <rect x="52" y="178" width="10" height="8" rx="2" fill="#475569"/>
+                <rect x="110" y="178" width="12" height="8" rx="2" fill="#334155"/>
+                <rect x="128" y="178" width="10" height="8" rx="2" fill="#334155"/>
+                <rect x="14" y="6" width="144" height="174" rx="18" fill="url(#solaxChassis)" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1.2"/>
+                <path d="M 24 20 Q 86 12 148 20 L 148 144 Q 86 154 24 144 Z" fill="url(#solaxVisor)" stroke="#475569" stroke-width="1"/>
+                <g clip-path="url(#invSheenClip)"><rect x="0" y="0" width="34" height="180" fill="#ffffff" fill-opacity="0.22" class="shimmer"/></g>
+                <text x="86" y="37" text-anchor="middle" font-size="11" font-weight="800" fill="#e2e8f0" letter-spacing="1.5">SOLAX X3</text>
+                <rect id="inv-led" x="48" y="44" width="76" height="4" rx="2" fill="#facc15" filter="url(#glow)" class="led-pulse"/>
+                <g transform="translate(86, 98)">
+                  <circle cx="0" cy="0" r="34" fill="#020617" stroke="rgba(255,255,255,0.1)" stroke-width="4"/>
+                  <circle id="inv-ring" cx="0" cy="0" r="34" fill="none" stroke="#facc15" stroke-width="4" stroke-dasharray="0 214" stroke-linecap="round" transform="rotate(-90)" filter="url(#glow)"/>
+                  <text id="v-eff" x="0" y="-1" text-anchor="middle" font-size="15" font-weight="800" fill="#ffffff">—%</text>
+                  <text id="v-inv-t" x="0" y="15" text-anchor="middle" font-size="10" fill="#94a3b8">— °C</text>
+                </g>
+                <text id="v-inv-st" x="86" y="168" text-anchor="middle" font-size="10" font-weight="700" fill="#1e293b">HYBRID G4</text>
+              </g>
+            </g>
+
+            <!-- 3. LEFT NODE: 2.5D SMART HOME + 3 PHASES + HEAT PUMP CONSUMPTION -->
+            <g class="clickable" data-entity="${e.ac_power}" transform="translate(16, 142)">
+              <rect class="card-bg" width="262" height="224" rx="26" fill="url(#glassCard)" stroke="url(#glassBorder)" stroke-width="1.5"/>
+              <g transform="translate(14, 16)">
+                <ellipse cx="42" cy="70" rx="38" ry="7" fill="#020617" fill-opacity="0.65"/>
+                <polygon points="56,34 80,26 80,68 56,72" fill="url(#houseSide)"/>
+                <polygon points="12,34 56,34 56,72 12,72" fill="url(#houseWall)"/>
+                <polygon points="4,36 34,12 64,36" fill="url(#houseRoof)" stroke="#64748b" stroke-width="1.2"/>
+                <polygon points="34,12 60,6 86,27 64,36" fill="#1e293b" stroke="#475569" stroke-width="1"/>
+                <rect id="win-1" x="18" y="42" width="14" height="14" rx="2" fill="url(#winGlow)" filter="url(#glow)"/>
+                <rect x="38" y="42" width="12" height="26" rx="2" fill="#38bdf8" fill-opacity="0.85" filter="url(#glow)"/>
+                <polygon points="62,42 74,38 74,56 62,59" fill="url(#winGlow)" fill-opacity="0.75"/>
+              </g>
+              <text x="108" y="40" class="t-title">Dom (Odbiory AC)</text>
+              <text id="v-hm" x="108" y="66" class="t-big">— W</text>
+              <text id="v-hm-hp-st" x="108" y="86" class="t-sub">PC: —</text>
+              <line x1="20" y1="108" x2="242" y2="108" stroke="rgba(255,255,255,0.08)"/>
+              <text x="20" y="132" class="t-sub">Faza L1</text><text id="v-l1" x="242" y="132" text-anchor="end" class="t-val" style="fill:#fbbf24">—</text>
+              <text x="20" y="154" class="t-sub">Faza L2</text><text id="v-l2" x="242" y="154" text-anchor="end" class="t-val" style="fill:#38bdf8">—</text>
+              <text x="20" y="176" class="t-sub">Faza L3</text><text id="v-l3" x="242" y="176" text-anchor="end" class="t-val" style="fill:#a855f7">—</text>
+              <line x1="20" y1="190" x2="242" y2="190" stroke="rgba(255,255,255,0.08)"/>
+              <text x="20" y="210" class="t-val" style="fill:#fdba74">🔥 Pompa ciepła dziś</text>
+              <text id="v-hp-kwh" x="242" y="210" text-anchor="end" class="t-val" style="fill:#fdba74">— kWh</text>
+            </g>
+
+            <!-- 4. RIGHT NODE: STEEL LATTICE HV PYLON + 3-PHASE VOLTAGE -->
+            <g class="clickable" data-entity="${e.grid_power}" transform="translate(782, 142)">
+              <rect class="card-bg" width="262" height="224" rx="26" fill="url(#glassCard)" stroke="url(#glassBorder)" stroke-width="1.5"/>
+              <g transform="translate(14, 14)">
+                <circle id="grid-aura" cx="40" cy="40" r="30" fill="#22c55e" fill-opacity="0.16" filter="url(#glow)" class="breath"/>
+                <path d="M 4 28 Q 10 34 16 28 M 64 28 Q 70 34 76 28 M 0 46 Q 8 53 14 46 M 66 46 Q 72 53 80 46" stroke="#64748b" stroke-width="1.2" fill="none"/>
+                <g id="grid-ico" stroke="#4ade80" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M 40 6 L 22 76 M 40 6 L 58 76 M 16 26 H 64 M 26 20 L 16 26 M 54 20 L 64 26 M 12 44 H 68 M 24 37 L 12 44 M 56 37 L 68 44"/>
+                  <path d="M 33 26 L 49 44 M 47 26 L 31 44 M 30 44 L 53 62 M 50 44 L 27 62 M 26 62 L 57 76 M 54 62 L 23 76" stroke-width="1.3" opacity="0.85"/>
+                  <line x1="16" y1="26" x2="16" y2="32" stroke="#e2e8f0" stroke-width="2.4"/><line x1="64" y1="26" x2="64" y2="32" stroke="#e2e8f0" stroke-width="2.4"/>
+                  <line x1="12" y1="44" x2="12" y2="50" stroke="#e2e8f0" stroke-width="2.4"/><line x1="68" y1="44" x2="68" y2="50" stroke="#e2e8f0" stroke-width="2.4"/>
+                </g>
+              </g>
+              <text x="104" y="40" class="t-title">Sieć Energetyczna</text>
+              <text id="v-grid" x="104" y="66" class="t-big">— W</text>
+              <text id="v-grid-st" x="104" y="86" class="t-sub">—</text>
+              <line x1="20" y1="108" x2="242" y2="108" stroke="rgba(255,255,255,0.08)"/>
+              <text x="20" y="134" class="t-sub">Napięcia L1 / L2 / L3</text>
+              <text id="v-volts" x="20" y="158" class="t-val" style="fill:#7dd3fc">—</text>
+              <text x="20" y="186" class="t-sub">Limit zabezpieczenia</text><text x="242" y="186" text-anchor="end" class="t-sub">253.0 V</text>
+              <text x="20" y="210" class="t-sub">Dziś Imp / Eksp</text><text id="v-grid-day" x="242" y="210" text-anchor="end" class="t-val">—</text>
+            </g>
+
+            <!-- 5. BOTTOM NODE: 2.5D SOLAX TRIPLE POWER T30 STACKED BATTERY -->
+            <g class="clickable" data-entity="${e.bat_soc}" transform="translate(300, 392)">
+              <rect class="card-bg" width="460" height="106" rx="26" fill="url(#glassCard)" stroke="url(#glassBorder)" stroke-width="1.5"/>
+              <g transform="translate(18, 12)">
+                <polygon points="68,8 80,14 80,82 68,86" fill="#1e293b" stroke="#475569" stroke-width="0.8"/>
+                <rect x="10" y="6" width="58" height="18" rx="4" fill="#334155" stroke="#94a3b8" stroke-width="1"/>
+                <circle cx="22" cy="15" r="2.5" fill="#4ade80" filter="url(#glow)" class="led-pulse"/>
+                <rect x="10" y="26" width="58" height="18" rx="3" fill="url(#tp30Body)"/>
+                <rect x="10" y="46" width="58" height="18" rx="3" fill="url(#tp30Body)"/>
+                <rect x="10" y="66" width="58" height="18" rx="3" fill="url(#tp30Body)"/>
+                <rect x="31" y="22" width="16" height="58" rx="5" fill="#020617" stroke="#475569" stroke-width="1"/>
+                <g clip-path="url(#batBarClip)">
+                  <rect id="bat-fill" x="33" y="68" width="12" height="10" fill="url(#batBarGrad)" filter="url(#glow)"/>
+                  <path d="M25 34 Q33 30 41 34 T57 34 L57 46 L25 46 Z" fill="#ffffff" fill-opacity="0.24" class="wave-anim"/>
+                </g>
+              </g>
+              <text x="114" y="34" class="t-title">Magazyn SolaX Triple Power T30</text>
+              <text id="v-soc" x="114" y="62" class="t-big" style="fill:#4ade80">—%</text>
+              <text id="v-bat-sub" x="114" y="84" class="t-sub">Zapas: —</text>
+              <line x1="306" y1="18" x2="306" y2="88" stroke="rgba(255,255,255,0.1)"/>
+              <text x="324" y="38" class="t-sub">Moc baterii</text>
+              <text id="v-bat-w" x="324" y="66" class="t-big">— W</text>
+              <text id="v-bat-st" x="324" y="84" class="t-sub">Czuwanie</text>
+            </g>
+          </svg>
+        </div>
+      </ha-card>
+    `;
+
+    const diagBtn = this.shadowRoot.getElementById("btn-diag");
+    if (diagBtn) diagBtn.addEventListener("click", () => navigateTo(this._config.popup_hash));
+    this.shadowRoot.querySelectorAll(".clickable").forEach((el) => {
+      el.addEventListener("click", () => openMoreInfo(this, el.dataset.entity));
+    });
+  }
+
+  _updateValues() {
+    if (!this._hass) return;
+    const h = this._hass;
+    const e = this._entities;
+    const $ = (id) => this.shadowRoot.getElementById(id);
+
+    const pv = numState(h, e.pv_total, 0);
+    const s1 = numState(h, e.mppt1, 0);
+    const s2 = numState(h, e.mppt2, 0);
+    const hm = numState(h, e.ac_power, 0);
+    const grid = numState(h, e.grid_power, 0);
+    const batW = numState(h, e.bat_power, 0);
+    const soc = numState(h, e.bat_soc, 0);
+    const peak = Number(this._config.pv_peak_w) || 10000;
+
+    // PV
+    $("v-pv").textContent = `${Math.round(pv).toLocaleString("pl-PL")} W`;
+    $("v-pv-sub").textContent = `${Math.round((pv / peak) * 100)}% mocy • Dziś ${fmt(numState(h, e.daily_yield), 1, " kWh")}`;
+    $("v-s1").textContent = `${Math.round(s1)} W`;
+    $("v-s2").textContent = `${Math.round(s2)} W`;
+    $("bar-s1").setAttribute("width", Math.min(130, Math.round((s1 / (peak * 0.55)) * 130)));
+    $("bar-s2").setAttribute("width", Math.min(130, Math.round((s2 / (peak * 0.55)) * 130)));
+    $("pv-sun").setAttribute("fill-opacity", pv > 150 ? "0.3" : "0.04");
+    this._setFlow(["f-pv-bed", "f-pv-r1", "f-pv-c1"], pv > 50);
+
+    // Inverter
+    $("v-eff").textContent = fmt(numState(h, e.inv_eff), 1, "%");
+    $("v-inv-t").textContent = `${fmt(numState(h, e.inv_temp), 0, "°C")} • ${fmt(numState(h, e.ac_freq), 1, "Hz")}`;
+    $("v-inv-st").textContent = strState(h, e.inv_status, "HYBRID G4").toUpperCase().slice(0, 16);
+    const invDash = Math.min(214, Math.round((Math.max(pv, hm) / peak) * 214));
+    $("inv-ring").setAttribute("stroke-dasharray", `${invDash} 214`);
+
+    // Home + 3 phases + Heat pump energy consumption
+    $("v-hm").textContent = `${Math.round(hm).toLocaleString("pl-PL")} W`;
+    $("win-1").setAttribute("opacity", Math.min(1, 0.35 + (hm / 6000) * 0.65).toFixed(2));
+    $("v-l1").textContent = `${fmt(numState(h, e.ac_p1), 0, " W")}`;
+    $("v-l2").textContent = `${fmt(numState(h, e.ac_p2), 0, " W")}`;
+    $("v-l3").textContent = `${fmt(numState(h, e.ac_p3), 0, " W")}`;
+    this._setFlow(["f-hm-bed", "f-hm-r1", "f-hm-c1"], hm > 50);
+
+    const hpCo = numState(h, e.hp_consumed_co, 0);
+    const hpCwu = numState(h, e.hp_consumed_cwu, 0);
+    const hpTot = hpCo + hpCwu;
+    const hpHz = numState(h, e.hp_freq, 0);
+    const hpOn = boolState(h, e.hp_compressor) || hpHz > 0;
+    $("v-hp-kwh").textContent = `${hpTot.toFixed(1)} kWh`;
+    $("v-hm-hp-st").textContent = hpOn ? `PC aktywna (${Math.round(hpHz)} Hz)` : "PC: Postój";
+    $("v-hm-hp-st").style.fill = hpOn ? "#fdba74" : "#94a3b8";
+    if ($("hp-pill")) {
+      $("hp-pill").textContent = `🔥 Pompa ciepła dziś: ${hpTot.toFixed(1)} kWh${hpOn ? ` (${Math.round(hpHz)} Hz)` : ""}`;
+    }
+
+    // Battery TP30
+    $("v-soc").textContent = `${Math.round(soc)}%`;
+    $("v-bat-sub").textContent = `Zapas: ${fmt(numState(h, e.bat_rem), 1, " kWh")} • ${fmt(numState(h, e.bat_temp), 0, "°C")} • ${fmt(numState(h, e.bat_cycles), 0)} cykli`;
+    const fillH = Math.max(6, Math.round((soc / 100) * 54));
+    $("bat-fill").setAttribute("y", 78 - fillH);
+    $("bat-fill").setAttribute("height", fillH);
+    if (batW > 50) {
+      $("v-bat-w").textContent = `+${Math.round(batW)} W`;
+      $("v-bat-w").style.fill = "#4ade80";
+      $("v-bat-st").textContent = "Ładowanie";
+      this._setFlow(["f-bc-bed", "f-bc-r1", "f-bc-c1"], true);
+      this._setFlow(["f-bd-bed", "f-bd-r1", "f-bd-c1"], false);
+    } else if (batW < -50) {
+      $("v-bat-w").textContent = `${Math.round(batW)} W`;
+      $("v-bat-w").style.fill = "#22d3ee";
+      $("v-bat-st").textContent = "Rozładowywanie";
+      this._setFlow(["f-bc-bed", "f-bc-r1", "f-bc-c1"], false);
+      this._setFlow(["f-bd-bed", "f-bd-r1", "f-bd-c1"], true);
+    } else {
+      $("v-bat-w").textContent = "0 W";
+      $("v-bat-w").style.fill = "#94a3b8";
+      $("v-bat-st").textContent = "Postój";
+      this._setFlow(["f-bc-bed", "f-bc-r1", "f-bc-c1", "f-bd-bed", "f-bd-r1", "f-bd-c1"], false);
+    }
+
+    // Grid & Voltages
+    const v1 = numState(h, e.ac_v1), v2 = numState(h, e.ac_v2), v3 = numState(h, e.ac_v3);
+    const maxV = Math.max(v1 || 0, v2 || 0, v3 || 0);
+    const overV = maxV >= 250;
+    $("v-volts").textContent = `${fmt(v1, 0, "V")} · ${fmt(v2, 0, "V")} · ${fmt(v3, 0, "V")}`;
+    $("v-volts").style.fill = overV ? "#f87171" : "#7dd3fc";
+    $("v-grid-day").textContent = `${fmt(numState(h, e.daily_import), 1)} / ${fmt(numState(h, e.daily_export), 1, " kWh")}`;
+    if ($("v-pill")) $("v-pill").classList.toggle("hidden", !overV);
+
+    if (grid > 50) {
+      $("v-grid").textContent = `+${Math.round(grid)} W`;
+      $("v-grid").style.fill = "#4ade80";
+      $("v-grid-st").textContent = "Eksport do sieci";
+      $("grid-ico").setAttribute("stroke", "#4ade80");
+      $("grid-aura").setAttribute("fill", "#22c55e");
+      this._setFlow(["f-ge-bed", "f-ge-r1", "f-ge-c1"], true);
+      this._setFlow(["f-gi-bed", "f-gi-r1", "f-gi-c1"], false);
+    } else if (grid < -50) {
+      $("v-grid").textContent = `${Math.round(grid)} W`;
+      $("v-grid").style.fill = "#60a5fa";
+      $("v-grid-st").textContent = "Pobór z sieci";
+      $("grid-ico").setAttribute("stroke", "#60a5fa");
+      $("grid-aura").setAttribute("fill", "#3b82f6");
+      this._setFlow(["f-ge-bed", "f-ge-r1", "f-ge-c1"], false);
+      this._setFlow(["f-gi-bed", "f-gi-r1", "f-gi-c1"], true);
+    } else {
+      $("v-grid").textContent = "0 W";
+      $("v-grid").style.fill = "#94a3b8";
+      $("v-grid-st").textContent = "Autokonsumpcja";
+      this._setFlow(["f-ge-bed", "f-ge-r1", "f-ge-c1", "f-gi-bed", "f-gi-r1", "f-gi-c1"], false);
+    }
+
+    // Ambient lighting
+    const card = $("card");
+    let theme = { glow: "rgba(59,130,246,0.15)", border: "rgba(96,165,250,0.4)", color: "#3b82f6", label: "🌙 Praca z sieci" };
+    if (pv > 500) theme = { glow: "rgba(250,204,21,0.16)", border: "rgba(250,204,21,0.45)", color: "#facc15", label: grid > 50 ? "☀ PV • Eksport" : "☀ PV • Autokonsumpcja" };
+    else if (batW < -50) theme = { glow: "rgba(34,211,238,0.16)", border: "rgba(34,211,238,0.45)", color: "#22d3ee", label: "🔋 Zasilanie z baterii" };
+
+    card.style.setProperty("--ambient-glow", theme.glow);
+    card.style.setProperty("--stage-border", theme.border);
+    $("center-aura").setAttribute("fill", theme.color);
+    $("inv-led").setAttribute("fill", theme.color);
+    $("inv-ring").setAttribute("stroke", theme.color);
+    if ($("st-pill")) {
+      $("st-pill").textContent = theme.label;
+      $("st-pill").style.color = theme.color;
+      $("st-pill").style.borderColor = theme.border;
+    }
+  }
+}
+
+class AuroraSolaxHubCardEditor extends HTMLElement {
+  setConfig(config) {
+    this._config = { ...config };
+    this._render();
+  }
+  _render() {
+    this.innerHTML = `
+      <div style="display:grid;gap:12px;padding:8px 0;">
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:13px;">Tytuł karty
+          <input id="title" type="text" value="${this._config.title || ""}" style="padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);" />
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:13px;">ID Falownika SolaX
+          <input id="inverter_id" type="text" value="${this._config.inverter_id || "h34t10h7309001"}" style="padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);font-family:monospace;" />
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:13px;">ID Baterii TP30
+          <input id="battery_id" type="text" value="${this._config.battery_id || "tp30ah806ad132"}" style="padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);font-family:monospace;" />
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:13px;">ID Elektrowni (Plant ID)
+          <input id="plant_id" type="text" value="${this._config.plant_id || "1556702531429089282"}" style="padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);font-family:monospace;" />
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:13px;">Prefiks encji Pompy Ciepła (LWZ)
+          <input id="lwz_prefix" type="text" value="${this._config.lwz_prefix || "kotlownia_stiebel_eltron_lwz_x04_sol_"}" style="padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);font-family:monospace;" />
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:13px;">Hash pop-upa diagnostyki
+          <input id="popup_hash" type="text" value="${this._config.popup_hash || "#solax-diag"}" style="padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);" />
+        </label>
+      </div>
+    `;
+    ["title", "inverter_id", "battery_id", "plant_id", "lwz_prefix", "popup_hash"].forEach((key) => {
+      this.querySelector(`#${key}`).addEventListener("change", (ev) => {
+        this._config = { ...this._config, [key]: ev.target.value };
+        this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: this._config }, bubbles: true, composed: true }));
+      });
+    });
+  }
+}
+
+/* ============================================================================
  * REGISTER CUSTOM ELEMENTS & HOME ASSISTANT CARD PICKER
  * ============================================================================ */
 if (!customElements.get("aurora-lwz-hub-card")) {
@@ -2299,6 +2841,12 @@ if (!customElements.get("aurora-weather-analytics-card")) {
 }
 if (!customElements.get("aurora-weather-analytics-card-editor")) {
   customElements.define("aurora-weather-analytics-card-editor", AuroraWeatherAnalyticsCardEditor);
+}
+if (!customElements.get("aurora-solax-hub-card")) {
+  customElements.define("aurora-solax-hub-card", AuroraSolaxHubCard);
+}
+if (!customElements.get("aurora-solax-hub-card-editor")) {
+  customElements.define("aurora-solax-hub-card-editor", AuroraSolaxHubCardEditor);
 }
 
 window.customCards = window.customCards || [];
@@ -2326,7 +2874,14 @@ window.customCards.push(
     name: "Aurora Weather Analytics (Statystyki Pogody)",
     description: "Statystyki wielookresowe (24h/7d/30d/12m), ekstrema, porywy, opady i korelacja PV.",
     preview: true,
+  },
+  {
+    type: "aurora-solax-hub-card",
+    name: "Aurora SolaX Energy Hub (X3 + TP30)",
+    description: "Realistyczne urządzenia 2.5D (PV, SolaX X3, TP30, Dom, Sieć) + zużycie energii przez pompę ciepła.",
+    preview: true,
   }
 );
+
 
 
