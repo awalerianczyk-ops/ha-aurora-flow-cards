@@ -4,7 +4,7 @@
 
 Modułowy zestaw nowoczesnych kart Home Assistant w estetyce **Spatial Obsidian + Multi-Layer Aurora Ribbons + realistyczne urządzenia 2.5D SVG** (zero zewnętrznych zależności, czysty ES Module / Web Components).
 
-## Zawartość paczki (`v1.8.2`)
+## Zawartość paczki (`v1.10.0`)
 
 | Karta | Przeznaczenie | Przykładowy YAML |
 | --- | --- | --- |
@@ -15,10 +15,11 @@ Modułowy zestaw nowoczesnych kart Home Assistant w estetyce **Spatial Obsidian 
 | `custom:aurora-solax-hub-card` | **SolaX X3 Hybrid + TP30** — realistyczne grafiki 2.5D (PV, falownik, bateria, dom, sieć), 3 fazy + zużycie energii przez pompę ciepła | [solax-neon-aurora-dashboard.yaml](examples/solax-neon-aurora-dashboard.yaml) |
 | `custom:aurora-blinds-hub-card` | **Żaluzje fasadowe Somfy** — podgląd 2.5D wysokości i kąta lamel, presety kąta 1-klik, akcje strefowe i ochrona wiatrowa Sencor | [rolety-aurora-dashboard.yaml](examples/rolety-aurora-dashboard.yaml) |
 | `custom:aurora-lights-hub-card` | **Centrum Oświetlenia (Hue / Govee / Twinkly)** — ikony opraw 2.5D, wbudowane Koło Barw 360° + CCT, pod-punkty/segmenty, 3 zakładki (`Sterowanie` / `Sceny i Auto` / `Opisy`) | [oswietlenie-aurora-dashboard.yaml](examples/oswietlenie-aurora-dashboard.yaml) + [ha-packages-oswietlenie-aurora.yaml](examples/ha-packages-oswietlenie-aurora.yaml) |
+| `custom:aurora-miele-hub-card` | **Miele AGD + Chłodziarka BioFresh (v2)** — wyraziste sceny 2.5D (`112×116px`), poświata Aurora przy pracy, wstęga postępu, Zmywarka AutoDos, Pralka TwinDos, Piekarnik Parowy, Płyta 6-polowa + Okap, HydroBreeze + doradca PV SolaX | [miele-aurora-dashboard.yaml](examples/miele-aurora-dashboard.yaml) |
 
 ### Wbudowana paczka ikon `aurora:*`
 Dostępna w całym Home Assistant:
-`aurora:lwz-unit`, `aurora:floor-heating`, `aurora:recuperator`, `aurora:cwu-tank`, `aurora:solax-pv`, `aurora:battery`, `aurora:sprinkler`, `aurora:drip-line`, `aurora:blinds`, `aurora:lights`.
+`aurora:lwz-unit`, `aurora:floor-heating`, `aurora:recuperator`, `aurora:cwu-tank`, `aurora:solax-pv`, `aurora:battery`, `aurora:sprinkler`, `aurora:drip-line`, `aurora:blinds`, `aurora:lights`, `aurora:miele`.
 
 ## Instalacja przez HACS (1 kliknięcie)
 1. Kliknij niebieski przycisk **Open HACS Repository** powyżej (lub w HACS dodaj własne repozytorium `https://github.com/awalerianczyk-ops/ha-aurora-flow-cards`, kategoria **Dashboard**).
