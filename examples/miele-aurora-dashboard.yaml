@@ -1,0 +1,16 @@
+views:
+  - title: Miele AGD
+    path: miele
+    icon: aurora:miele
+    type: sections
+    max_columns: 3
+    sections:
+      - type: grid
+        column_span: 3
+        cards:
+          - type: custom:aurora-miele-hub-card
+            title: Miele Kitchen & Laundry Hub
+            grid_options:
+              columns: full
+            pv_power_entity: sensor.system_solax_developer_mppttotal_input_power_device_h34t10h7309001
+            battery_soc_entity: sensor.system_solax_developer_battery_soc_device_tp30ah806ad132
