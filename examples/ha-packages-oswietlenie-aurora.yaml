@@ -1,0 +1,358 @@
+# ==============================================================================
+# AURORA OŚWIETLENIE — Pakiet Pomocników i Automatyzacji Home Assistant
+# Umieść w: /config/packages/aurora_oswietlenie.yaml
+# (upewnij się, że w configuration.yaml masz pod `homeassistant:`:
+#   packages: !include_dir_named packages )
+# ==============================================================================
+
+input_boolean:
+  aurora_auto_smart_dusk:
+    name: "Inteligentny zmierzch (Sencor + Przesunięcie)"
+    icon: mdi:weather-sunset-down
+  aurora_auto_lights_watchdog:
+    name: "Watchdog oświetlenia (Weryfikacja i auto-naprawa)"
+    icon: mdi:shield-check-outline
+  aurora_auto_goodnight_blinds:
+    name: "Tryb Dobranoc (Korelacja z roletami)"
+    icon: mdi:blinds-horizontal-closed
+  aurora_auto_eco_battery:
+    name: "Ochrona baterii TP30 (Eco Noc)"
+    icon: mdi:battery-heart-variant
+  aurora_auto_welcome_home:
+    name: "Scena Powitanie (Przyjazd po zmroku)"
+    icon: mdi:home-account
+
+input_number:
+  aurora_dusk_offset_min:
+    name: "Przesunięcie względem zachodu słońca"
+    min: -60
+    max: 60
+    step: 5
+    unit_of_measurement: "min"
+    icon: mdi:clock-edit-outline
+    initial: -15
+  aurora_dusk_solar_threshold:
+    name: "Próg zachmurzenia Sencor (W/m²)"
+    min: 5
+    max: 120
+    step: 5
+    unit_of_measurement: "W/m²"
+    icon: mdi:weather-sunny-alert
+    initial: 25
+  aurora_goodnight_delay_min:
+    name: "Opóźnienie wygaszania po zamknięciu rolet"
+    min: 1
+    max: 60
+    step: 1
+    unit_of_measurement: "min"
+    icon: mdi:timer-outline
+    initial: 10
+  aurora_eco_soc_threshold:
+    name: "Próg SOC baterii TP30 (Eco Noc)"
+    min: 5
+    max: 50
+    step: 5
+    unit_of_measurement: "%"
+    icon: mdi:battery-low
+    initial: 15
+
+automation:
+  # ----------------------------------------------------------------------------
+  # 1. INTELIGENTNY ZMIERZCH (Sencor W/m² + dynamiczne przesunięcie od zachodu)
+  # ----------------------------------------------------------------------------
+  - id: aurora_lights_smart_dusk
+    alias: "Aurora: Inteligentny zmierzch (Sencor + Przesunięcie)"
+    mode: single
+    trigger:
+      # A) Wyzwolenie co 5 min w oknie popołudniowo-wieczornym (sprawdza przesunięcie)
+      - platform: time_pattern
+        minutes: "/5"
+      # B) Nagłe ściemnienie wg czujnika Sencor W/m²
+      - platform: numeric_state
+        entity_id: sensor.weather_station_sws_12500_solar_irradiance
+        below: input_number.aurora_dusk_solar_threshold
+        for:
+          minutes: 3
+    condition:
+      - condition: state
+        entity_id: input_boolean.aurora_auto_smart_dusk
+        state: "on"
+      # Tylko w oknie 13:30 - 22:00 (unikamy poranka i późnej nocy)
+      - condition: time
+        after: "13:30:00"
+        before: "22:00:00"
+      # Warunek: albo minął (zachód + przesunięcie), albo słońce Sencor < próg przy niskim słońcu (< 12°)
+      - condition: template
+        value_template: >-
+          {% set offset_min = states('input_number.aurora_dusk_offset_min') | float(0) %}
+          {% set next_set = as_timestamp(states('sensor.sun_next_setting'), 0) %}
+          {% set elev = state_attr('sun.sun', 'elevation') | float(90) %}
+          {% set solar = states('sensor.weather_station_sws_12500_solar_irradiance') | float(999) %}
+          {% set solar_thr = states('input_number.aurora_dusk_solar_threshold') | float(25) %}
+          {% set time_ok = (now().timestamp() >= (next_set + offset_min * 60)) or (elev <= 0) %}
+          {% set cloudy_dusk = (elev < 12) and (solar <= solar_thr) %}
+          {{ time_ok or cloudy_dusk }}
+      # Nie uruchamiaj ponownie, jeśli główne strefy już świecą
+      - condition: template
+        value_template: >-
+          {{ is_state('light.ogrod_ogrod', 'off')
+             or is_state('light.podjazd_podjazd', 'off')
+             or is_state('light.ganek_ganek', 'off') }}
+    action:
+      - service: light.turn_on
+        target:
+          entity_id:
+            - light.ogrod_ogrod
+            - light.taras_taras
+            - light.podjazd_podjazd
+            - light.ganek_ganek
+            - light.brzoza
+        data:
+          brightness_pct: 70
+          transition: 5
+
+  # ----------------------------------------------------------------------------
+  # 2. WATCHDOG OŚWIETLENIA (Weryfikacja po zachodzie + auto-naprawa Hue/Govee)
+  # Sprawdza, czy lampy z aktywnych harmonogramów Hue Bridge / Govee faktycznie
+  # się włączyły. W razie chwilowego zaniku sieci/MQTT ponawia komendę, a przy
+  # trwałym problemie wysyła alert na telefon (notify.sm_s938b).
+  # ----------------------------------------------------------------------------
+  - id: aurora_lights_watchdog
+    alias: "Aurora: Watchdog oświetlenia (Weryfikacja Hue/Govee)"
+    mode: single
+    trigger:
+      - platform: time_pattern
+        minutes: "/15"
+      # Natychmiastowa weryfikacja 3 min po przywróceniu połączenia MQTT Govee
+      - platform: state
+        entity_id: sensor.govee_integration_mqtt_status
+        to: "connected"
+        for:
+          minutes: 1
+    condition:
+      - condition: state
+        entity_id: input_boolean.aurora_auto_lights_watchdog
+        state: "on"
+      # Aktywny wyłącznie po zachodzie (+ przesunięcie + 3 min bufora na własne sterowniki) do 22:30
+      - condition: time
+        before: "22:30:00"
+      - condition: template
+        value_template: >-
+          {% set elev = state_attr('sun.sun', 'elevation') | float(90) %}
+          {{ elev < -1.0 }}
+    action:
+      # 1) Weryfikacja strefy Ogród (jeśli aktywna automatyzacja Hue Ogród lub Inteligentny Zmierzch)
+      - if:
+          - condition: or
+            conditions:
+              - condition: state
+                entity_id: switch.hue_bridge_automation_ogrod_lampy
+                state: "on"
+              - condition: state
+                entity_id: input_boolean.aurora_auto_smart_dusk
+                state: "on"
+          - condition: template
+            value_template: >-
+              {{ is_state('light.ogrod_ogrod', 'off') or is_state('light.taras_taras', 'off') }}
+        then:
+          - service: light.turn_on
+            target:
+              entity_id:
+                - light.ogrod_ogrod
+                - light.taras_taras
+            data:
+              brightness_pct: 70
+
+      # 2) Weryfikacja strefy Wejście / Podjazd (jeśli aktywna automatyzacja Hue Wejście lub Inteligentny Zmierzch)
+      - if:
+          - condition: or
+            conditions:
+              - condition: state
+                entity_id: switch.hue_bridge_automation_oswietlenie_wejscie
+                state: "on"
+              - condition: state
+                entity_id: input_boolean.aurora_auto_smart_dusk
+                state: "on"
+          - condition: template
+            value_template: >-
+              {{ is_state('light.ganek_ganek', 'off') or is_state('light.podjazd_podjazd', 'off') }}
+        then:
+          - service: light.turn_on
+            target:
+              entity_id:
+                - light.ganek_ganek
+                - light.podjazd_podjazd
+            data:
+              brightness_pct: 80
+
+      # 3) Weryfikacja Govee Brzoza (gdy MQTT połączone i connectivity = on)
+      - if:
+          - condition: state
+            entity_id: input_boolean.aurora_auto_smart_dusk
+            state: "on"
+          - condition: state
+            entity_id: sensor.govee_integration_mqtt_status
+            state: "connected"
+          - condition: state
+            entity_id: binary_sensor.brzoza_connectivity
+            state: "on"
+          - condition: state
+            entity_id: light.brzoza
+            state: "off"
+        then:
+          - service: light.turn_on
+            target:
+              entity_id: light.brzoza
+            data:
+              brightness_pct: 60
+
+      # 4) Alert na telefon, jeśli kluczowe lampy są nadal unavailable / brak MQTT
+      - delay:
+          seconds: 20
+      - if:
+          - condition: template
+            value_template: >-
+              {% set dead = [
+                'light.ogrod_ogrod', 'light.taras_taras', 'light.podjazd_podjazd',
+                'light.ganek_ganek', 'light.permanent_lights_2', 'light.brzoza'
+              ] | select('is_state', 'unavailable') | list %}
+              {{ (dead | length > 0) or (states('sensor.govee_integration_mqtt_status') != 'connected') }}
+        then:
+          - service: notify.sm_s938b
+            data:
+              title: "⚠️ Watchdog Oświetlenia"
+              message: >-
+                {% set dead = [
+                  'light.ogrod_ogrod', 'light.taras_taras', 'light.podjazd_podjazd',
+                  'light.ganek_ganek', 'light.permanent_lights_2', 'light.brzoza'
+                ] | select('is_state', 'unavailable') | list %}
+                Problem z łącznością lamp: {{ dead | join(', ') if dead else 'brak' }}.
+                Govee MQTT: {{ states('sensor.govee_integration_mqtt_status') }}.
+
+  # ----------------------------------------------------------------------------
+  # 3. TRYB DOBRANOC (Korelacja z zamknięciem rolet w salonie po zmroku)
+  # ----------------------------------------------------------------------------
+  - id: aurora_lights_goodnight_blinds
+    alias: "Aurora: Tryb Dobranoc (Korelacja z roletami)"
+    mode: restart
+    trigger:
+      - platform: state
+        entity_id:
+          - cover.salon_przeszklenie
+          - cover.hswyjscie
+          - cover.taras_1
+        to: "closed"
+    condition:
+      - condition: state
+        entity_id: input_boolean.aurora_auto_goodnight_blinds
+        state: "on"
+      - condition: time
+        after: "20:00:00"
+      # Wszystkie 3 główne rolety tarasowo-salonowe zamknięte
+      - condition: state
+        entity_id: cover.salon_przeszklenie
+        state: "closed"
+      - condition: state
+        entity_id: cover.hswyjscie
+        state: "closed"
+      - condition: state
+        entity_id: cover.taras_1
+        state: "closed"
+    action:
+      - delay:
+          minutes: "{{ states('input_number.aurora_goodnight_delay_min') | int(10) }}"
+      - service: light.turn_off
+        target:
+          entity_id:
+            - light.ogrod_ogrod
+            - light.taras_taras
+            - light.balkony_balkony
+            - light.outdoor_strip_light
+            - light.outdoor_spotlights
+            - light.flood_lights
+            - light.flood_lights2
+            - light.flood_lights3
+            - light.triad_flood_light
+            - light.brzoza
+      # Zostaw delikatne światło na ganku (20%)
+      - service: light.turn_on
+        target:
+          entity_id: light.ganek_ganek
+        data:
+          brightness_pct: 20
+
+  # ----------------------------------------------------------------------------
+  # 4. OCHRONA BATERII TP30 (Eco Noc — wygasza dekoracje przy niskim SOC)
+  # ----------------------------------------------------------------------------
+  - id: aurora_lights_eco_battery
+    alias: "Aurora: Ochrona baterii TP30 (Eco Noc)"
+    mode: single
+    trigger:
+      - platform: numeric_state
+        entity_id: sensor.system_solax_developer_battery_soc_device_tp30ah806ad132
+        below: input_number.aurora_eco_soc_threshold
+      - platform: time
+        at: "22:30:00"
+    condition:
+      - condition: state
+        entity_id: input_boolean.aurora_auto_eco_battery
+        state: "on"
+      - condition: time
+        after: "22:29:00"
+        before: "05:00:00"
+      - condition: numeric_state
+        entity_id: sensor.system_solax_developer_battery_soc_device_tp30ah806ad132
+        below: input_number.aurora_eco_soc_threshold
+    action:
+      - service: light.turn_off
+        target:
+          entity_id:
+            - light.permanent_lights_2
+            - light.flood_lights
+            - light.flood_lights2
+            - light.flood_lights3
+            - light.triad_flood_light
+            - light.outdoor_strip_light
+            - light.outdoor_spotlights
+            - light.ganek_wejscie
+            - light.garaz_garaz1
+            - light.garaz_garaz2
+            - light.garaz_garaz3
+            - light.garaz_garaz4
+            - light.garaz_garaz5
+            - light.garaz_garaz6
+
+  # ----------------------------------------------------------------------------
+  # 5. SCENA POWITANIE (Przyjazd po zmroku -> Podjazd + Ganek 100% na 5 min)
+  # ----------------------------------------------------------------------------
+  - id: aurora_lights_welcome_home
+    alias: "Aurora: Scena Powitanie (Przyjazd po zmroku)"
+    mode: restart
+    trigger:
+      - platform: state
+        entity_id: person.arek
+        to: "home"
+    condition:
+      - condition: state
+        entity_id: input_boolean.aurora_auto_welcome_home
+        state: "on"
+      - condition: state
+        entity_id: sun.sun
+        state: "below_horizon"
+    action:
+      - service: light.turn_on
+        target:
+          entity_id:
+            - light.podjazd_podjazd
+            - light.ganek_ganek
+        data:
+          brightness_pct: 100
+      - delay:
+          minutes: 5
+      - service: light.turn_on
+        target:
+          entity_id:
+            - light.podjazd_podjazd
+            - light.ganek_ganek
+        data:
+          brightness_pct: 45
