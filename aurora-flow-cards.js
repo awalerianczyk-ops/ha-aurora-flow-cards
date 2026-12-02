@@ -1,7 +1,7 @@
 /**
- * Aurora Flow Cards for Home Assistant (v1.4.0)
+ * Aurora Flow Cards for Home Assistant (v1.5.0)
  * Modular Spatial Obsidian + Multi-Layer Aurora Ribbons cards & custom icons
- * Designed for Stiebel Eltron LWZ, Sencor SWS 12500, SolaX X3 + TP30 PV & Somfy Venetian Blinds.
+ * Designed for Stiebel Eltron LWZ, Sencor SWS 12500, SolaX X3 + TP30 PV, Somfy Blinds & Hue/Govee/Twinkly Lights.
  *
  * Registered components:
  *  - custom:aurora-lwz-hub-card           (Animated thermal & ventilation flow hub)
@@ -10,10 +10,11 @@
  *  - custom:aurora-weather-analytics-card (Multi-period weather stats, extremes & insights via HA Recorder)
  *  - custom:aurora-solax-hub-card         (SolaX X3 + TP30 realistic 2.5D hardware hub + LWZ heat pump energy)
  *  - custom:aurora-blinds-hub-card        (2.5D Venetian Blinds & Covers hub with live slat tilt, presets & wind guard)
- *  - window.customIcons.aurora            (Custom SVG icon pack: aurora:lwz-unit, aurora:solax-pv, aurora:blinds, etc.)
+ *  - custom:aurora-lights-hub-card        (Unified Hue / Govee / Twinkly lighting hub with RGB glow, scenes & DreamView)
+ *  - window.customIcons.aurora            (Custom SVG icon pack: aurora:lwz-unit, aurora:solax-pv, aurora:blinds, aurora:lights, etc.)
  */
 
-const CARD_VERSION = "1.4.0";
+const CARD_VERSION = "1.5.0";
 console.info(
   `%c AURORA-FLOW-CARDS %c v${CARD_VERSION} `,
   "color:#fff;background:#f97316;font-weight:700;padding:2px 6px;border-radius:4px 0 0 4px;",
@@ -43,6 +44,8 @@ const AURORA_ICONS = {
     "M2 6h20v3H2V6zm4 6c0 0-2 2.8-2 4.2a2 2 0 0 0 4 0C8 14.8 6 12 6 12zm6 2c0 0-2 2.8-2 4.2a2 2 0 0 0 4 0C14 16.8 12 14 12 14zm6-2c0 0-2 2.8-2 4.2a2 2 0 0 0 4 0C20 14.8 18 12 18 12z",
   "blinds":
     "M3 3h18v18H3V3zm2 2v2h14V5H5zm0 4v2h14V9H5zm0 4v2h14v-2H5zm0 4v2h14v-2H5z",
+  "lights":
+    "M12 2a7 7 0 0 0-4 12.74V17a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2v-2.26A7 7 0 0 0 12 2zm-2 19h4v1a1 1 0 0 1-1 1h-2a1 1 0 0 1-1-1v-1zm2-17a5 5 0 0 1 2.7 9.21l-.7.45V17h-4v-3.34l-.7-.45A5 5 0 0 1 12 4z",
 };
 
 window.customIcons = window.customIcons || {};
@@ -3696,6 +3699,733 @@ class AuroraBlindsHubCardEditor extends HTMLElement {
 }
 
 /* ============================================================================
+ * 8. CARD 7: custom:aurora-lights-hub-card
+ * Spatial Obsidian + Aurora Unified Lighting Hub (Philips Hue, Govee, Twinkly)
+ * Dynamic RGB/CCT glow, brightness sliders, inline scene/mode selects,
+ * DreamView & Music Mode toggles, Hue Bridge automations & astronomy bar.
+ * ============================================================================ */
+function auroraLightHex(st) {
+  if (!st || st.state !== "on") return "#fbbf24";
+  const rgb = st.attributes?.rgb_color;
+  if (Array.isArray(rgb) && rgb.length === 3) {
+    return (
+      "#" +
+      rgb
+        .map((c) => Math.max(0, Math.min(255, Math.round(Number(c) || 0))).toString(16).padStart(2, "0"))
+        .join("")
+    );
+  }
+  const k = Number(st.attributes?.color_temp_kelvin);
+  if (Number.isFinite(k) && k > 0) {
+    if (k <= 2700) return "#fbbf24";
+    if (k <= 3500) return "#fde68a";
+    if (k <= 4500) return "#f8fafc";
+    return "#bae6fd";
+  }
+  return "#fbbf24";
+}
+
+function auroraHexRgba(hex, alpha) {
+  const clean = String(hex || "#fbbf24").replace("#", "");
+  if (clean.length !== 6) return `rgba(251,191,36,${alpha})`;
+  const n = parseInt(clean, 16);
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${alpha})`;
+}
+
+function auroraFmtClock(isoStr) {
+  if (!isoStr || isoStr === "unknown" || isoStr === "unavailable") return "—";
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+class AuroraLightsHubCard extends HTMLElement {
+  static getConfigElement() {
+    return document.createElement("aurora-lights-hub-card-editor");
+  }
+  static getStubConfig() {
+    return {
+      title: "Centrum Oświetlenia",
+      sun_setting_entity: "sensor.sun_next_setting",
+      sun_dusk_entity: "sensor.sun_next_dusk",
+      solar_entity: "sensor.weather_station_sws_12500_solar_irradiance",
+      mqtt_status_entity: "sensor.govee_integration_mqtt_status",
+      hide_offline_default: true,
+      automations: [],
+      zones: [],
+    };
+  }
+
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._activeZone = "all";
+    this._onlyOn = false;
+    this._hideOffline = true;
+    this._dragging = false;
+    this._lastSig = "";
+  }
+
+  setConfig(config) {
+    this._config = {
+      title: "Centrum Oświetlenia",
+      sun_setting_entity: "sensor.sun_next_setting",
+      sun_dusk_entity: "sensor.sun_next_dusk",
+      solar_entity: "sensor.weather_station_sws_12500_solar_irradiance",
+      mqtt_status_entity: "sensor.govee_integration_mqtt_status",
+      hide_offline_default: true,
+      automations: [],
+      zones: [],
+      ...config,
+    };
+    this._hideOffline = this._config.hide_offline_default !== false;
+    this._lastSig = "";
+    this._render();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    if (this._dragging) return;
+    const sig = this._computeSig();
+    if (sig !== this._lastSig) {
+      this._lastSig = sig;
+      this._render();
+    }
+  }
+
+  getCardSize() {
+    return 10;
+  }
+
+  _getResolvedZones() {
+    const cfgZones = Array.isArray(this._config?.zones) ? this._config.zones : [];
+    if (cfgZones.length > 0) {
+      return cfgZones.map((z, idx) => ({
+        id: z.id || `zone_${idx}`,
+        name: z.name || `Strefa ${idx + 1}`,
+        icon: z.icon || "💡",
+        entities: (z.entities || []).map((item) =>
+          typeof item === "string" ? { entity: item } : item
+        ),
+      }));
+    }
+    if (!this._hass) return [];
+    const lights = Object.keys(this._hass.states)
+      .filter((id) => id.startsWith("light.") && !id.includes("_segment_"))
+      .sort()
+      .slice(0, 24)
+      .map((entity) => ({ entity }));
+    if (!lights.length) return [];
+    return [{ id: "auto", name: "Oświetlenie", icon: "💡", entities: lights }];
+  }
+
+  _resolveLight(item) {
+    const hass = this._hass;
+    const entity = item.entity;
+    const st = hass?.states?.[entity];
+    const raw = st?.state || "unavailable";
+    const offline = !st || raw === "unavailable" || raw === "unknown";
+    const on = !offline && raw === "on";
+    const attrs = st?.attributes || {};
+    const modes = Array.isArray(attrs.supported_color_modes) ? attrs.supported_color_modes : [];
+    const supportsBri =
+      modes.some((m) => m !== "onoff") || attrs.brightness !== undefined;
+    const supportsColor = modes.some((m) => ["rgb", "rgbw", "rgbww", "hs", "xy"].includes(m));
+    const bri = on
+      ? Number.isFinite(Number(attrs.brightness))
+        ? Math.max(1, Math.round((Number(attrs.brightness) / 255) * 100))
+        : 100
+      : 0;
+    const color = auroraLightHex(st);
+    const slug = entity.replace(/^light\./, "");
+
+    let sceneSelect = item.scene_select || null;
+    if (!sceneSelect && hass) {
+      if (hass.states[`select.${slug}_scene`]) sceneSelect = `select.${slug}_scene`;
+      else if (hass.states[`select.${slug}_mode`]) sceneSelect = `select.${slug}_mode`;
+    }
+    const selSt = sceneSelect ? hass?.states?.[sceneSelect] : null;
+    const sceneOptions = Array.isArray(selSt?.attributes?.options) ? selSt.attributes.options : [];
+    const sceneCurrent = selSt?.state || "";
+
+    let dvSwitch = item.dreamview_switch || null;
+    if (!dvSwitch && hass && hass.states[`switch.${slug}_dreamview`]) {
+      dvSwitch = `switch.${slug}_dreamview`;
+    }
+    const dvOn = dvSwitch ? hass?.states?.[dvSwitch]?.state === "on" : false;
+
+    let musicSwitch = item.music_switch || null;
+    if (!musicSwitch && hass && hass.states[`switch.${slug}_music_mode`]) {
+      musicSwitch = `switch.${slug}_music_mode`;
+    }
+    const musicOn = musicSwitch ? hass?.states?.[musicSwitch]?.state === "on" : false;
+
+    const name = item.name || attrs.friendly_name || slug;
+    const icon = item.icon || "💡";
+
+    return {
+      entity,
+      name,
+      icon,
+      offline,
+      on,
+      bri,
+      color,
+      supportsBri,
+      supportsColor,
+      sceneSelect,
+      sceneOptions,
+      sceneCurrent,
+      dvSwitch,
+      dvOn,
+      musicSwitch,
+      musicOn,
+    };
+  }
+
+  _computeSig() {
+    if (!this._hass || !this._config) return "";
+    const zones = this._getResolvedZones();
+    const parts = [this._activeZone, this._onlyOn ? "1" : "0", this._hideOffline ? "1" : "0"];
+    for (const z of zones) {
+      for (const it of z.entities) {
+        const st = this._hass.states[it.entity];
+        parts.push(
+          st
+            ? `${it.entity}:${st.state}:${st.attributes?.brightness ?? ""}:${(st.attributes?.rgb_color || []).join(",")}`
+            : `${it.entity}:x`
+        );
+        const slug = it.entity.replace(/^light\./, "");
+        const selId = it.scene_select || `select.${slug}_scene`;
+        const modId = `select.${slug}_mode`;
+        if (this._hass.states[selId]) parts.push(`s:${this._hass.states[selId].state}`);
+        else if (this._hass.states[modId]) parts.push(`m:${this._hass.states[modId].state}`);
+        const dvId = it.dreamview_switch || `switch.${slug}_dreamview`;
+        if (this._hass.states[dvId]) parts.push(`d:${this._hass.states[dvId].state}`);
+        const muId = it.music_switch || `switch.${slug}_music_mode`;
+        if (this._hass.states[muId]) parts.push(`u:${this._hass.states[muId].state}`);
+      }
+    }
+    for (const a of this._config.automations || []) {
+      const eid = typeof a === "string" ? a : a.entity;
+      parts.push(`a:${eid}:${this._hass.states[eid]?.state ?? ""}`);
+    }
+    parts.push(
+      `mq:${this._hass.states[this._config.mqtt_status_entity]?.state ?? ""}`,
+      `sol:${this._hass.states[this._config.solar_entity]?.state ?? ""}`
+    );
+    return parts.join("|");
+  }
+
+  _esc(s) {
+    return String(s ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  _render() {
+    if (!this._config) return;
+    const zones = this._getResolvedZones().map((z) => ({
+      ...z,
+      items: z.entities.map((it) => this._resolveLight(it)),
+    }));
+    const allItems = zones.flatMap((z) => z.items);
+    const onCount = allItems.filter((l) => l.on).length;
+    const offlineCount = allItems.filter((l) => l.offline).length;
+
+    const settingStr = auroraFmtClock(strState(this._hass, this._config.sun_setting_entity, ""));
+    const duskStr = auroraFmtClock(strState(this._hass, this._config.sun_dusk_entity, ""));
+    const solar = numState(this._hass, this._config.solar_entity, null);
+    const mqttState = strState(this._hass, this._config.mqtt_status_entity, "");
+    const mqttOk = mqttState.toLowerCase() === "connected";
+
+    const autos = (this._config.automations || []).map((a) => {
+      const entity = typeof a === "string" ? a : a.entity;
+      const st = this._hass?.states?.[entity];
+      const name = (typeof a === "object" && a.name) || st?.attributes?.friendly_name || entity;
+      return { entity, name, on: st?.state === "on", offline: !st || st.state === "unavailable" };
+    });
+
+    const zonesToShow =
+      this._activeZone === "all" ? zones : zones.filter((z) => z.id === this._activeZone);
+
+    const quickSwatches = [
+      { hex: "#fde68a", rgb: [255, 224, 150], title: "Ciepła biel" },
+      { hex: "#fbbf24", rgb: [255, 175, 40], title: "Złoty relaks" },
+      { hex: "#38bdf8", rgb: [56, 189, 248], title: "Aurora cyjan" },
+      { hex: "#a855f7", rgb: [168, 85, 247], title: "Fiolet" },
+    ];
+
+    const zonesHtml = zonesToShow
+      .map((z) => {
+        const visible = z.items.filter(
+          (l) => (!this._hideOffline || !l.offline) && (!this._onlyOn || l.on)
+        );
+        if (!visible.length) return "";
+        const zOn = visible.filter((l) => l.on).length;
+        return `
+          <div class="zone-block">
+            <div class="zone-head">
+              <div class="zone-title">
+                <span class="z-ico">${this._esc(z.icon)}</span>
+                <span class="z-name">${this._esc(z.name)}</span>
+                <span class="z-pill">${zOn} / ${visible.length} wł.</span>
+              </div>
+              <div class="zone-acts">
+                <span class="lbl">Strefa:</span>
+                <button class="p-btn" data-zone-act="on" data-zone-id="${this._esc(z.id)}">💡 Włącz</button>
+                <button class="p-btn" data-zone-act="dim40" data-zone-id="${this._esc(z.id)}">🌙 40%</button>
+                <button class="p-btn" data-zone-act="off" data-zone-id="${this._esc(z.id)}">⏻ Wyłącz</button>
+              </div>
+            </div>
+            <div class="l-grid">
+              ${visible.map((l) => this._renderLightCard(l, quickSwatches)).join("")}
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    this.shadowRoot.innerHTML = `
+      <style>
+        :host { display: block; font-family: var(--paper-font-body1_-_font-family, Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif); color: #f1f5f9; }
+        * { box-sizing: border-box; }
+        .wrap {
+          background:
+            radial-gradient(ellipse 80% 45% at 14% 0%, rgba(251, 191, 36, 0.13), transparent 58%),
+            radial-gradient(ellipse 75% 45% at 88% 0%, rgba(168, 85, 247, 0.13), transparent 55%),
+            linear-gradient(180deg, #070b17 0%, #050811 100%);
+          border: 1px solid rgba(148, 163, 184, 0.16);
+          border-radius: 22px; padding: 18px;
+          box-shadow: 0 20px 50px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.06);
+        }
+        .header {
+          display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+          padding-bottom: 14px; border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+        }
+        .brand { display: flex; align-items: center; gap: 11px; }
+        .brand-ico {
+          width: 40px; height: 40px; border-radius: 13px; display: flex; align-items: center; justify-content: center;
+          background: linear-gradient(135deg, rgba(251, 191, 36, 0.24), rgba(168, 85, 247, 0.22));
+          border: 1px solid rgba(251, 191, 36, 0.4); font-size: 20px;
+        }
+        .title { font-size: 18px; font-weight: 700; color: #f8fafc; line-height: 1.2; }
+        .subtitle { font-size: 12px; color: #94a3b8; margin-top: 2px; }
+        .telemetry { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+        .tel-box {
+          padding: 7px 12px; border-radius: 12px; font-size: 12px;
+          background: rgba(15, 23, 42, 0.78); border: 1px solid rgba(251, 191, 36, 0.25);
+        }
+        .tel-main { color: #fcd34d; font-weight: 700; }
+        .tel-sub { color: #94a3b8; margin-top: 1px; }
+        .mqtt-ok { border-color: rgba(52, 211, 153, 0.35); background: rgba(16, 185, 129, 0.1); }
+        .mqtt-ok .tel-main { color: #6ee7b7; }
+        .mqtt-err { border-color: rgba(244, 63, 94, 0.45); background: rgba(244, 63, 94, 0.12); }
+        .mqtt-err .tel-main { color: #fda4af; }
+
+        .bar {
+          display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+          padding: 11px 0; border-bottom: 1px solid rgba(148, 163, 184, 0.1);
+        }
+        .row-flex { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+        .lbl { font-size: 12px; color: #94a3b8; font-weight: 600; margin-right: 2px; }
+
+        .p-btn {
+          font-size: 12px; font-weight: 600; padding: 6px 10px; border-radius: 9px; cursor: pointer;
+          border: 1px solid rgba(148, 163, 184, 0.2); background: rgba(30, 41, 59, 0.72); color: #cbd5e1;
+          transition: all 0.15s ease; display: inline-flex; align-items: center; gap: 5px;
+        }
+        .p-btn:hover:not(:disabled) { border-color: rgba(251, 191, 36, 0.52); color: #fff; background: rgba(51, 65, 85, 0.85); }
+        .p-btn.act-amber { background: rgba(251, 191, 36, 0.2); border-color: rgba(251, 191, 36, 0.65); color: #fde68a; }
+        .p-btn.act-cyan { background: rgba(56, 189, 248, 0.2); border-color: rgba(56, 189, 248, 0.65); color: #bae6fd; }
+        .p-btn.act-purple { background: rgba(168, 85, 247, 0.24); border-color: rgba(192, 132, 252, 0.72); color: #e9d5ff; }
+        .p-btn.danger { background: rgba(244, 63, 94, 0.14); border-color: rgba(244, 63, 94, 0.45); color: #fda4af; }
+        .p-btn.danger:hover { background: rgba(244, 63, 94, 0.28); color: #fff; }
+
+        .z-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding-top: 10px; }
+        .z-tab {
+          padding: 7px 13px; border-radius: 11px; font-size: 13px; font-weight: 600; cursor: pointer;
+          color: #94a3b8; background: transparent; border: 1px solid transparent; transition: all 0.15s ease;
+        }
+        .z-tab:hover { color: #e2e8f0; background: rgba(30, 41, 59, 0.55); }
+        .z-tab.active { color: #fff; background: rgba(30, 41, 59, 0.95); border-color: rgba(251, 191, 36, 0.48); }
+
+        .zones-wrap { display: flex; flex-direction: column; gap: 20px; margin-top: 14px; }
+        .zone-block { display: flex; flex-direction: column; gap: 10px; }
+        .zone-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+        .zone-title { display: flex; align-items: center; gap: 8px; }
+        .z-ico { font-size: 16px; }
+        .z-name { font-size: 15px; font-weight: 700; color: #f1f5f9; }
+        .z-pill {
+          font-size: 11px; padding: 2px 8px; border-radius: 999px;
+          background: rgba(30, 41, 59, 0.85); border: 1px solid rgba(148, 163, 184, 0.2); color: #cbd5e1;
+        }
+        .zone-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+
+        .l-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(285px, 1fr)); gap: 12px; }
+        .l-card {
+          position: relative; background: rgba(12, 18, 34, 0.86); border-radius: 16px;
+          border: 1px solid rgba(148, 163, 184, 0.14); padding: 13px;
+          display: flex; flex-direction: column; gap: 10px; overflow: hidden; transition: all 0.18s ease;
+        }
+        .l-card:hover { background: rgba(17, 25, 47, 0.95); }
+        .l-card.is-on {
+          border-color: var(--glow-border, rgba(251, 191, 36, 0.5));
+          box-shadow: 0 10px 26px rgba(0,0,0,0.36), 0 0 20px var(--glow-soft, rgba(251,191,36,0.16));
+        }
+        .l-card.is-on::before {
+          content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px;
+          background: linear-gradient(90deg, transparent, var(--glow-color, #fbbf24), transparent);
+        }
+        .l-card.is-offline { opacity: 0.62; border-style: dashed; border-color: rgba(244, 63, 94, 0.35); }
+
+        .l-top { display: flex; align-items: center; gap: 11px; }
+        .bulb-btn {
+          width: 42px; height: 42px; border-radius: 13px; flex-shrink: 0; font-size: 19px; cursor: pointer;
+          display: flex; align-items: center; justify-content: center;
+          border: 1px solid rgba(148, 163, 184, 0.2); background: rgba(30, 41, 59, 0.72); transition: all 0.18s ease;
+        }
+        .l-card.is-on .bulb-btn {
+          background: var(--glow-bg, rgba(251,191,36,0.22));
+          border-color: var(--glow-color, #fbbf24);
+          box-shadow: 0 0 16px var(--glow-soft, rgba(251,191,36,0.35));
+        }
+        .l-main { flex: 1; min-width: 0; }
+        .l-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+        .l-name {
+          font-size: 14px; font-weight: 600; color: #f8fafc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
+        }
+        .l-name:hover { color: #fcd34d; }
+        .l-pct { font-size: 12px; font-weight: 700; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+        .pct-on { color: #fcd34d; }
+        .pct-off { color: #64748b; }
+        .pct-dead { color: #fb7185; }
+
+        .bri-wrap { margin-top: 7px; }
+        input[type="range"].bri-sl {
+          -webkit-appearance: none; appearance: none; width: 100%; height: 6px; border-radius: 999px;
+          background: rgba(148, 163, 184, 0.22); outline: none; cursor: pointer;
+        }
+        input[type="range"].bri-sl::-webkit-slider-thumb {
+          -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%;
+          background: var(--glow-color, #fbbf24); border: 2px solid #ffffff;
+          box-shadow: 0 0 9px var(--glow-color, #fbbf24);
+        }
+
+        .l-foot {
+          display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px;
+          padding-top: 8px; border-top: 1px solid rgba(148, 163, 184, 0.12);
+        }
+        .sc-sel {
+          background: rgba(15, 23, 42, 0.9); border: 1px solid rgba(148, 163, 184, 0.24);
+          color: #e2e8f0; border-radius: 8px; padding: 4px 7px; font-size: 11px; max-width: 145px; cursor: pointer;
+        }
+        .swatches { display: flex; align-items: center; gap: 4px; }
+        .sw {
+          width: 16px; height: 16px; border-radius: 50%; cursor: pointer;
+          border: 2px solid rgba(255,255,255,0.28); transition: transform 0.12s;
+        }
+        .sw:hover { transform: scale(1.2); border-color: #fff; }
+        .empty {
+          padding: 26px; text-align: center; color: #94a3b8; font-size: 13px;
+          background: rgba(15, 23, 42, 0.55); border-radius: 14px; border: 1px dashed rgba(148, 163, 184, 0.2);
+        }
+      </style>
+
+      <div class="wrap">
+        <div class="header">
+          <div class="brand">
+            <div class="brand-ico">💡</div>
+            <div>
+              <div class="title">${this._esc(this._config.title)}</div>
+              <div class="subtitle">${allItems.length} lamp i stref · Philips Hue · Govee · Twinkly</div>
+            </div>
+          </div>
+
+          <div class="telemetry">
+            ${settingStr !== "—" || solar !== null ? `
+              <div class="tel-box">
+                <div class="tel-main">🌇 Zachód: ${settingStr} · Zmierzch: ${duskStr}</div>
+                <div class="tel-sub">${solar !== null ? `Słońce Sencor: ${solar.toFixed(0)} W/m²` : "Harmonogram astronomiczny"}</div>
+              </div>
+            ` : ""}
+            ${mqttState ? `
+              <div class="tel-box ${mqttOk ? "mqtt-ok" : "mqtt-err"}">
+                <div class="tel-main">${mqttOk ? "● Govee MQTT" : "⚠️ Govee MQTT"}</div>
+                <div class="tel-sub">${mqttOk ? "Połączono" : this._esc(mqttState)}</div>
+              </div>
+            ` : ""}
+          </div>
+        </div>
+
+        <div class="bar">
+          <div class="row-flex">
+            <button class="p-btn ${this._onlyOn ? "act-amber" : ""}" data-toggle-only-on="1">
+              🔥 Włączone: <strong>${onCount}</strong>
+            </button>
+            ${offlineCount > 0 ? `
+              <button class="p-btn ${this._hideOffline ? "act-cyan" : ""}" data-toggle-hide-off="1">
+                👁️ Ukryj odłączone (${offlineCount})
+              </button>
+            ` : ""}
+          </div>
+
+          <div class="row-flex">
+            <span class="lbl">Dom:</span>
+            <button class="p-btn" data-global="evening">🌅 Wieczór</button>
+            <button class="p-btn act-purple" data-global="party">✨ Party + DV</button>
+            <button class="p-btn" data-global="xmas">🎄 Świąteczne</button>
+            <button class="p-btn danger" data-global="all_off">⏻ Zgaś wszystko</button>
+          </div>
+        </div>
+
+        ${autos.length ? `
+          <div class="bar" style="padding:9px 0;">
+            <div class="row-flex">
+              <span class="lbl">⏰ Harmonogramy Hue:</span>
+              ${autos
+                .map(
+                  (a) => `
+                <button class="p-btn ${a.on ? "act-amber" : ""}" data-auto-toggle="${this._esc(a.entity)}">
+                  <span>${a.on ? "●" : "○"}</span> ${this._esc(a.name)}
+                </button>
+              `
+                )
+                .join("")}
+            </div>
+          </div>
+        ` : ""}
+
+        ${zones.length > 1 ? `
+          <div class="z-tabs">
+            <button class="z-tab ${this._activeZone === "all" ? "active" : ""}" data-zone-tab="all">
+              🏠 Wszystkie (${allItems.filter((l) => !this._hideOffline || !l.offline).length})
+            </button>
+            ${zones
+              .map((z) => {
+                const cnt = z.items.filter((l) => !this._hideOffline || !l.offline).length;
+                return `<button class="z-tab ${this._activeZone === z.id ? "active" : ""}" data-zone-tab="${this._esc(z.id)}">${this._esc(z.icon)} ${this._esc(z.name)} (${cnt})</button>`;
+              })
+              .join("")}
+          </div>
+        ` : ""}
+
+        <div class="zones-wrap">
+          ${zonesHtml || `<div class="empty">Brak lamp w wybranym filtrze.</div>`}
+        </div>
+      </div>
+    `;
+
+    this._bindEvents(zones, allItems);
+  }
+
+  _renderLightCard(l, swatches) {
+    const vars =
+      l.on && !l.offline
+        ? `--glow-color:${l.color};--glow-border:${auroraHexRgba(l.color, 0.54)};--glow-soft:${auroraHexRgba(l.color, 0.18)};--glow-bg:${auroraHexRgba(l.color, 0.22)};`
+        : "";
+    const dis = l.offline ? "disabled" : "";
+    const hasFooter = !l.offline && (l.sceneSelect || l.dvSwitch || l.musicSwitch || l.supportsColor);
+
+    return `
+      <div class="l-card ${l.on ? "is-on" : ""} ${l.offline ? "is-offline" : ""}" style="${vars}">
+        <div class="l-top">
+          <button ${dis} class="bulb-btn" data-toggle-light="${this._esc(l.entity)}" title="Włącz / Wyłącz">${this._esc(l.icon)}</button>
+          <div class="l-main">
+            <div class="l-head">
+              <div class="l-name" data-more-info="${this._esc(l.entity)}" title="${this._esc(l.name)}">${this._esc(l.name)}</div>
+              <span class="l-pct ${l.offline ? "pct-dead" : l.on ? "pct-on" : "pct-off"}" data-bri-readout="${this._esc(l.entity)}">
+                ${l.offline ? "OFFLINE" : l.on ? (l.supportsBri ? `${l.bri}%` : "WŁ") : "WYŁ"}
+              </span>
+            </div>
+            ${l.supportsBri ? `
+              <div class="bri-wrap">
+                <input ${dis} type="range" min="1" max="100" value="${l.on ? l.bri : 1}"
+                  class="bri-sl" data-bri-slider="${this._esc(l.entity)}" />
+              </div>
+            ` : ""}
+          </div>
+        </div>
+
+        ${hasFooter ? `
+          <div class="l-foot">
+            <div class="row-flex">
+              ${l.sceneSelect && l.sceneOptions.length ? `
+                <select class="sc-sel" data-scene-select="${this._esc(l.sceneSelect)}">
+                  ${l.sceneOptions
+                    .map(
+                      (opt) =>
+                        `<option value="${this._esc(opt)}" ${opt === l.sceneCurrent ? "selected" : ""}>🎨 ${this._esc(opt)}</option>`
+                    )
+                    .join("")}
+                </select>
+              ` : ""}
+              ${l.dvSwitch ? `
+                <button class="p-btn ${l.dvOn ? "act-purple" : ""}" style="padding:3px 7px;font-size:11px;" data-sw-toggle="${this._esc(l.dvSwitch)}">✨ DV</button>
+              ` : ""}
+              ${l.musicSwitch ? `
+                <button class="p-btn ${l.musicOn ? "act-cyan" : ""}" style="padding:3px 7px;font-size:11px;" data-sw-toggle="${this._esc(l.musicSwitch)}">🎵</button>
+              ` : ""}
+            </div>
+
+            ${l.supportsColor ? `
+              <div class="swatches">
+                ${swatches
+                  .map(
+                    (sw) =>
+                      `<span class="sw" style="background:${sw.hex}" title="${sw.title}" data-color-entity="${this._esc(l.entity)}" data-rgb="${sw.rgb.join(",")}"></span>`
+                  )
+                  .join("")}
+              </div>
+            ` : ""}
+          </div>
+        ` : ""}
+      </div>
+    `;
+  }
+
+  _bindEvents(zones, allItems) {
+    const root = this.shadowRoot;
+
+    root.querySelector("[data-toggle-only-on]")?.addEventListener("click", () => {
+      this._onlyOn = !this._onlyOn;
+      this._lastSig = "";
+      this._render();
+    });
+    root.querySelector("[data-toggle-hide-off]")?.addEventListener("click", () => {
+      this._hideOffline = !this._hideOffline;
+      this._lastSig = "";
+      this._render();
+    });
+    root.querySelectorAll("[data-zone-tab]").forEach((el) => {
+      el.addEventListener("click", () => {
+        this._activeZone = el.getAttribute("data-zone-tab");
+        this._lastSig = "";
+        this._render();
+      });
+    });
+    root.querySelectorAll("[data-more-info]").forEach((el) => {
+      el.addEventListener("click", () => openMoreInfo(this, el.getAttribute("data-more-info")));
+    });
+    root.querySelectorAll("[data-toggle-light]").forEach((el) => {
+      el.addEventListener("click", () => {
+        this._hass?.callService("light", "toggle", { entity_id: el.getAttribute("data-toggle-light") });
+      });
+    });
+    root.querySelectorAll("[data-auto-toggle], [data-sw-toggle]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const eid = el.getAttribute("data-auto-toggle") || el.getAttribute("data-sw-toggle");
+        this._hass?.callService("switch", "toggle", { entity_id: eid });
+      });
+    });
+    root.querySelectorAll("[data-scene-select]").forEach((el) => {
+      el.addEventListener("change", () => {
+        this._hass?.callService("select", "select_option", {
+          entity_id: el.getAttribute("data-scene-select"),
+          option: el.value,
+        });
+      });
+    });
+    root.querySelectorAll("[data-color-entity]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const rgb = el.getAttribute("data-rgb").split(",").map(Number);
+        this._hass?.callService("light", "turn_on", {
+          entity_id: el.getAttribute("data-color-entity"),
+          rgb_color: rgb,
+        });
+      });
+    });
+
+    // Brightness sliders
+    root.querySelectorAll("[data-bri-slider]").forEach((el) => {
+      const eid = el.getAttribute("data-bri-slider");
+      const readout = root.querySelector(`[data-bri-readout="${CSS.escape(eid)}"]`);
+      el.addEventListener("pointerdown", () => { this._dragging = true; });
+      el.addEventListener("input", () => {
+        if (readout) readout.textContent = `${el.value}%`;
+      });
+      el.addEventListener("change", () => {
+        this._dragging = false;
+        this._hass?.callService("light", "turn_on", { entity_id: eid, brightness_pct: Number(el.value) });
+      });
+      el.addEventListener("pointerup", () => { this._dragging = false; });
+    });
+
+    // Zone actions
+    root.querySelectorAll("[data-zone-act]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const act = el.getAttribute("data-zone-act");
+        const z = zones.find((x) => x.id === el.getAttribute("data-zone-id"));
+        if (!z) return;
+        const ids = z.items.filter((l) => !l.offline).map((l) => l.entity);
+        if (!ids.length) return;
+        if (act === "on") this._hass?.callService("light", "turn_on", { entity_id: ids });
+        else if (act === "off") this._hass?.callService("light", "turn_off", { entity_id: ids });
+        else if (act === "dim40") this._hass?.callService("light", "turn_on", { entity_id: ids, brightness_pct: 40 });
+      });
+    });
+
+    // Global presets
+    root.querySelectorAll("[data-global]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const mode = el.getAttribute("data-global");
+        const online = allItems.filter((l) => !l.offline);
+        if (mode === "all_off") {
+          if (online.length) this._hass?.callService("light", "turn_off", { entity_id: online.map((l) => l.entity) });
+        } else if (mode === "evening") {
+          const hueZone = zones.find((z) => z.id === "hue");
+          const ids = (hueZone ? hueZone.items : online).filter((l) => !l.offline).map((l) => l.entity);
+          if (ids.length) this._hass?.callService("light", "turn_on", { entity_id: ids, brightness_pct: 65 });
+        } else if (mode === "party") {
+          const goveeZone = zones.find((z) => z.id === "govee");
+          const items = (goveeZone ? goveeZone.items : online).filter((l) => !l.offline);
+          if (items.length) this._hass?.callService("light", "turn_on", { entity_id: items.map((l) => l.entity), brightness_pct: 95 });
+          const dvs = items.map((l) => l.dvSwitch).filter(Boolean);
+          if (dvs.length) this._hass?.callService("switch", "turn_on", { entity_id: dvs });
+        } else if (mode === "xmas") {
+          const xmasZones = zones.filter((z) => z.id === "twinkly" || z.id === "seasonal");
+          const ids = xmasZones.flatMap((z) => z.items).filter((l) => !l.offline).map((l) => l.entity);
+          if (ids.length) this._hass?.callService("light", "turn_on", { entity_id: ids, brightness_pct: 90 });
+        }
+      });
+    });
+  }
+}
+
+class AuroraLightsHubCardEditor extends HTMLElement {
+  setConfig(config) {
+    this._config = { ...config };
+    this._render();
+  }
+  _render() {
+    this.innerHTML = `
+      <div style="display:grid;gap:12px;padding:8px 0;">
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:13px;">Tytuł karty
+          <input id="title" type="text" value="${this._config.title || "Centrum Oświetlenia"}" style="padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);" />
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:13px;">Encja statusu Govee MQTT
+          <input id="mqtt_status_entity" type="text" value="${this._config.mqtt_status_entity || "sensor.govee_integration_mqtt_status"}" style="padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);font-family:monospace;" />
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:13px;">Encja nasłonecznienia (W/m²)
+          <input id="solar_entity" type="text" value="${this._config.solar_entity || "sensor.weather_station_sws_12500_solar_irradiance"}" style="padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);font-family:monospace;" />
+        </label>
+        <div style="font-size:12px;color:var(--secondary-text-color);">
+          Strefy (<code>zones</code>) i harmonogramy Hue (<code>automations</code>) konfiguruj w YAML. Sceny (<code>select.*_scene</code> / <code>_mode</code>), DreamView i Music Mode wykrywają się automatycznie.
+        </div>
+      </div>
+    `;
+    ["title", "mqtt_status_entity", "solar_entity"].forEach((key) => {
+      this.querySelector(`#${key}`).addEventListener("change", (ev) => {
+        this._config = { ...this._config, [key]: ev.target.value };
+        this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: this._config }, bubbles: true, composed: true }));
+      });
+    });
+  }
+}
+
+/* ============================================================================
  * REGISTER CUSTOM ELEMENTS & HOME ASSISTANT CARD PICKER
  * ============================================================================ */
 if (!customElements.get("aurora-lwz-hub-card")) {
@@ -3733,6 +4463,12 @@ if (!customElements.get("aurora-blinds-hub-card")) {
 }
 if (!customElements.get("aurora-blinds-hub-card-editor")) {
   customElements.define("aurora-blinds-hub-card-editor", AuroraBlindsHubCardEditor);
+}
+if (!customElements.get("aurora-lights-hub-card")) {
+  customElements.define("aurora-lights-hub-card", AuroraLightsHubCard);
+}
+if (!customElements.get("aurora-lights-hub-card-editor")) {
+  customElements.define("aurora-lights-hub-card-editor", AuroraLightsHubCardEditor);
 }
 
 window.customCards = window.customCards || [];
@@ -3772,8 +4508,15 @@ window.customCards.push(
     name: "Aurora Blinds Hub (Żaluzje 2.5D)",
     description: "Żaluzje fasadowe i rolety z podglądem 2.5D lamel, presetami kąta 1-klik, strefami i ochroną wiatrową.",
     preview: true,
+  },
+  {
+    type: "aurora-lights-hub-card",
+    name: "Aurora Lights Hub (Hue / Govee / Twinkly)",
+    description: "Centrum oświetlenia z poświatą RGB/CCT, scenami, DreamView, Music Mode, Twinkly i harmonogramami Hue.",
+    preview: true,
   }
 );
+
 
 
 
