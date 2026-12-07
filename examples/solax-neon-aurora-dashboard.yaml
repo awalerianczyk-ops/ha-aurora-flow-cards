@@ -74,19 +74,39 @@ views:
                 }
           - type: custom:mushroom-template-card
             primary: >
-              {% set co = states('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_consumed_heating') | float(0) %}
-              {% set cwu = states('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_consumed_water_heating') | float(0) %}
-              {{ (co + cwu) | round(1) }} kWh
+              {% set co_id = 'sensor.kotlownia_stiebel_eltron_lwz_x04_sol_consumed_heating_today' %}
+              {% set cwu_id = 'sensor.kotlownia_stiebel_eltron_lwz_x04_sol_consumed_water_heating_today' %}
+              {% set co_c = states('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_consumed_heating') %}
+              {% set co_b = states('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_consumed_heating_total') %}
+              {% set cwu_c = states('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_consumed_water_heating') %}
+              {% set cwu_b = states('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_consumed_water_heating_total') %}
+              {% set co = (states(co_id) | float) if is_number(co_id) else ((co_c | float - co_b | float) if (is_number('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_consumed_heating') and is_number('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_consumed_heating_total') and -0.05 <= (co_c | float - co_b | float) <= 120) else none) %}
+              {% set cwu = (states(cwu_id) | float) if is_number(cwu_id) else ((cwu_c | float - cwu_b | float) if (is_number('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_consumed_water_heating') and is_number('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_consumed_water_heating_total') and -0.05 <= (cwu_c | float - cwu_b | float) <= 120) else none) %}
+              {% if co is not none or cwu is not none %}
+                {{ ([0, (co or 0)] | max + [0, (cwu or 0)] | max) | round(1) }} kWh
+              {% else %}
+                — kWh
+              {% endif %}
             secondary: >
-              {% set co = states('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_consumed_heating') | float(0) %}
-              {% set cwu = states('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_consumed_water_heating') | float(0) %}
-              {% set tot = (states('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_consumed_heating_total') | float(0)) + (states('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_consumed_water_heating_total') | float(0)) %}
-              Pompa ciepła dziś (CO: {{ co | round(1) }} · CWU: {{ cwu | round(1) }}) · Łącznie: {{ tot | round(0) }} kWh
+              {% set co_id = 'sensor.kotlownia_stiebel_eltron_lwz_x04_sol_consumed_heating_today' %}
+              {% set cwu_id = 'sensor.kotlownia_stiebel_eltron_lwz_x04_sol_consumed_water_heating_today' %}
+              {% set co_c = states('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_consumed_heating') %}
+              {% set co_b = states('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_consumed_heating_total') %}
+              {% set cwu_c = states('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_consumed_water_heating') %}
+              {% set cwu_b = states('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_consumed_water_heating_total') %}
+              {% set co = (states(co_id) | float) if is_number(co_id) else ((co_c | float - co_b | float) if (is_number('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_consumed_heating') and is_number('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_consumed_heating_total') and -0.05 <= (co_c | float - co_b | float) <= 120) else none) %}
+              {% set cwu = (states(cwu_id) | float) if is_number(cwu_id) else ((cwu_c | float - cwu_b | float) if (is_number('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_consumed_water_heating') and is_number('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_consumed_water_heating_total') and -0.05 <= (cwu_c | float - cwu_b | float) <= 120) else none) %}
+              {% set tot_co = (co_c | float) if is_number('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_consumed_heating') else ((co_b | float) if is_number('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_consumed_heating_total') else 0) %}
+              {% set tot_cwu = (cwu_c | float) if is_number('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_consumed_water_heating') else ((cwu_b | float) if is_number('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_consumed_water_heating_total') else 0) %}
+              {% set tot = tot_co + tot_cwu %}
+              {% set hz = states('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_compressor_speed') | float(0) %}
+              {% set comp_on = is_state('binary_sensor.kotlownia_stiebel_eltron_lwz_x04_sol_compressor_on', 'on') or hz > 0 %}
+              Pompa dziś (CO: {{ ([0, (co or 0)] | max) | round(1) if co is not none else '—' }} · CWU: {{ ([0, (cwu or 0)] | max) | round(1) if cwu is not none else '—' }}) · {{ ('Praca ' ~ (hz | round(0)) ~ ' Hz') if (comp_on and hz > 0) else ('Sprężarka ON' if comp_on else 'Postój') }} · Łącznie: {{ tot | round(0) }} kWh
             icon: aurora:lwz-unit
             icon_color: deep-orange
             tap_action:
               action: navigate
-              navigation_path: /pompa-neon
+              navigation_path: /dashboard-stiebel/pompa-neon
             grid_options:
               columns: 9
             card_mod:
