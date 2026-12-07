@@ -4,7 +4,7 @@
 
 Modułowy zestaw nowoczesnych kart Home Assistant w estetyce **Spatial Obsidian + Multi-Layer Aurora Ribbons + realistyczne urządzenia 2.5D SVG** (zero zewnętrznych zależności, czysty ES Module / Web Components).
 
-## Zawartość paczki (`v2.1.0`)
+## Zawartość paczki (`v2.2.0`)
 
 | Karta | Przeznaczenie | Przykładowy YAML |
 | --- | --- | --- |
@@ -15,7 +15,7 @@ Modułowy zestaw nowoczesnych kart Home Assistant w estetyce **Spatial Obsidian 
 | `custom:aurora-weather-analytics-card` | Statystyki pogody (`24h / 7d / 30d / 12m`), ekstrema, porywy, opady i wykresy z HA Recorder | [pogoda-sencor-sws12500-dashboard.yaml](examples/pogoda-sencor-sws12500-dashboard.yaml) |
 | `custom:aurora-solax-hub-card` | **SolaX X3 Hybrid + TP30 — Next-Gen v2.1 (3 wizualizacje + żywe niebo pogodowe)**: przełącznik na ekranie głównym (`🎬 Cinema` / `🛸 Cockpit` / `🏠 Dom 2.5D` zapamiętywany w `localStorage`), tło HTML5 Canvas z warunkami pogodowymi (`sun.sun` + `weather.dom` + Sencor: Słońce, chmury, deszcz/błyskawice, śnieg/szron, noc z Księżycem i Orionem), 3D Spatial Glass tilt, Dynamic Island, 3 fazy L1/L2/L3 + alert `≥ 250V`, pompa ciepła LWZ i 24h krzywa PV vs Dom | [solax-neon-aurora-dashboard.yaml](examples/solax-neon-aurora-dashboard.yaml) |
 | `custom:aurora-blinds-hub-card` | **Żaluzje fasadowe Somfy** — podgląd 2.5D wysokości i kąta lamel, presety kąta 1-klik, akcje strefowe i ochrona wiatrowa Sencor | [rolety-aurora-dashboard.yaml](examples/rolety-aurora-dashboard.yaml) |
-| `custom:aurora-lights-hub-card` | **Centrum Oświetlenia (Hue / Govee / Twinkly)** — ikony opraw 2.5D, wbudowane Koło Barw 360° + CCT, pod-punkty/segmenty, 3 zakładki (`Sterowanie` / `Sceny i Auto` / `Opisy`) | [oswietlenie-aurora-dashboard.yaml](examples/oswietlenie-aurora-dashboard.yaml) + [ha-packages-oswietlenie-aurora.yaml](examples/ha-packages-oswietlenie-aurora.yaml) |
+| `custom:aurora-lights-hub-card` | **Centrum Oświetlenia (Hue / Govee / Twinkly)** — automatyczne wykrywanie nowych opraw `light.*` (z przypisywaniem stref), ikony 2.5D, wbudowane Koło Barw 360° + CCT, pod-punkty/segmenty oraz harmonogramy grup 24/7 w HA (`Sterowanie` / `⏰ Harmonogramy` / `Sceny i Auto` / `Opisy`) | [oswietlenie-aurora-dashboard.yaml](examples/oswietlenie-aurora-dashboard.yaml) + [ha-packages-oswietlenie-aurora.yaml](examples/ha-packages-oswietlenie-aurora.yaml) |
 | `custom:aurora-miele-hub-card` | **Miele AGD + Chłodziarka BioFresh (v2 + Miele App Launcher)** — sceny 2.5D (`112×116px`), poświata Aurora przy pracy, przyciski Start/Pauza/Stop, wybór i uruchamianie programów (`miele.get_programs` / `set_program` / `set_program_oven`), 5-stopniowy wyciąg okapu + doradca PV SolaX | [miele-aurora-dashboard.yaml](examples/miele-aurora-dashboard.yaml) |
 | `custom:aurora-dreame-hub-card` | **Dreame S10 (2.5D)** — animowany robot + stacja bazowa, Start/Pauza/Stop/Baza/Znajdź, 3 zakładki (`Sterowanie` / `Serwis` z 2-klikowym resetem / `Pokoje i AI` + DND) obok interaktywnej mapy | [dreame-s10-aurora-dashboard.yaml](examples/dreame-s10-aurora-dashboard.yaml) |
 
