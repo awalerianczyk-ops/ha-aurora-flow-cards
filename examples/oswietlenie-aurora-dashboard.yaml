@@ -17,6 +17,10 @@ views:
             solar_entity: sensor.weather_station_sws_12500_solar_irradiance
             mqtt_status_entity: sensor.govee_integration_mqtt_status
             hide_offline_default: true
+            auto_discover: true
+            # Opcjonalnie wyklucz techniczne encje light.* (np. podświetlenie ekranów):
+            # exclude_entities:
+            #   - light.moje_techniczne_podswietlenie
             aurora_automations:
               - entity: input_boolean.aurora_sched_evening_enable
                 name: 🌆 Harmonogram Wieczorny (Nadrzędny)

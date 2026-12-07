@@ -1,5 +1,5 @@
 /**
- * Aurora Flow Cards for Home Assistant (v2.0.0)
+ * Aurora Flow Cards for Home Assistant (v2.2.0)
  * Modular Spatial Obsidian + Multi-Layer Aurora Ribbons cards & custom icons
  * Designed for Stiebel Eltron LWZ, Sencor SWS 12500 (Next-Gen Canvas Sky + Orion), SolaX X3 + TP30 PV, Somfy Blinds, Hue/Govee/Twinkly Lights, Miele AGD, Dreame S10 & Home Command Center.
  *
@@ -10,14 +10,14 @@
  *  - custom:aurora-weather-analytics-card (Multi-period weather stats, extremes & insights via HA Recorder)
  *  - custom:aurora-solax-hub-card         (SolaX X3 + TP30 realistic 2.5D hardware hub + LWZ heat pump energy)
  *  - custom:aurora-blinds-hub-card        (2.5D Venetian Blinds & Covers hub with live slat tilt, presets & wind guard)
- *  - custom:aurora-lights-hub-card        (Unified Hue / Govee / Twinkly lighting hub with RGB glow, scenes & DreamView)
+ *  - custom:aurora-lights-hub-card        (Unified Hue / Govee / Twinkly lighting hub with auto-discovery, RGB glow, scenes, DreamView & per-group 24/7 schedules)
  *  - custom:aurora-miele-hub-card         (Miele Kitchen & Laundry AGD + BioFresh Fridge 2.5D hub with App-style launcher)
  *  - custom:aurora-dreame-hub-card        (Dreame S10 2.5D Robot Vacuum Hub: controls, consumables/service, rooms & AI/DND)
  *  - custom:aurora-home-hub-card          (Home Command Center Fusion 1+3: orbital house photo, live/finished processes, 6 wings & quick deck)
  *  - window.customIcons.aurora            (Custom SVG icon pack: aurora:lwz-unit, aurora:solax-pv, aurora:blinds, aurora:lights, aurora:miele, aurora:vacuum, etc.)
  */
 
-const CARD_VERSION = "2.1.0";
+const CARD_VERSION = "2.2.0";
 console.info(
   `%c AURORA-FLOW-CARDS %c v${CARD_VERSION} `,
   "color:#fff;background:#f97316;font-weight:700;padding:2px 6px;border-radius:4px 0 0 4px;",
@@ -4940,12 +4940,24 @@ class AuroraBlindsHubCardEditor extends HTMLElement {
 }
 
 /* ============================================================================
- * 8. CARD 7: custom:aurora-lights-hub-card (v2 — v1.6.0)
+ * 8. CARD 7: custom:aurora-lights-hub-card (v3 — v2.2.0)
  * Spatial Obsidian + Aurora Unified Lighting Hub (Philips Hue, Govee, Twinkly)
+ * - Auto-discovery of new HA light.* entities (with brand matching & zone move/hide)
  * - 2.5D SVG architectural fixture icons with dynamic RGB/CCT light cones
- * - Aurora gradient fill brightness bars + ambient card light spill
- * - 3 built-in views: Sterowanie | Sceny i Auto (editor + params) | Opisy
+ * - Built-in 360° Color Wheel + CCT, sub-lights/segments & per-group 24/7 schedules
+ * - 4 built-in views: Sterowanie | Harmonogramy | Sceny i Auto | Opisy
  * ============================================================================ */
+const AURORA_WEEKDAYS = [
+  { id: "mon", lbl: "Pn" },
+  { id: "tue", lbl: "Wt" },
+  { id: "wed", lbl: "Śr" },
+  { id: "thu", lbl: "Cz" },
+  { id: "fri", lbl: "Pt" },
+  { id: "sat", lbl: "So" },
+  { id: "sun", lbl: "Nd" },
+];
+const AURORA_ALL_DAYS = AURORA_WEEKDAYS.map((d) => d.id);
+
 function auroraLightHex(st) {
   if (!st || st.state !== "on") return "#fbbf24";
   const rgb = st.attributes?.rgb_color;
@@ -4999,20 +5011,37 @@ function auroraFmtClock(isoStr) {
   return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
-function auroraGuessFixture(entity, explicit) {
+function auroraFormatOffsetHMS(mins) {
+  const total = Math.round(Number(mins) || 0);
+  const sign = total < 0 ? "-" : "";
+  const abs = Math.abs(total);
+  const h = String(Math.floor(abs / 60)).padStart(2, "0");
+  const m = String(abs % 60).padStart(2, "0");
+  return `${sign}${h}:${m}:00`;
+}
+
+function auroraGuessFixture(entity, explicit, friendlyName = "", hasTwinklyMode = false) {
   if (explicit) return explicit;
   const id = String(entity || "").toLowerCase();
-  if (id.includes("ogrod") || id.includes("taras") || id.includes("podjazd")) return "post";
-  if (id.includes("ganek_ganek") || id.includes("balkon") && !id.includes("choinka")) return "wall";
-  if (id.includes("permanent") || id.includes("strip")) return "strip";
-  if (id.includes("spotlight")) return "spotlight";
-  if (id.includes("flood") || id.includes("triad")) return "flood";
-  if (id.includes("garaz") || id.includes("wejscie") || id.includes("festavia")) return "twinkly";
-  if (id.includes("brzoza") || id.includes("choinka") || id.includes("chionka")) return "tree";
-  if (id.includes("szopka")) return "star";
-  if (id.includes("dynia") || id.includes("szkielet")) return "pumpkin";
-  if (id.includes("hood") || id.includes("oven")) return "hood";
-  if (id.includes("lampa") || id.includes("pokoj")) return "lamp";
+  const hay = `${id} ${String(friendlyName || "").toLowerCase()}`;
+  if (hay.includes("ogrod") || hay.includes("taras") || hay.includes("podjazd")) return "post";
+  if ((id.includes("ganek_ganek") || hay.includes("balkon")) && !hay.includes("choink")) return "wall";
+  if (hay.includes("permanent") || hay.includes("strip") || hay.includes("tasma") || hay.includes("taśma")) return "strip";
+  if (hay.includes("spotlight") || hay.includes("reflektor")) return "spotlight";
+  if (hay.includes("flood") || hay.includes("triad")) return "flood";
+  if (
+    hasTwinklyMode ||
+    /twinkly|lancuch|łańcuch|festavia|girland|kurtyn|icicle|strings/.test(hay) ||
+    id.includes("garaz") ||
+    id.includes("wejscie")
+  ) {
+    return "twinkly";
+  }
+  if (hay.includes("brzoza") || hay.includes("choink") || hay.includes("chionka")) return "tree";
+  if (hay.includes("szopka") || hay.includes("gwiazd")) return "star";
+  if (hay.includes("dynia") || hay.includes("szkielet")) return "pumpkin";
+  if (hay.includes("hood") || hay.includes("okap") || hay.includes("oven")) return "hood";
+  if (hay.includes("lampa") || hay.includes("pokoj") || hay.includes("pokój")) return "lamp";
   return "bulb";
 }
 
@@ -5126,7 +5155,6 @@ function auroraFixtureSVG(type, on, color, bri) {
       <rect x="13" y="33" width="14" height="2.5" rx="1.2" fill="#475569"/>
     </svg>`;
   }
-  // Classic Bulb
   return `<svg width="40" height="40" viewBox="0 0 40 40">
     ${on ? `<circle cx="20" cy="17" r="13" fill="${color}" opacity="${(glowOp * 0.5).toFixed(2)}"/>` : ""}
     <circle cx="20" cy="17" r="8.5" fill="${fill}" fill-opacity="${on ? 0.75 : 0.25}" stroke="${stroke}" stroke-width="1.6"/>
@@ -5146,6 +5174,8 @@ class AuroraLightsHubCard extends HTMLElement {
       solar_entity: "sensor.weather_station_sws_12500_solar_irradiance",
       mqtt_status_entity: "sensor.govee_integration_mqtt_status",
       hide_offline_default: true,
+      auto_discover: true,
+      exclude_entities: [],
       presets: [],
       aurora_automations: [],
       parameters: [],
@@ -5157,16 +5187,49 @@ class AuroraLightsHubCard extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
-    this._page = "control"; // control | config | help
+    this._page = "control"; // control | schedules | config | help
     this._activeZone = "all";
     this._onlyOn = false;
+    this._onlyNew = false;
     this._hideOffline = true;
     this._dragging = false;
     this._lastSig = "";
     this._editingPresetId = null;
     this._copiedFlash = false;
+    this._copiedZonesFlash = false;
+    this._copiedSchedYaml = "";
     this._expandedLights = new Set();
     this._colorPickerEntity = null;
+    this._zoneAssignEntity = null;
+
+    // Entity registry cache (for integration/platform auto-detection)
+    this._entRegMap = new Map();
+    this._entRegLoading = false;
+    this._entRegLoaded = false;
+
+    // Per-group schedules state (HA server automations + local fallback)
+    this._haSchedulesMap = new Map();
+    this._schedFetchState = new Map();
+    this._schedSavedAt = new Map();
+    this._haSchedulesRev = 0;
+    this._editingSchedId = null;
+    this._schedDraft = null;
+    this._schedMsg = null;
+    this._schedSaving = false;
+
+    // Defer catch-up render when user leaves an active form control
+    this.shadowRoot.addEventListener("focusout", () => {
+      setTimeout(() => {
+        if (!this._hass || this._dragging) return;
+        const tag = this.shadowRoot?.activeElement?.tagName;
+        if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+        const sig = this._computeSig();
+        if (sig !== this._lastSig) {
+          this._lastSig = sig;
+          this._render();
+        }
+      }, 60);
+    });
   }
 
   setConfig(config) {
@@ -5177,6 +5240,8 @@ class AuroraLightsHubCard extends HTMLElement {
       solar_entity: "sensor.weather_station_sws_12500_solar_irradiance",
       mqtt_status_entity: "sensor.govee_integration_mqtt_status",
       hide_offline_default: true,
+      auto_discover: true,
+      exclude_entities: [],
       presets: [],
       aurora_automations: [],
       parameters: [],
@@ -5186,13 +5251,17 @@ class AuroraLightsHubCard extends HTMLElement {
     };
     this._hideOffline = this._config.hide_offline_default !== false;
     this._presetsState = null;
+    this._zoneOverrides = this._loadZoneOverrides();
     this._lastSig = "";
     this._render();
   }
 
   set hass(hass) {
     this._hass = hass;
-    if (this._dragging) return;
+    this._ensureEntityRegistry();
+    this._syncHaGroupSchedules();
+    const activeTag = this.shadowRoot?.activeElement?.tagName;
+    if (this._dragging || activeTag === "INPUT" || activeTag === "SELECT" || activeTag === "TEXTAREA") return;
     const sig = this._computeSig();
     if (sig !== this._lastSig) {
       this._lastSig = sig;
@@ -5204,8 +5273,132 @@ class AuroraLightsHubCard extends HTMLElement {
     return 10;
   }
 
+  _renderIfNotEditing() {
+    if (this._dragging) return;
+    const tag = this.shadowRoot?.activeElement?.tagName;
+    if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+    this._lastSig = this._computeSig();
+    this._render();
+  }
+
   _storageKey() {
     return `aurora_lights_presets_v2_${(this._config?.title || "default").replace(/\W+/g, "_")}`;
+  }
+
+  _zoneStorageKey() {
+    return `aurora_lights_zone_overrides_v1_${(this._config?.title || "default").replace(/\W+/g, "_")}`;
+  }
+
+  _schedStorageKey() {
+    return `aurora_lights_schedules_v1_${(this._config?.title || "default").replace(/\W+/g, "_")}`;
+  }
+
+  _loadZoneOverrides() {
+    try {
+      const saved = window.localStorage.getItem(this._zoneStorageKey());
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        return {
+          assign: parsed && typeof parsed.assign === "object" && parsed.assign ? parsed.assign : {},
+          hidden: Array.isArray(parsed?.hidden) ? parsed.hidden : [],
+        };
+      }
+    } catch (_) {}
+    return { assign: {}, hidden: [] };
+  }
+
+  _getZoneOverrides() {
+    if (!this._zoneOverrides) this._zoneOverrides = this._loadZoneOverrides();
+    return this._zoneOverrides;
+  }
+
+  _saveZoneOverrides(ov) {
+    this._zoneOverrides = {
+      assign: { ...(ov?.assign || {}) },
+      hidden: [...new Set(Array.isArray(ov?.hidden) ? ov.hidden : [])],
+    };
+    try {
+      window.localStorage.setItem(this._zoneStorageKey(), JSON.stringify(this._zoneOverrides));
+    } catch (_) {}
+  }
+
+  _ensureEntityRegistry() {
+    if (this._entRegLoading || this._entRegLoaded || !this._hass?.callWS) return;
+    this._entRegLoading = true;
+    this._hass
+      .callWS({ type: "config/entity_registry/list" })
+      .then((list) => {
+        if (Array.isArray(list)) {
+          for (const e of list) {
+            if (e?.entity_id?.startsWith("light.")) {
+              this._entRegMap.set(e.entity_id, {
+                platform: e.platform || "",
+                area_id: e.area_id || "",
+                disabled_by: e.disabled_by || null,
+                hidden_by: e.hidden_by || null,
+              });
+            }
+          }
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        this._entRegLoaded = true;
+        this._entRegLoading = false;
+        if (this._hass) this._renderIfNotEditing();
+      });
+  }
+
+  _getEntityMeta(eid) {
+    const reg = this._entRegMap.get(eid);
+    const hassEnt = this._hass?.entities?.[eid];
+    if (!reg && !hassEnt) return null;
+    return {
+      platform: reg?.platform || hassEnt?.platform || "",
+      area_id: reg?.area_id || hassEnt?.area_id || "",
+      disabled_by: reg?.disabled_by ?? hassEnt?.disabled_by ?? null,
+      hidden_by: reg?.hidden_by ?? hassEnt?.hidden_by ?? null,
+    };
+  }
+
+  _detectLightBrand(eid, st) {
+    const meta = this._getEntityMeta(eid);
+    const plat = String(meta?.platform || "").toLowerCase();
+    const slug = eid.replace(/^light\./, "");
+    const name = String(st?.attributes?.friendly_name || "").toLowerCase();
+    const hay = `${eid.toLowerCase()} ${name}`;
+
+    if (
+      plat === "twinkly" ||
+      Boolean(this._hass?.states?.[`select.${slug}_mode`]) ||
+      /twinkly|lancuch|łańcuch|girland|kurtyn|icicle/.test(hay)
+    ) {
+      return "twinkly";
+    }
+    if (
+      plat.includes("govee") ||
+      Boolean(this._hass?.states?.[`switch.${slug}_dreamview`]) ||
+      Boolean(this._hass?.states?.[`switch.${slug}_music_mode`]) ||
+      /govee/.test(hay)
+    ) {
+      return "govee";
+    }
+    if (plat === "hue" || /\bhue\b|festavia/.test(hay)) {
+      return "hue";
+    }
+    if (plat === "miele" || /hood|okap/.test(hay)) {
+      return "miele";
+    }
+    return "other";
+  }
+
+  _isIgnoredUtilityLight(eid) {
+    if (/_segment_\d+$/i.test(eid)) return true;
+    const meta = this._getEntityMeta(eid);
+    if (meta?.disabled_by || meta?.hidden_by) return true;
+    if (/_display_backlight$|_backlight$|_screen_brightness$|^light\.browser_mod/i.test(eid)) return true;
+    if (meta?.platform === "esphome" && /backlight|display|lcd|screen/i.test(eid)) return true;
+    return false;
   }
 
   _getPresets(zones) {
@@ -5280,25 +5473,167 @@ class AuroraLightsHubCard extends HTMLElement {
   }
 
   _getResolvedZones() {
-    const cfgZones = Array.isArray(this._config?.zones) ? this._config.zones : [];
-    if (cfgZones.length > 0) {
-      return cfgZones.map((z, idx) => ({
+    const cfg = this._config || {};
+    const overrides = this._getZoneOverrides();
+    const hiddenSet = new Set([
+      ...(Array.isArray(cfg.exclude_entities) ? cfg.exclude_entities : []),
+      ...(overrides.hidden || []),
+    ]);
+    const rawCfgZones = Array.isArray(cfg.zones) ? cfg.zones : [];
+    const hass = this._hass;
+
+    if (rawCfgZones.length > 0) {
+      const zones = rawCfgZones.map((z, idx) => ({
         id: z.id || `zone_${idx}`,
         name: z.name || `Strefa ${idx + 1}`,
         icon: z.icon || "",
-        entities: (z.entities || []).map((item) =>
-          typeof item === "string" ? { entity: item } : item
-        ),
+        entities: [],
       }));
+      const zoneMap = new Map(zones.map((z) => [z.id, z]));
+      const discoveredExtra = [];
+      const excludedIds = new Set(hiddenSet);
+      const yamlParentIds = [];
+
+      for (let idx = 0; idx < rawCfgZones.length; idx++) {
+        const z = rawCfgZones[idx];
+        const origZoneId = z.id || `zone_${idx}`;
+        for (const rawItem of z.entities || []) {
+          const item = typeof rawItem === "string" ? { entity: rawItem } : { ...rawItem };
+          if (!item.entity) continue;
+          excludedIds.add(item.entity);
+          yamlParentIds.push(item.entity);
+          if (Array.isArray(item.sub_lights)) {
+            for (const s of item.sub_lights) {
+              const subId = typeof s === "string" ? s : s?.entity;
+              if (subId) excludedIds.add(subId);
+            }
+          }
+          if (hiddenSet.has(item.entity)) continue;
+
+          const reassignedId = overrides.assign?.[item.entity];
+          if (reassignedId && (zoneMap.has(reassignedId) || reassignedId === "discovered")) {
+            item.isAssigned = reassignedId !== origZoneId;
+            if (reassignedId === "discovered") {
+              discoveredExtra.push(item);
+            } else {
+              zoneMap.get(reassignedId).entities.push(item);
+            }
+          } else {
+            zoneMap.get(origZoneId)?.entities.push(item);
+          }
+        }
+      }
+
+      if (hass?.states) {
+        for (const pid of yamlParentIds) {
+          const members = hass.states[pid]?.attributes?.entity_id;
+          if (Array.isArray(members)) {
+            for (const m of members) {
+              if (typeof m === "string" && m.startsWith("light.")) excludedIds.add(m);
+            }
+          }
+        }
+      }
+
+      if (cfg.auto_discover !== false && hass?.states) {
+        const twinklyZone = zones.find((z) => z.id === "twinkly" || /twinkly/i.test(z.name));
+        const goveeZone = zones.find((z) => z.id === "govee" || /govee/i.test(z.name));
+        const hueZone = zones.find((z) => z.id === "hue" || /\bhue\b/i.test(z.name));
+
+        const candidates = Object.keys(hass.states)
+          .filter((eid) => eid.startsWith("light."))
+          .sort();
+
+        for (const eid of candidates) {
+          if (excludedIds.has(eid)) continue;
+          if (this._isIgnoredUtilityLight(eid)) continue;
+
+          const st = hass.states[eid];
+          const reassignedId = overrides.assign?.[eid];
+          if (reassignedId && zoneMap.has(reassignedId)) {
+            zoneMap.get(reassignedId).entities.push({
+              entity: eid,
+              isDiscovered: true,
+              isNew: true,
+              isAssigned: true,
+            });
+            continue;
+          }
+          if (reassignedId === "discovered") {
+            discoveredExtra.push({
+              entity: eid,
+              isDiscovered: true,
+              isNew: true,
+              isAssigned: true,
+            });
+            continue;
+          }
+
+          const brand = this._detectLightBrand(eid, st);
+          let targetZone = null;
+          if (brand === "twinkly" && twinklyZone) targetZone = twinklyZone;
+          else if (brand === "govee" && goveeZone) targetZone = goveeZone;
+          else if (brand === "hue" && hueZone) targetZone = hueZone;
+
+          if (targetZone) {
+            targetZone.entities.push({
+              entity: eid,
+              isDiscovered: true,
+              isNew: true,
+              isAssigned: false,
+            });
+          } else {
+            discoveredExtra.push({
+              entity: eid,
+              isDiscovered: true,
+              isNew: true,
+              isAssigned: false,
+            });
+          }
+        }
+      }
+
+      if (discoveredExtra.length > 0) {
+        zones.push({ id: "discovered", name: "✨ Nowo wykryte", icon: "", entities: discoveredExtra });
+      }
+      return zones;
     }
-    if (!this._hass) return [];
-    const lights = Object.keys(this._hass.states)
-      .filter((id) => id.startsWith("light.") && !id.includes("_segment_"))
-      .sort()
-      .slice(0, 24)
-      .map((entity) => ({ entity }));
-    if (!lights.length) return [];
-    return [{ id: "auto", name: "Oświetlenie", icon: "", entities: lights }];
+
+    if (!hass?.states || cfg.auto_discover === false) return [];
+    const allIds = Object.keys(hass.states).filter((eid) => eid.startsWith("light.")).sort();
+    const childMemberSet = new Set();
+    for (const eid of allIds) {
+      const members = hass.states[eid]?.attributes?.entity_id;
+      if (Array.isArray(members) && members.length > 1) {
+        for (const m of members) {
+          if (typeof m === "string" && m.startsWith("light.")) childMemberSet.add(m);
+        }
+      }
+    }
+
+    const buckets = [
+      { id: "hue", name: "Philips Hue", icon: "", entities: [] },
+      { id: "govee", name: "Govee", icon: "", entities: [] },
+      { id: "twinkly", name: "Twinkly / Dekoracje", icon: "", entities: [] },
+      { id: "other", name: "Pozostałe oświetlenie", icon: "", entities: [] },
+    ];
+    const bMap = new Map(buckets.map((b) => [b.id, b]));
+
+    for (const eid of allIds) {
+      if (hiddenSet.has(eid) || childMemberSet.has(eid)) continue;
+      if (this._isIgnoredUtilityLight(eid)) continue;
+      const st = hass.states[eid];
+      const reassigned = overrides.assign?.[eid];
+      const brand = this._detectLightBrand(eid, st);
+      const destId = reassigned && bMap.has(reassigned) ? reassigned : bMap.has(brand) ? brand : "other";
+      bMap.get(destId).entities.push({
+        entity: eid,
+        isDiscovered: true,
+        isNew: false,
+        isAssigned: Boolean(reassigned && bMap.has(reassigned)),
+      });
+    }
+    return buckets.filter((b) => b.entities.length > 0);
   }
 
   _resolveLight(item) {
@@ -5342,7 +5677,8 @@ class AuroraLightsHubCard extends HTMLElement {
     const musicOn = musicSwitch ? hass?.states?.[musicSwitch]?.state === "on" : false;
 
     const name = item.name || attrs.friendly_name || slug;
-    const fixture = auroraGuessFixture(entity, item.fixture);
+    const hasTwinklyMode = Boolean(hass?.states?.[`select.${slug}_mode`]);
+    const fixture = auroraGuessFixture(entity, item.fixture, attrs.friendly_name || "", hasTwinklyMode);
 
     const subLights = this._discoverSubLights(item, st, slug);
 
@@ -5364,6 +5700,9 @@ class AuroraLightsHubCard extends HTMLElement {
       musicSwitch,
       musicOn,
       subLights,
+      isDiscovered: Boolean(item.isDiscovered),
+      isNew: Boolean(item.isNew),
+      isAssigned: Boolean(item.isAssigned),
     };
   }
 
@@ -5433,25 +5772,735 @@ class AuroraLightsHubCard extends HTMLElement {
     });
   }
 
+  /* ---- GROUP SCHEDULES: STORAGE, HA API SYNC & PAYLOAD BUILDER ---- */
+  _loadLocalSchedules() {
+    try {
+      const raw = window.localStorage.getItem(this._schedStorageKey());
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  _saveLocalSchedules(list) {
+    try {
+      window.localStorage.setItem(this._schedStorageKey(), JSON.stringify(Array.isArray(list) ? list : []));
+    } catch (_) {}
+  }
+
+  _upsertLocalSchedule(sched) {
+    if (!sched?.id) return;
+    const list = this._loadLocalSchedules().filter((x) => x?.id !== sched.id);
+    list.push({ ...sched });
+    this._saveLocalSchedules(list);
+  }
+
+  _removeLocalSchedule(schedId) {
+    const list = this._loadLocalSchedules().filter((x) => x?.id !== schedId);
+    this._saveLocalSchedules(list);
+  }
+
+  _getOutdoorEntityIds(zones) {
+    const out = [];
+    const seen = new Set();
+    for (const z of zones || []) {
+      if (z.id === "rooms" || /pokoje|wnętrz|kitchen|kuchni/i.test(z.name || "")) continue;
+      for (const it of z.entities || []) {
+        const eid = typeof it === "string" ? it : it.entity;
+        if (eid && !seen.has(eid)) {
+          seen.add(eid);
+          out.push(eid);
+        }
+      }
+    }
+    return out;
+  }
+
+  _getZoneEntities(zones, zoneId) {
+    if (!zoneId) return [];
+    if (zoneId === "__all_outdoor__") return this._getOutdoorEntityIds(zones);
+    const z = (zones || []).find((x) => x.id === zoneId);
+    if (!z) return [];
+    const items = z.items || z.entities || [];
+    return [...new Set(items.map((it) => (typeof it === "string" ? it : it.entity)).filter(Boolean))];
+  }
+
+  _getZoneName(zones, zoneId) {
+    if (zoneId === "__all_outdoor__") return "Wszystkie zewnętrzne";
+    return (zones || []).find((z) => z.id === zoneId)?.name || "Własna grupa";
+  }
+
+  _normalizeSched(raw) {
+    const weekdays = Array.isArray(raw?.weekdays)
+      ? AURORA_ALL_DAYS.filter((d) => raw.weekdays.includes(d))
+      : [...AURORA_ALL_DAYS];
+    return {
+      id: String(raw?.id || ""),
+      name: String(raw?.name || "Harmonogram grupy"),
+      enabled: raw?.enabled !== false,
+      targetMode: raw?.targetMode === "custom" ? "custom" : "zone",
+      zoneId: String(raw?.zoneId || ""),
+      zoneName: String(raw?.zoneName || ""),
+      entities: [...new Set(Array.isArray(raw?.entities) ? raw.entities.filter(Boolean) : [])],
+      onMode: ["sunset", "time", "none"].includes(raw?.onMode) ? raw.onMode : "sunset",
+      onOffsetMin: Math.max(-60, Math.min(120, Number(raw?.onOffsetMin ?? 0))),
+      onTime: String(raw?.onTime || "17:00").slice(0, 5),
+      smartDusk: Boolean(raw?.smartDusk),
+      smartDuskThreshold: Math.max(5, Math.min(120, Number(raw?.smartDuskThreshold ?? 25))),
+      onlyWhenDark: raw?.onlyWhenDark !== false,
+      offMode: ["time", "sunrise", "none"].includes(raw?.offMode) ? raw.offMode : "time",
+      offTime: String(raw?.offTime || "23:00").slice(0, 5),
+      offOffsetMin: Math.max(-60, Math.min(120, Number(raw?.offOffsetMin ?? 0))),
+      weekdays: weekdays.length ? weekdays : [...AURORA_ALL_DAYS],
+      actionMode: raw?.actionMode === "brightness" ? "brightness" : "preserve",
+      brightness: Math.max(1, Math.min(100, Number(raw?.brightness ?? 80))),
+      dreamview: Boolean(raw?.dreamview),
+    };
+  }
+
+  _parseHaAutomationConfig(raw, fallbackId) {
+    const desc = String(raw?.description || "");
+    const m = desc.match(/\[AURORA_SCHED:(\{[\s\S]*\})\]\s*$/);
+    if (m) {
+      try {
+        const parsed = JSON.parse(m[1]);
+        return this._normalizeSched({
+          ...parsed,
+          id: raw?.id || parsed.id || fallbackId,
+          name: parsed.name || String(raw?.alias || "").replace(/^Aurora:\s*/i, "") || fallbackId,
+        });
+      } catch (_) {}
+    }
+
+    // Fallback: best-effort reconstruction from raw HA triggers & actions
+    const triggers = Array.isArray(raw?.triggers) ? raw.triggers : Array.isArray(raw?.trigger) ? raw.trigger : [];
+    const actions = Array.isArray(raw?.actions) ? raw.actions : Array.isArray(raw?.action) ? raw.action : [];
+    const entities = new Set();
+    const collectEnts = (node) => {
+      if (!node || typeof node !== "object") return;
+      if (Array.isArray(node)) {
+        node.forEach(collectEnts);
+        return;
+      }
+      if (node.target?.entity_id) {
+        const list = Array.isArray(node.target.entity_id) ? node.target.entity_id : [node.target.entity_id];
+        list.forEach((e) => typeof e === "string" && e.startsWith("light.") && entities.add(e));
+      }
+      Object.values(node).forEach(collectEnts);
+    };
+    collectEnts(actions);
+
+    let onMode = "none";
+    let onTime = "17:00";
+    let offMode = "none";
+    let offTime = "23:00";
+    for (const tr of triggers) {
+      const trigType = tr?.platform || tr?.trigger;
+      if (tr?.id === "turn_off") {
+        if (trigType === "sun" && tr?.event === "sunrise") offMode = "sunrise";
+        else if (trigType === "time") {
+          offMode = "time";
+          offTime = String(tr.at || "23:00").slice(0, 5);
+        }
+      } else if (tr?.id === "turn_on") {
+        if (trigType === "sun" && tr?.event === "sunset") onMode = "sunset";
+        else if (trigType === "time") {
+          onMode = "time";
+          onTime = String(tr.at || "17:00").slice(0, 5);
+        }
+      }
+    }
+    return this._normalizeSched({
+      id: raw?.id || fallbackId,
+      name: String(raw?.alias || fallbackId).replace(/^Aurora:\s*/i, ""),
+      targetMode: "custom",
+      entities: [...entities],
+      onMode,
+      onTime,
+      offMode,
+      offTime,
+    });
+  }
+
+  _syncHaGroupSchedules() {
+    if (!this._hass?.states) return;
+    const liveIds = new Set();
+    for (const [eid, st] of Object.entries(this._hass.states)) {
+      if (!eid.startsWith("automation.")) continue;
+      const cfgId = st?.attributes?.id;
+      if (typeof cfgId !== "string" || !cfgId.startsWith("aurora_lights_sched_")) continue;
+      liveIds.add(cfgId);
+      if (this._schedFetchState.has(cfgId) || !this._hass.callApi) continue;
+
+      this._schedFetchState.set(cfgId, "pending");
+      this._hass
+        .callApi("GET", `config/automation/config/${encodeURIComponent(cfgId)}`)
+        .then((raw) => {
+          const parsed = this._parseHaAutomationConfig(raw, cfgId);
+          this._haSchedulesMap.set(cfgId, parsed);
+          this._schedFetchState.set(cfgId, "loaded");
+          this._upsertLocalSchedule(parsed);
+          this._haSchedulesRev++;
+          this._renderIfNotEditing();
+        })
+        .catch(() => {
+          this._schedFetchState.set(cfgId, "error");
+          this._haSchedulesRev++;
+          this._renderIfNotEditing();
+        });
+    }
+
+    // Remove stale cached server automations that were deleted externally (after 15s grace window)
+    const now = Date.now();
+    for (const cfgId of [...this._haSchedulesMap.keys()]) {
+      if (liveIds.has(cfgId)) continue;
+      const savedAt = this._schedSavedAt.get(cfgId) || 0;
+      if (this._schedFetchState.get(cfgId) === "loaded" && now - savedAt > 15000) {
+        this._haSchedulesMap.delete(cfgId);
+        this._schedFetchState.delete(cfgId);
+        this._haSchedulesRev++;
+      }
+    }
+  }
+
+  _formatOffsetLabel(mins) {
+    const n = Math.round(Number(mins) || 0);
+    if (n === 0) return "0 min";
+    return `${n > 0 ? "+" : ""}${n} min`;
+  }
+
+  _formatScheduleSummary(sched) {
+    let onStr = "Ręczne WŁ";
+    if (sched.onMode === "sunset") {
+      onStr = `Zachód${sched.onOffsetMin ? ` ${this._formatOffsetLabel(sched.onOffsetMin)}` : ""}${sched.smartDusk ? " (+Sencor)" : ""}`;
+    } else if (sched.onMode === "time") {
+      onStr = `${sched.onTime}${sched.onlyWhenDark ? " (gdy ciemno)" : ""}`;
+    }
+
+    let offStr = "Brak WYŁ";
+    if (sched.offMode === "time") offStr = sched.offTime;
+    else if (sched.offMode === "sunrise") {
+      offStr = `Wschód${sched.offOffsetMin ? ` ${this._formatOffsetLabel(sched.offOffsetMin)}` : ""}`;
+    }
+
+    const days = sched.weekdays || AURORA_ALL_DAYS;
+    let dayStr = "Codziennie";
+    if (days.length === 5 && ["mon", "tue", "wed", "thu", "fri"].every((d) => days.includes(d))) {
+      dayStr = "Pn–Pt";
+    } else if (days.length === 2 && days.includes("sat") && days.includes("sun")) {
+      dayStr = "Weekend";
+    } else if (days.length < 7) {
+      dayStr = days.map((d) => AURORA_WEEKDAYS.find((x) => x.id === d)?.lbl || d).join(", ");
+    }
+
+    const actStr = sched.actionMode === "brightness" ? `${sched.brightness}%${sched.dreamview ? " + DV" : ""}` : "Zachowaj kolory";
+    return `${onStr} → ${offStr} · ${dayStr} · ${actStr}`;
+  }
+
+  _getMergedSchedules(zones) {
+    const hass = this._hass;
+    const liveByCfgId = new Map();
+    if (hass?.states) {
+      for (const [eid, st] of Object.entries(hass.states)) {
+        if (!eid.startsWith("automation.")) continue;
+        const cfgId = st?.attributes?.id;
+        if (typeof cfgId === "string" && cfgId.startsWith("aurora_lights_sched_")) {
+          liveByCfgId.set(cfgId, {
+            haEntityId: eid,
+            enabled: st.state === "on",
+            lastTriggered: st.attributes?.last_triggered || null,
+            friendlyName: st.attributes?.friendly_name || cfgId,
+          });
+        }
+      }
+    }
+
+    const localList = this._loadLocalSchedules();
+    const localMap = new Map(localList.filter((x) => x?.id).map((x) => [x.id, x]));
+    const allIds = new Set([...this._haSchedulesMap.keys(), ...localMap.keys(), ...liveByCfgId.keys()]);
+
+    const result = [];
+    for (const cfgId of allIds) {
+      const serverObj = this._haSchedulesMap.get(cfgId);
+      const localObj = localMap.get(cfgId);
+      const live = liveByCfgId.get(cfgId);
+      const base = serverObj || localObj;
+      let normalized;
+      let readonlyStub = false;
+      if (base) {
+        normalized = this._normalizeSched(base);
+      } else {
+        readonlyStub = true;
+        normalized = this._normalizeSched({
+          id: cfgId,
+          name: String(live?.friendlyName || cfgId).replace(/^Aurora:\s*/i, ""),
+          targetMode: "custom",
+          entities: [],
+          onMode: "none",
+          offMode: "none",
+        });
+      }
+
+      const zoneCurrentIds = normalized.targetMode === "zone" && normalized.zoneId
+        ? this._getZoneEntities(zones, normalized.zoneId)
+        : [];
+      const curSet = new Set(normalized.entities);
+      const missingInSched = zoneCurrentIds.filter((e) => !curSet.has(e));
+
+      result.push({
+        ...normalized,
+        enabled: live ? live.enabled : normalized.enabled,
+        haEntityId: live?.haEntityId || null,
+        lastTriggered: live?.lastTriggered || null,
+        syncedWithHa: Boolean(live || serverObj),
+        readonlyStub,
+        zoneSyncNeeded: missingInSched.length,
+        zoneCurrentIds,
+      });
+    }
+
+    return result.sort((a, b) => a.name.localeCompare(b.name, "pl"));
+  }
+
+  _createDefaultScheduleDraft(zones, zoneId = "") {
+    const rand = Math.random().toString(36).slice(2, 6);
+    const ts = Date.now().toString(36).slice(-4);
+    const isCustom = !zoneId || zoneId === "custom";
+    const safeSlug = String(zoneId || "custom").replace(/[^a-z0-9]+/gi, "_").replace(/^_+|_+$/g, "").toLowerCase() || "grupa";
+    const id = `aurora_lights_sched_${safeSlug}_${ts}${rand}`;
+
+    const zoneName = isCustom ? "Własna grupa" : this._getZoneName(zones, zoneId);
+    const entities = isCustom ? [] : this._getZoneEntities(zones, zoneId);
+    return this._normalizeSched({
+      id,
+      name: isCustom ? "Własna grupa — Wieczór" : `${zoneName} — Wieczór`,
+      enabled: true,
+      targetMode: isCustom ? "custom" : "zone",
+      zoneId: isCustom ? "" : zoneId,
+      zoneName,
+      entities,
+      onMode: "sunset",
+      onOffsetMin: 0,
+      onTime: "17:00",
+      smartDusk: false,
+      smartDuskThreshold: 25,
+      onlyWhenDark: true,
+      offMode: "time",
+      offTime: "23:00",
+      offOffsetMin: 0,
+      weekdays: [...AURORA_ALL_DAYS],
+      actionMode: "preserve",
+      brightness: 80,
+      dreamview: false,
+    });
+  }
+
+  _buildHaAutomationPayload(rawSched, allItems = []) {
+    const sched = this._normalizeSched(rawSched);
+    if (!sched.entities.length) return { error: "Wybierz co najmniej jedną lampę w grupie." };
+    if (!sched.weekdays.length) return { error: "Zaznacz co najmniej jeden dzień tygodnia." };
+    if (sched.onMode === "none" && sched.offMode === "none") {
+      return { error: "Wybierz co najmniej jedną akcję WŁ lub WYŁ." };
+    }
+
+    const triggers = [];
+    const branches = [];
+    const onDays = AURORA_ALL_DAYS.filter((d) => sched.weekdays.includes(d));
+    const needDayFilter = onDays.length > 0 && onDays.length < 7;
+    const onTimeFull = `${sched.onTime}:00`;
+    const offTimeFull = `${sched.offTime}:00`;
+
+    // Build Turn-ON action sequence
+    const seqOn = [];
+    if (sched.actionMode === "brightness") {
+      seqOn.push({
+        service: "light.turn_on",
+        target: { entity_id: [...sched.entities] },
+        data: { brightness_pct: sched.brightness },
+      });
+      if (sched.dreamview) {
+        const dvSet = new Set();
+        for (const eid of sched.entities) {
+          const item = allItems.find((x) => x.entity === eid);
+          const slug = eid.replace(/^light\./, "");
+          const dv = item?.dvSwitch || (this._hass?.states?.[`switch.${slug}_dreamview`] ? `switch.${slug}_dreamview` : null);
+          if (dv) dvSet.add(dv);
+        }
+        if (dvSet.size > 0) {
+          seqOn.push({
+            service: "switch.turn_on",
+            target: { entity_id: [...dvSet] },
+          });
+        }
+      }
+    } else {
+      // Pure light.turn_on without brightness/color overrides preserves Hue/Govee/Twinkly state
+      seqOn.push({
+        service: "light.turn_on",
+        target: { entity_id: [...sched.entities] },
+      });
+    }
+
+    if (sched.onMode === "sunset") {
+      triggers.push({
+        platform: "sun",
+        event: "sunset",
+        offset: auroraFormatOffsetHMS(sched.onOffsetMin),
+        id: "turn_on",
+      });
+    } else if (sched.onMode === "time") {
+      triggers.push({
+        platform: "time",
+        at: onTimeFull,
+        id: "turn_on",
+      });
+    }
+
+    if (sched.onMode !== "none") {
+      const onConds = [{ condition: "trigger", id: "turn_on" }];
+      if (needDayFilter) onConds.push({ condition: "time", weekday: onDays });
+      if (sched.onMode === "time" && sched.onlyWhenDark) {
+        onConds.push({ condition: "state", entity_id: "sun.sun", state: "below_horizon" });
+      }
+      branches.push({ conditions: onConds, sequence: seqOn });
+
+      if (sched.onMode === "sunset" && sched.smartDusk && this._config?.solar_entity) {
+        triggers.push({
+          platform: "numeric_state",
+          entity_id: this._config.solar_entity,
+          below: sched.smartDuskThreshold,
+          for: { minutes: 3 },
+          id: "turn_on_solar",
+        });
+        const solarTimeCond = { condition: "time", after: "13:30:00" };
+        if (sched.offMode === "time" && sched.offTime > "13:30") {
+          solarTimeCond.before = offTimeFull;
+        }
+        if (needDayFilter) solarTimeCond.weekday = onDays;
+        branches.push({
+          conditions: [
+            { condition: "trigger", id: "turn_on_solar" },
+            solarTimeCond,
+            { condition: "numeric_state", entity_id: "sun.sun", attribute: "elevation", below: 12 },
+          ],
+          sequence: seqOn.map((s) => ({ ...s, target: { ...s.target } })),
+        });
+      }
+    }
+
+    if (sched.offMode !== "none") {
+      const crossesMidnight =
+        (sched.offMode === "sunrise" && sched.onMode !== "none") ||
+        (sched.offMode === "time" && sched.onMode === "time" && sched.offTime <= sched.onTime) ||
+        (sched.offMode === "time" && sched.onMode === "sunset" && sched.offTime < "12:00");
+
+      const offDays =
+        crossesMidnight && needDayFilter
+          ? AURORA_ALL_DAYS.filter((d) =>
+              onDays.some((od) => AURORA_ALL_DAYS[(AURORA_ALL_DAYS.indexOf(od) + 1) % 7] === d)
+            )
+          : onDays;
+
+      if (sched.offMode === "time") {
+        triggers.push({ platform: "time", at: offTimeFull, id: "turn_off" });
+      } else if (sched.offMode === "sunrise") {
+        triggers.push({
+          platform: "sun",
+          event: "sunrise",
+          offset: auroraFormatOffsetHMS(sched.offOffsetMin),
+          id: "turn_off",
+        });
+      }
+
+      const offConds = [{ condition: "trigger", id: "turn_off" }];
+      if (needDayFilter) offConds.push({ condition: "time", weekday: offDays });
+      branches.push({
+        conditions: offConds,
+        sequence: [{ service: "light.turn_off", target: { entity_id: [...sched.entities] } }],
+      });
+    }
+
+    const meta = {
+      id: sched.id,
+      name: sched.name,
+      targetMode: sched.targetMode,
+      zoneId: sched.zoneId,
+      zoneName: sched.zoneName,
+      entities: [...sched.entities],
+      onMode: sched.onMode,
+      onOffsetMin: sched.onOffsetMin,
+      onTime: sched.onTime,
+      smartDusk: sched.smartDusk,
+      smartDuskThreshold: sched.smartDuskThreshold,
+      onlyWhenDark: sched.onlyWhenDark,
+      offMode: sched.offMode,
+      offTime: sched.offTime,
+      offOffsetMin: sched.offOffsetMin,
+      weekdays: onDays,
+      actionMode: sched.actionMode,
+      brightness: sched.brightness,
+      dreamview: sched.dreamview,
+    };
+
+    const summary = this._formatScheduleSummary(meta);
+    return {
+      payload: {
+        id: sched.id,
+        alias: `Aurora: ${sched.name || sched.zoneName || "Harmonogram grupy"}`,
+        description: `${summary}\n[AURORA_SCHED:${JSON.stringify(meta)}]`,
+        mode: "single",
+        trigger: triggers,
+        condition: [],
+        action: [{ choose: branches }],
+      },
+      meta,
+    };
+  }
+
+  _yamlScalar(val) {
+    if (typeof val === "number" || typeof val === "boolean") return String(val);
+    const s = String(val ?? "");
+    if (!s.length || /[\n\r:#{}\[\],&*?|<>=!%@`"'\\]|^\s|\s$/.test(s)) {
+      return JSON.stringify(s);
+    }
+    return s;
+  }
+
+  _toYamlLines(val, indent = 0) {
+    const pad = " ".repeat(indent);
+    if (Array.isArray(val)) {
+      if (!val.length) return [`${pad}[]`];
+      const out = [];
+      for (const item of val) {
+        if (item && typeof item === "object") {
+          const sub = this._toYamlLines(item, indent + 2);
+          if (sub.length) {
+            out.push(`${pad}- ${sub[0].trimStart()}`);
+            for (let i = 1; i < sub.length; i++) out.push(sub[i]);
+          }
+        } else {
+          out.push(`${pad}- ${this._yamlScalar(item)}`);
+        }
+      }
+      return out;
+    }
+    if (val && typeof val === "object") {
+      const entries = Object.entries(val);
+      if (!entries.length) return [`${pad}{}`];
+      const out = [];
+      for (const [k, v] of entries) {
+        if (Array.isArray(v)) {
+          if (!v.length) out.push(`${pad}${k}: []`);
+          else {
+            out.push(`${pad}${k}:`);
+            out.push(...this._toYamlLines(v, indent + 2));
+          }
+        } else if (v && typeof v === "object") {
+          out.push(`${pad}${k}:`);
+          out.push(...this._toYamlLines(v, indent + 2));
+        } else {
+          out.push(`${pad}${k}: ${this._yamlScalar(v)}`);
+        }
+      }
+      return out;
+    }
+    return [`${pad}${this._yamlScalar(val)}`];
+  }
+
+  _automationPayloadToYaml(payload) {
+    const lines = this._toYamlLines(payload, 2);
+    if (!lines.length) return "";
+    lines[0] = `- ${lines[0].trimStart()}`;
+    return lines.join("\n");
+  }
+
+  async _saveScheduleToHa(draft, zones, allItems) {
+    const next = { ...draft };
+    if (next.targetMode === "zone" && next.zoneId) {
+      const zEnts = this._getZoneEntities(zones, next.zoneId);
+      if (zEnts.length) next.entities = zEnts;
+      next.zoneName = this._getZoneName(zones, next.zoneId);
+    }
+    const built = this._buildHaAutomationPayload(next, allItems);
+    if (built.error) {
+      this._schedMsg = { type: "err", text: built.error };
+      this._render();
+      return;
+    }
+
+    this._schedSaving = true;
+    this._schedMsg = null;
+    this._render();
+
+    const savedMeta = { ...built.meta, enabled: next.enabled !== false };
+    this._upsertLocalSchedule(savedMeta);
+    this._schedSavedAt.set(next.id, Date.now());
+
+    try {
+      if (!this._hass?.callApi) throw new Error("Brak połączenia callApi z Home Assistant");
+      await this._hass.callApi("POST", `config/automation/config/${encodeURIComponent(next.id)}`, built.payload);
+      this._haSchedulesMap.set(next.id, savedMeta);
+      this._schedFetchState.set(next.id, "loaded");
+      this._haSchedulesRev++;
+      this._editingSchedId = next.id;
+      this._schedDraft = this._normalizeSched(savedMeta);
+
+      // Sync desired enabled/disabled state if automation already exists
+      const liveEntry = Object.entries(this._hass.states || {}).find(
+        ([eid, st]) => eid.startsWith("automation.") && st?.attributes?.id === next.id
+      );
+      if (liveEntry) {
+        const [eid, st] = liveEntry;
+        const want = savedMeta.enabled ? "on" : "off";
+        if (st.state !== want) {
+          this._hass.callService("automation", want === "on" ? "turn_on" : "turn_off", { entity_id: eid }).catch(() => {});
+        }
+      }
+      this._schedMsg = {
+        type: "ok",
+        text: "✓ Zapisano harmonogram w Home Assistant — działa 24/7 na serwerze dla wszystkich urządzeń.",
+      };
+    } catch (err) {
+      const msg = err?.message || err?.body?.message || "API automatyzacji niedostępne lub brak uprawnień administratora";
+      this._haSchedulesRev++;
+      this._editingSchedId = next.id;
+      this._schedDraft = this._normalizeSched(savedMeta);
+      this._schedMsg = {
+        type: "warn",
+        text: `Zapisano lokalnie (nie zapisano w API HA: ${msg}). Użyj przycisku "📋 Kopiuj YAML", aby wkleić regułę do automations.yaml.`,
+      };
+    } finally {
+      this._schedSaving = false;
+      this._lastSig = "";
+      this._render();
+    }
+  }
+
+  async _deleteScheduleFromHa(schedId) {
+    if (!schedId) return;
+    if (schedId !== "__new__") {
+      try {
+        await this._hass?.callApi?.("DELETE", `config/automation/config/${encodeURIComponent(schedId)}`);
+      } catch (_) {}
+      this._haSchedulesMap.delete(schedId);
+      this._schedFetchState.delete(schedId);
+      this._removeLocalSchedule(schedId);
+      this._haSchedulesRev++;
+    }
+    if (this._editingSchedId === schedId) {
+      this._editingSchedId = null;
+      this._schedDraft = null;
+    }
+    this._schedMsg = { type: "ok", text: "Usunięto harmonogram grupy." };
+    this._lastSig = "";
+    this._render();
+  }
+
+  async _resyncZoneSchedule(sched, zones, allItems) {
+    const freshEnts = this._getZoneEntities(zones, sched.zoneId);
+    if (!freshEnts.length) return;
+    await this._saveScheduleToHa({ ...sched, entities: freshEnts }, zones, allItems);
+  }
+
+  _toggleScheduleEnabled(sched) {
+    if (!sched) return;
+    if (sched.haEntityId && this._hass) {
+      this._hass.callService("automation", "toggle", { entity_id: sched.haEntityId });
+      return;
+    }
+    const next = { ...sched, enabled: !sched.enabled };
+    this._upsertLocalSchedule(next);
+    this._haSchedulesRev++;
+    this._lastSig = "";
+    this._render();
+  }
+
+  _testScheduleAction(sched, turnOn, allItems) {
+    if (!this._hass || !sched?.entities?.length) return;
+    const onlineIds = sched.entities.filter((eid) => {
+      const s = this._hass.states[eid]?.state;
+      return s && s !== "unavailable" && s !== "unknown";
+    });
+    const ids = onlineIds.length ? onlineIds : sched.entities;
+    if (!turnOn) {
+      this._hass.callService("light", "turn_off", { entity_id: ids });
+      return;
+    }
+    if (sched.actionMode === "brightness") {
+      this._hass.callService("light", "turn_on", { entity_id: ids, brightness_pct: Number(sched.brightness || 80) });
+      if (sched.dreamview) {
+        const dvs = ids
+          .map((eid) => allItems.find((x) => x.entity === eid)?.dvSwitch)
+          .filter(Boolean);
+        if (dvs.length) this._hass.callService("switch", "turn_on", { entity_id: dvs });
+      }
+    } else {
+      this._hass.callService("light", "turn_on", { entity_id: ids });
+    }
+  }
+
+  _zonesToYaml(zones, allItems) {
+    const byId = new Map(allItems.map((l) => [l.entity, l]));
+    const lines = ["zones:"];
+    for (const z of zones) {
+      if (!z.entities?.length) continue;
+      lines.push(`  - id: ${z.id}`);
+      lines.push(`    name: ${this._yamlScalar(z.name)}`);
+      lines.push("    entities:");
+      for (const raw of z.entities) {
+        const eid = typeof raw === "string" ? raw : raw.entity;
+        const resolved = byId.get(eid);
+        const item = typeof raw === "string" ? { entity: raw } : raw;
+        const name = item.name || resolved?.name;
+        const fixture = item.fixture || resolved?.fixture;
+        const sceneSel = item.scene_select || resolved?.sceneSelect;
+        const dvSw = item.dreamview_switch || resolved?.dvSwitch;
+        const muSw = item.music_switch || resolved?.musicSwitch;
+        lines.push(`      - entity: ${eid}`);
+        if (name) lines.push(`        name: ${this._yamlScalar(name)}`);
+        if (fixture) lines.push(`        fixture: ${fixture}`);
+        if (sceneSel) lines.push(`        scene_select: ${sceneSel}`);
+        if (dvSw) lines.push(`        dreamview_switch: ${dvSw}`);
+        if (muSw) lines.push(`        music_switch: ${muSw}`);
+      }
+    }
+    return lines.join("\n");
+  }
+
   _computeSig() {
     if (!this._hass || !this._config) return "";
     const zones = this._getResolvedZones();
+    const overrides = this._getZoneOverrides();
     const parts = [
       this._page,
       this._activeZone,
       this._onlyOn ? "1" : "0",
+      this._onlyNew ? "1" : "0",
       this._hideOffline ? "1" : "0",
       this._editingPresetId || "",
       this._copiedFlash ? "1" : "0",
+      this._copiedZonesFlash ? "1" : "0",
+      this._copiedSchedYaml || "",
       [...this._expandedLights].sort().join(","),
       this._colorPickerEntity || "",
+      this._zoneAssignEntity || "",
+      this._entRegLoaded ? "1" : "0",
+      this._haSchedulesRev,
+      this._editingSchedId || "",
+      this._schedSaving ? "1" : "0",
+      this._schedMsg?.text || "",
+      (overrides.hidden || []).join(","),
+      Object.entries(overrides.assign || {}).map(([k, v]) => `${k}=${v}`).join(","),
     ];
     for (const z of zones) {
+      parts.push(`z:${z.id}:${z.entities.length}`);
       for (const it of z.entities) {
         const st = this._hass.states[it.entity];
         parts.push(
           st
-            ? `${it.entity}:${st.state}:${st.attributes?.brightness ?? ""}:${(st.attributes?.rgb_color || []).join(",")}`
+            ? `${it.entity}:${st.state}:${st.attributes?.brightness ?? ""}:${(st.attributes?.rgb_color || []).join(",")}:${it.isNew ? 1 : 0}`
             : `${it.entity}:x`
         );
         const slug = it.entity.replace(/^light\./, "");
@@ -5469,6 +6518,11 @@ class AuroraLightsHubCard extends HTMLElement {
             parts.push(`sub:${sl.entity}:${sl.on ? 1 : 0}:${sl.bri}:${sl.color}`);
           }
         }
+      }
+    }
+    for (const [eid, st] of Object.entries(this._hass.states)) {
+      if (eid.startsWith("automation.") && String(st?.attributes?.id || "").startsWith("aurora_lights_sched_")) {
+        parts.push(`as:${eid}:${st.state}:${st.attributes?.friendly_name || ""}`);
       }
     }
     for (const a of [...(this._config.aurora_automations || []), ...(this._config.automations || [])]) {
@@ -5507,8 +6561,25 @@ class AuroraLightsHubCard extends HTMLElement {
       this._editingPresetId = presets[0]?.id || null;
     }
 
+    const schedules = this._getMergedSchedules(zones);
+    const activeSchedCount = schedules.filter((s) => s.enabled).length;
+    if (this._page === "schedules" && !this._editingSchedId) {
+      if (schedules.length > 0) {
+        this._editingSchedId = schedules[0].id;
+        this._schedDraft = this._normalizeSched(schedules[0]);
+      } else {
+        const firstZoneId = zones.find((z) => z.id === "twinkly")?.id || zones[0]?.id || "custom";
+        this._editingSchedId = "__new__";
+        this._schedDraft = this._createDefaultScheduleDraft(zones, firstZoneId);
+      }
+    }
+
+    const overrides = this._getZoneOverrides();
+    const hiddenLocalCount = (overrides.hidden || []).length;
     const onCount = allItems.filter((l) => l.on).length;
     const offlineCount = allItems.filter((l) => l.offline).length;
+    const discoveredItems = allItems.filter((l) => l.isDiscovered);
+    const hiddenNewOffline = discoveredItems.filter((l) => l.offline && this._hideOffline);
 
     const settingStr = auroraFmtClock(strState(this._hass, this._config.sun_setting_entity, ""));
     const duskStr = auroraFmtClock(strState(this._hass, this._config.sun_dusk_entity, ""));
@@ -5518,7 +6589,9 @@ class AuroraLightsHubCard extends HTMLElement {
 
     const mainBody =
       this._page === "control"
-        ? this._renderControlPage(zones)
+        ? this._renderControlPage(zones, schedules)
+        : this._page === "schedules"
+        ? this._renderSchedulesPage(zones, allItems, schedules)
         : this._page === "config"
         ? this._renderConfigPage(presets, allItems)
         : this._renderHelpPage(presets);
@@ -5563,6 +6636,10 @@ class AuroraLightsHubCard extends HTMLElement {
           color: #fff; background: linear-gradient(135deg, rgba(251, 191, 36, 0.22), rgba(56, 189, 248, 0.16));
           border-color: rgba(251, 191, 36, 0.48); box-shadow: 0 4px 14px rgba(0,0,0,0.3);
         }
+        .nav-badge {
+          padding: 1px 6px; border-radius: 999px; font-size: 10.5px; font-weight: 800;
+          background: rgba(56, 189, 248, 0.24); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.42);
+        }
 
         .bar {
           display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
@@ -5582,23 +6659,32 @@ class AuroraLightsHubCard extends HTMLElement {
           transition: all 0.15s ease; display: inline-flex; align-items: center; gap: 5px;
         }
         .p-btn:hover:not(:disabled) { border-color: rgba(251, 191, 36, 0.52); color: #fff; background: rgba(38, 52, 84, 0.9); }
+        .p-btn:disabled { opacity: 0.45; cursor: not-allowed; }
         .p-btn.act-amber { background: rgba(251, 191, 36, 0.2); border-color: rgba(251, 191, 36, 0.65); color: #fde68a; }
         .p-btn.act-cyan { background: rgba(56, 189, 248, 0.2); border-color: rgba(56, 189, 248, 0.65); color: #bae6fd; }
         .p-btn.act-purple { background: rgba(168, 85, 247, 0.24); border-color: rgba(192, 132, 252, 0.72); color: #e9d5ff; }
+        .p-btn.act-green { background: rgba(16, 185, 129, 0.2); border-color: rgba(52, 211, 153, 0.65); color: #a7f3d0; }
         .p-btn.danger { background: rgba(244, 63, 94, 0.14); border-color: rgba(244, 63, 94, 0.45); color: #fda4af; }
-        .p-btn.danger:hover { background: rgba(244, 63, 94, 0.28); color: #fff; }
+        .p-btn.danger:hover:not(:disabled) { background: rgba(244, 63, 94, 0.28); color: #fff; }
         .p-btn.sm { padding: 4px 8px; font-size: 11px; }
 
         .z-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding-top: 10px; }
         .zones-wrap { display: flex; flex-direction: column; gap: 20px; margin-top: 14px; }
         .zone-block { display: flex; flex-direction: column; gap: 10px; }
         .zone-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
-        .zone-title { display: flex; align-items: center; gap: 8px; }
+        .zone-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
         .z-name { font-size: 15px; font-weight: 700; color: #f1f5f9; }
         .z-pill {
           font-size: 11px; padding: 2px 8px; border-radius: 999px;
           background: rgba(30, 41, 59, 0.88); border: 1px solid rgba(148, 163, 184, 0.2); color: #cbd5e1;
         }
+        .sched-pill {
+          font-size: 11px; font-weight: 600; padding: 3px 9px; border-radius: 999px; cursor: pointer;
+          background: rgba(56, 189, 248, 0.13); border: 1px solid rgba(56, 189, 248, 0.42); color: #bae6fd;
+          display: inline-flex; align-items: center; gap: 4px; transition: all 0.15s ease;
+        }
+        .sched-pill:hover { background: rgba(56, 189, 248, 0.24); color: #fff; }
+        .sched-pill.off { background: rgba(30, 41, 59, 0.65); border-color: rgba(148, 163, 184, 0.24); color: #94a3b8; }
 
         .l-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 12px; }
         .l-card {
@@ -5620,7 +6706,12 @@ class AuroraLightsHubCard extends HTMLElement {
           content: ""; position: absolute; top: 0; left: 0; right: 0; height: 3px;
           background: linear-gradient(90deg, transparent, var(--glow-color, #fbbf24), transparent);
         }
-        .l-card.is-offline { opacity: 0.58; border-style: dashed; border-color: rgba(244, 63, 94, 0.35); }
+        .l-card.is-offline { opacity: 0.62; border-style: dashed; border-color: rgba(244, 63, 94, 0.35); }
+        .new-badge {
+          display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 999px; flex-shrink: 0;
+          font-size: 9.5px; font-weight: 800; letter-spacing: 0.03em;
+          background: rgba(56, 189, 248, 0.2); border: 1px solid rgba(56, 189, 248, 0.52); color: #7dd3fc;
+        }
 
         .l-top { display: flex; align-items: center; gap: 12px; position: relative; z-index: 1; }
         .fix-btn {
@@ -5635,6 +6726,7 @@ class AuroraLightsHubCard extends HTMLElement {
         }
         .l-main { flex: 1; min-width: 0; }
         .l-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+        .l-name-wrap { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
         .l-name {
           font-size: 14px; font-weight: 600; color: #f8fafc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
         }
@@ -5685,13 +6777,13 @@ class AuroraLightsHubCard extends HTMLElement {
         }
         .sw:hover { transform: scale(1.22); border-color: #fff; }
 
-        /* CONFIG & HELP TABS */
+        /* CONFIG, SCHEDULES & HELP TABS */
         .cfg-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; margin-top: 14px; }
         .cfg-box {
           background: rgba(12, 18, 34, 0.82); border: 1px solid rgba(148, 163, 184, 0.14);
           border-radius: 17px; padding: 16px; display: flex; flex-direction: column; gap: 12px;
         }
-        .cfg-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+        .cfg-h { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
         .cfg-title { font-size: 15px; font-weight: 700; color: #f8fafc; }
         .cfg-sub { font-size: 12px; color: #94a3b8; margin-top: 2px; }
         .auto-row {
@@ -5726,6 +6818,60 @@ class AuroraLightsHubCard extends HTMLElement {
         .param-head { display: flex; justify-content: space-between; font-size: 12.5px; }
         .param-val { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; color: #7dd3fc; }
         input[type="range"].std-sl { width: 100%; accent-color: #38bdf8; cursor: pointer; }
+
+        .sched-bar {
+          margin-top: 14px; padding: 12px 14px; border-radius: 15px;
+          background: rgba(15, 23, 42, 0.78); border: 1px solid rgba(148, 163, 184, 0.15);
+          display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+        }
+        .sched-card {
+          padding: 12px; border-radius: 14px; cursor: pointer; transition: all 0.16s ease;
+          background: rgba(15, 23, 42, 0.78); border: 1px solid rgba(148, 163, 184, 0.15);
+          display: flex; flex-direction: column; gap: 8px;
+        }
+        .sched-card:hover { border-color: rgba(251, 191, 36, 0.45); background: rgba(22, 33, 62, 0.9); }
+        .sched-card.active {
+          border-color: rgba(56, 189, 248, 0.7);
+          background: linear-gradient(135deg, rgba(16, 28, 56, 0.95), rgba(14, 22, 44, 0.95));
+          box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35), 0 0 18px rgba(56, 189, 248, 0.14);
+        }
+        .sched-summary { font-size: 12px; color: #7dd3fc; font-weight: 600; }
+        .sched-meta { font-size: 11px; color: #94a3b8; }
+        .sched-input {
+          width: 100%; background: rgba(15, 23, 42, 0.92); border: 1px solid rgba(148, 163, 184, 0.28);
+          color: #f8fafc; border-radius: 10px; padding: 8px 10px; font-size: 13px; font-weight: 600;
+        }
+        .sched-input:focus { outline: none; border-color: #38bdf8; }
+        .sched-sec {
+          padding: 11px 12px; border-radius: 13px; background: rgba(15, 23, 42, 0.62);
+          border: 1px solid rgba(148, 163, 184, 0.12); display: flex; flex-direction: column; gap: 9px;
+        }
+        .sched-sec-title { font-size: 12.5px; font-weight: 700; color: #fde68a; }
+        .seg-row { display: flex; flex-wrap: wrap; gap: 6px; }
+        .seg-btn {
+          flex: 1; min-width: 90px; padding: 6px 9px; border-radius: 9px; font-size: 11.5px; font-weight: 700; cursor: pointer;
+          border: 1px solid rgba(148, 163, 184, 0.22); background: rgba(15, 23, 42, 0.85); color: #94a3b8;
+          text-align: center; transition: all 0.14s ease;
+        }
+        .seg-btn.active { background: rgba(56, 189, 248, 0.22); border-color: rgba(56, 189, 248, 0.72); color: #fff; }
+        .day-row { display: flex; flex-wrap: wrap; gap: 5px; }
+        .day-btn {
+          min-width: 38px; padding: 6px 8px; border-radius: 9px; font-size: 11.5px; font-weight: 700; cursor: pointer;
+          border: 1px solid rgba(148, 163, 184, 0.22); background: rgba(15, 23, 42, 0.82); color: #94a3b8;
+        }
+        .day-btn.active { background: rgba(251, 191, 36, 0.24); border-color: rgba(251, 191, 36, 0.72); color: #fde68a; }
+        .chip-list { display: flex; flex-wrap: wrap; gap: 5px; max-height: 110px; overflow-y: auto; }
+        .chip-tag {
+          padding: 3px 8px; border-radius: 999px; font-size: 11px; color: #cbd5e1;
+          background: rgba(30, 41, 59, 0.85); border: 1px solid rgba(148, 163, 184, 0.2);
+          display: inline-flex; align-items: center; gap: 4px;
+        }
+        .banner {
+          padding: 9px 12px; border-radius: 11px; font-size: 12px; font-weight: 600; line-height: 1.4;
+        }
+        .banner.ok { background: rgba(16, 185, 129, 0.16); border: 1px solid rgba(52, 211, 153, 0.45); color: #a7f3d0; }
+        .banner.warn { background: rgba(245, 158, 11, 0.16); border: 1px solid rgba(251, 191, 36, 0.45); color: #fde68a; }
+        .banner.err { background: rgba(244, 63, 94, 0.16); border: 1px solid rgba(244, 63, 94, 0.48); color: #fda4af; }
 
         .help-card {
           background: rgba(12, 18, 34, 0.84); border: 1px solid rgba(148, 163, 184, 0.14);
@@ -5784,7 +6930,7 @@ class AuroraLightsHubCard extends HTMLElement {
           display: flex; align-items: center; justify-content: center; padding: 16px;
         }
         .cw-modal {
-          width: 100%; max-width: 340px; border-radius: 22px; padding: 18px;
+          width: 100%; max-width: 360px; border-radius: 22px; padding: 18px;
           background: linear-gradient(180deg, #0d1528 0%, #070c18 100%);
           border: 1px solid rgba(148, 163, 184, 0.24);
           box-shadow: 0 28px 70px rgba(0, 0, 0, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.08);
@@ -5842,12 +6988,13 @@ class AuroraLightsHubCard extends HTMLElement {
             </div>
             <div>
               <div class="title">${this._esc(this._config.title)}</div>
-              <div class="subtitle">${allItems.length} opraw · Philips Hue · Govee · Twinkly</div>
+              <div class="subtitle">${allItems.length} opraw · Philips Hue · Govee · Twinkly${discoveredItems.length ? ` · +${discoveredItems.length} wykrytych` : ""}</div>
             </div>
           </div>
 
           <div class="nav-group">
             <button class="nav-btn ${this._page === "control" ? "active" : ""}" data-nav="control">💡 Sterowanie</button>
+            <button class="nav-btn ${this._page === "schedules" ? "active" : ""}" data-nav="schedules">⏰ Harmonogramy${activeSchedCount > 0 ? `<span class="nav-badge">${activeSchedCount}</span>` : ""}</button>
             <button class="nav-btn ${this._page === "config" ? "active" : ""}" data-nav="config">⚙️ Sceny i Auto</button>
             <button class="nav-btn ${this._page === "help" ? "active" : ""}" data-nav="help">📖 Opisy</button>
           </div>
@@ -5887,23 +7034,38 @@ class AuroraLightsHubCard extends HTMLElement {
                 })
                 .join("")}
             </div>
-            ${offlineCount > 0 ? `
-              <button class="p-btn sm ${this._hideOffline ? "act-cyan" : ""}" data-toggle-hide-off="1">
-                👁️ Ukryj odłączone (${offlineCount})
-              </button>
-            ` : ""}
+            <div class="row-flex">
+              ${discoveredItems.length > 0 ? `
+                <button class="p-btn sm ${this._onlyNew ? "act-cyan" : ""}" data-toggle-only-new="1">
+                  ${hiddenNewOffline.length > 0 && !this._onlyNew
+                    ? `✨ Nowe: ${discoveredItems.length} (${hiddenNewOffline.length} offline — pokaż)`
+                    : `✨ Nowe (${discoveredItems.length})`}
+                </button>
+              ` : ""}
+              ${offlineCount > 0 ? `
+                <button class="p-btn sm ${this._hideOffline ? "act-cyan" : ""}" data-toggle-hide-off="1">
+                  ${this._hideOffline ? `👁️ Ukryto odłączone (${offlineCount})` : `👁️ Odłączone widoczne (${offlineCount})`}
+                </button>
+              ` : ""}
+              ${hiddenLocalCount > 0 ? `
+                <button class="p-btn sm" data-unhide-all="1" title="Przywróć ręcznie ukryte encje">
+                  ↺ Pokaż ukryte (${hiddenLocalCount})
+                </button>
+              ` : ""}
+            </div>
           </div>
         ` : ""}
 
         ${mainBody}
+        ${this._renderZoneAssignModal(zones, allItems)}
         ${this._renderColorWheelModal(allItems)}
       </div>
     `;
 
-    this._bindEvents(zones, allItems, presets);
+    this._bindEvents(zones, allItems, presets, schedules);
   }
 
-  _renderControlPage(zones) {
+  _renderControlPage(zones, schedules = []) {
     const swatches = [
       { hex: "#fde68a", rgb: [255, 224, 150], title: "Ciepła biel" },
       { hex: "#fbbf24", rgb: [255, 175, 40], title: "Złoty relaks" },
@@ -5916,18 +7078,27 @@ class AuroraLightsHubCard extends HTMLElement {
     const html = zonesToShow
       .map((z) => {
         const visible = z.items.filter(
-          (l) => (!this._hideOffline || !l.offline) && (!this._onlyOn || l.on)
+          (l) => (!this._hideOffline || !l.offline) && (!this._onlyOn || l.on) && (!this._onlyNew || l.isDiscovered)
         );
         if (!visible.length) return "";
         const zOn = visible.filter((l) => l.on).length;
+        const zoneScheds = schedules.filter((s) => s.targetMode === "zone" && s.zoneId === z.id);
         return `
           <div class="zone-block">
             <div class="zone-head">
               <div class="zone-title">
                 <span class="z-name">${this._esc(z.name)}</span>
                 <span class="z-pill">${zOn} / ${visible.length} wł.</span>
+                ${zoneScheds
+                  .map((s) => {
+                    const onTxt = s.onMode === "sunset" ? "Zachód" : s.onMode === "time" ? s.onTime : "—";
+                    const offTxt = s.offMode === "sunrise" ? "Wschód" : s.offMode === "time" ? s.offTime : "—";
+                    return `<button class="sched-pill ${s.enabled ? "" : "off"}" data-open-sched="${this._esc(s.id)}" title="${this._esc(s.name)} — kliknij aby edytować">⏰ ${this._esc(onTxt)} → ${this._esc(offTxt)}${s.enabled ? "" : " (wył.)"}</button>`;
+                  })
+                  .join("")}
               </div>
               <div class="row-flex">
+                <button class="p-btn sm" data-zone-sched="${this._esc(z.id)}" title="Ustaw harmonogram dla strefy ${this._esc(z.name)}">+ ⏰</button>
                 <button class="p-btn sm" data-zone-act="on" data-zone-id="${this._esc(z.id)}">Włącz</button>
                 <button class="p-btn sm" data-zone-act="dim40" data-zone-id="${this._esc(z.id)}">40%</button>
                 <button class="p-btn sm" data-zone-act="off" data-zone-id="${this._esc(z.id)}">Wyłącz</button>
@@ -5941,7 +7112,7 @@ class AuroraLightsHubCard extends HTMLElement {
       })
       .join("");
 
-    return `<div class="zones-wrap">${html || `<div class="empty">Brak lamp w wybranym filtrze.</div>`}</div>`;
+    return `<div class="zones-wrap">${html || `<div class="empty">${this._onlyNew ? "Brak nowo wykrytych lamp w wybranym filtrze." : "Brak lamp w wybranym filtrze."}</div>`}</div>`;
   }
 
   _renderLightCard(l, swatches) {
@@ -5953,7 +7124,8 @@ class AuroraLightsHubCard extends HTMLElement {
     const dis = l.offline ? "disabled" : "";
     const hasSubs = Array.isArray(l.subLights) && l.subLights.length > 0;
     const expanded = hasSubs && this._expandedLights.has(l.entity);
-    const hasFooter = !l.offline && (l.sceneSelect || l.dvSwitch || l.musicSwitch || l.supportsColor || hasSubs);
+    const hasNormalFooter = !l.offline && (l.sceneSelect || l.dvSwitch || l.musicSwitch || l.supportsColor || hasSubs);
+    const showFooter = hasNormalFooter || !l.offline || l.isDiscovered;
 
     let subDrawerHtml = "";
     if (expanded) {
@@ -6035,7 +7207,10 @@ class AuroraLightsHubCard extends HTMLElement {
           </button>
           <div class="l-main">
             <div class="l-head">
-              <div class="l-name" data-more-info="${this._esc(l.entity)}" title="${this._esc(l.name)}">${this._esc(l.name)}</div>
+              <div class="l-name-wrap">
+                <div class="l-name" data-more-info="${this._esc(l.entity)}" title="${this._esc(l.name)} (${this._esc(l.entity)})">${this._esc(l.name)}</div>
+                ${l.isNew ? `<span class="new-badge" title="Automatycznie wykryta z HA">✨ NOWA</span>` : ""}
+              </div>
               <button ${dis} class="pwr-pill ${l.offline ? "dead" : l.on ? "on" : ""}" data-toggle-light="${this._esc(l.entity)}" title="Włącz / Wyłącz">
                 <span>${l.offline ? "!" : l.on ? "●" : "⏻"}</span>
                 <span data-bri-readout="${this._esc(l.entity)}">${l.offline ? "OFFLINE" : l.on ? (l.supportsBri ? `${l.bri}%` : "WŁ") : "Włącz"}</span>
@@ -6050,21 +7225,22 @@ class AuroraLightsHubCard extends HTMLElement {
           </div>
         </div>
 
-        ${hasFooter ? `
+        ${showFooter ? `
           <div class="l-foot">
             <div class="row-flex">
-              ${l.sceneSelect && l.sceneOptions.length ? `
+              ${!l.offline && l.sceneSelect && l.sceneOptions.length ? `
                 <select class="sc-sel" data-scene-select="${this._esc(l.sceneSelect)}">
                   ${l.sceneOptions
                     .map((opt) => `<option value="${this._esc(opt)}" ${opt === l.sceneCurrent ? "selected" : ""}>${this._esc(opt)}</option>`)
                     .join("")}
                 </select>
               ` : ""}
-              ${l.dvSwitch ? `<button class="p-btn sm ${l.dvOn ? "act-purple" : ""}" data-sw-toggle="${this._esc(l.dvSwitch)}">✨ DV</button>` : ""}
-              ${l.musicSwitch ? `<button class="p-btn sm ${l.musicOn ? "act-cyan" : ""}" data-sw-toggle="${this._esc(l.musicSwitch)}">🎵</button>` : ""}
-              ${hasSubs ? `<button class="p-btn sm ${expanded ? "act-amber" : ""}" data-expand-sub="${this._esc(l.entity)}" title="Steruj pojedynczymi reflektorami / punktami">${expanded ? "▴" : "▾"} ${l.subLights.length} pkt</button>` : ""}
+              ${!l.offline && l.dvSwitch ? `<button class="p-btn sm ${l.dvOn ? "act-purple" : ""}" data-sw-toggle="${this._esc(l.dvSwitch)}">✨ DV</button>` : ""}
+              ${!l.offline && l.musicSwitch ? `<button class="p-btn sm ${l.musicOn ? "act-cyan" : ""}" data-sw-toggle="${this._esc(l.musicSwitch)}">🎵</button>` : ""}
+              ${!l.offline && hasSubs ? `<button class="p-btn sm ${expanded ? "act-amber" : ""}" data-expand-sub="${this._esc(l.entity)}" title="Steruj pojedynczymi reflektorami / punktami">${expanded ? "▴" : "▾"} ${l.subLights.length} pkt</button>` : ""}
+              <button class="p-btn sm" data-open-assign="${this._esc(l.entity)}" title="Przenieś do innej strefy lub ukryj encję">⇄</button>
             </div>
-            ${l.supportsColor ? `
+            ${!l.offline && l.supportsColor ? `
               <div class="swatches">
                 ${swatches
                   .map((sw) => `<span class="sw" style="background:${sw.hex}" title="${sw.title}" data-color-entity="${this._esc(l.entity)}" data-rgb="${sw.rgb.join(",")}"></span>`)
@@ -6075,6 +7251,47 @@ class AuroraLightsHubCard extends HTMLElement {
           </div>
         ` : ""}
         ${subDrawerHtml}
+      </div>
+    `;
+  }
+
+  _renderZoneAssignModal(zones, allItems) {
+    if (!this._zoneAssignEntity) return "";
+    const eid = this._zoneAssignEntity;
+    const target = allItems.find((x) => x.entity === eid);
+    const currentZone = zones.find((z) => z.items.some((it) => it.entity === eid));
+    const overrides = this._getZoneOverrides();
+    const hasCustomAssign = Boolean(overrides.assign?.[eid]);
+    const zoneButtons = zones.filter((z) => z.id !== "discovered" || currentZone?.id === "discovered");
+
+    return `
+      <div class="cw-overlay" data-za-close="1">
+        <div class="cw-modal" data-za-box="1">
+          <div class="cw-head">
+            <div class="cw-title">⇄ ${this._esc(target?.name || eid)}</div>
+            <button class="cw-close" data-za-close="1" title="Zamknij">✕</button>
+          </div>
+          <div style="font-size:11.5px;color:#94a3b8;font-family:monospace;word-break:break-all;">${this._esc(eid)}</div>
+          <div class="cfg-sub">Przenieś oprawę do wybranej strefy na tym urządzeniu:</div>
+          <div style="display:flex;flex-direction:column;gap:6px;">
+            ${zoneButtons
+              .map(
+                (z) => `
+              <button class="p-btn ${currentZone?.id === z.id ? "act-amber" : ""}" data-assign-zone="${this._esc(z.id)}" data-assign-ent="${this._esc(eid)}">
+                ${currentZone?.id === z.id ? "● " : ""}${this._esc(z.name)}
+              </button>
+            `
+              )
+              .join("")}
+          </div>
+          <div style="display:flex;flex-direction:column;gap:6px;padding-top:8px;border-top:1px solid rgba(148,163,184,0.16);">
+            ${hasCustomAssign ? `
+              <button class="p-btn sm" data-reset-assign="${this._esc(eid)}">↺ Przywróć domyślną strefę</button>
+            ` : ""}
+            <button class="p-btn sm act-cyan" data-copy-zones-yaml="1">${this._copiedZonesFlash ? "✓ Skopiowano YAML stref!" : "📋 Kopiuj YAML stref"}</button>
+            <button class="p-btn sm danger" data-hide-entity="${this._esc(eid)}">👁️ Ukryj tę encję (nie pokazuj w karcie)</button>
+          </div>
+        </div>
       </div>
     `;
   }
@@ -6134,6 +7351,284 @@ class AuroraLightsHubCard extends HTMLElement {
               <span class="param-val" data-bri-readout="${this._esc(eid)}">${bri}%</span>
             </div>
             <input type="range" min="1" max="100" value="${Math.max(1, bri)}" class="std-sl" data-bri-slider="${this._esc(eid)}" />
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  _renderSchedulesPage(zones, allItems, schedules) {
+    const itemById = new Map(allItems.map((l) => [l.entity, l]));
+    const draft = this._schedDraft
+      ? this._normalizeSched(this._schedDraft)
+      : this._createDefaultScheduleDraft(zones, zones.find((z) => z.id === "twinkly")?.id || zones[0]?.id || "custom");
+    if (!this._schedDraft) this._schedDraft = draft;
+
+    const targetOptions = [
+      ...zones.filter((z) => z.items.length > 0).map((z) => ({ id: z.id, name: z.name, count: z.items.length })),
+      { id: "__all_outdoor__", name: "Wszystkie zewnętrzne", count: this._getOutdoorEntityIds(zones).length },
+    ];
+    const zonePreviewIds =
+      draft.targetMode === "zone" && draft.zoneId ? this._getZoneEntities(zones, draft.zoneId) : draft.entities;
+    const hasSolarEnt = Boolean(this._config?.solar_entity);
+
+    return `
+      <div class="sched-bar">
+        <div class="row-flex">
+          <span style="font-size:12px;font-weight:700;color:#cbd5e1;">+ Nowy harmonogram dla:</span>
+          ${zones
+            .filter((z) => z.items.length > 0)
+            .map(
+              (z) => `<button class="p-btn sm" data-new-sched-zone="${this._esc(z.id)}">+ ${this._esc(z.name)}</button>`
+            )
+            .join("")}
+          <button class="p-btn sm act-amber" data-new-sched-zone="__all_outdoor__">+ Wszystkie zewnętrzne</button>
+          <button class="p-btn sm act-purple" data-new-sched-zone="custom">➕ Własna grupa lamp</button>
+        </div>
+        <div class="row-flex">
+          <button class="p-btn sm" data-refresh-scheds="1" title="Ponownie pobierz automatyzacje z Home Assistant">🔄 Odśwież z HA</button>
+          ${schedules.length > 0 ? `
+            <button class="p-btn sm act-cyan" data-copy-all-sched-yaml="1">
+              ${this._copiedSchedYaml === "__all__" ? "✓ Skopiowano YAML!" : "📋 Eksportuj YAML wszystkich"}
+            </button>
+          ` : ""}
+        </div>
+      </div>
+
+      ${this._schedMsg ? `<div class="banner ${this._schedMsg.type}" style="margin-top:12px;">${this._esc(this._schedMsg.text)}</div>` : ""}
+
+      <div class="cfg-grid">
+        <!-- LEFT: SAVED GROUP SCHEDULES -->
+        <div class="cfg-box">
+          <div class="cfg-h">
+            <div>
+              <div class="cfg-title">⏰ Aktywne harmonogramy grup (${schedules.length})</div>
+              <div class="cfg-sub">Zapisywane jako natywne automatyzacje HA (<code>automations.yaml</code>) — działają 24/7 na serwerze</div>
+            </div>
+          </div>
+
+          ${schedules.length === 0 ? `
+            <div class="empty">
+              Brak harmonogramów grup. Wybierz strefę na górnym pasku lub skonfiguruj regułę po prawej stronie i kliknij <strong>💾 Zapisz harmonogram w HA</strong>.
+            </div>
+          ` : `
+            <div style="display:flex;flex-direction:column;gap:10px;">
+              ${schedules
+                .map((s) => {
+                  const isEditing = this._editingSchedId === s.id;
+                  const lastTrig = s.lastTriggered ? auroraFmtClock(s.lastTriggered) : null;
+                  return `
+                    <div class="sched-card ${isEditing ? "active" : ""}" data-select-sched="${this._esc(s.id)}">
+                      <div class="cfg-h">
+                        <div style="min-width:0;flex:1;">
+                          <div class="auto-name">${this._esc(s.name)}</div>
+                          <div class="sched-meta">
+                            ${s.targetMode === "zone" ? `🏷️ ${this._esc(s.zoneName || s.zoneId)}` : "🧩 Własna grupa"} · ${s.entities.length} opraw
+                            ${s.syncedWithHa ? ` · <span style="color:#34d399;">● HA Sync</span>` : ` · <span style="color:#fbbf24;">● Lokalny</span>`}
+                            ${lastTrig ? ` · ost. ${lastTrig}` : ""}
+                          </div>
+                        </div>
+                        <div class="tog ${s.enabled ? "on" : ""}" data-sched-toggle="${this._esc(s.id)}" title="Włącz / Wyłącz harmonogram"></div>
+                      </div>
+
+                      <div class="sched-summary">${this._esc(this._formatScheduleSummary(s))}</div>
+
+                      ${s.zoneSyncNeeded > 0 ? `
+                        <button class="p-btn sm act-cyan" data-resync-sched="${this._esc(s.id)}">
+                          🔄 Wykryto nowe lampy w strefie (+${s.zoneSyncNeeded}) — Zaktualizuj harmonogram
+                        </button>
+                      ` : ""}
+
+                      <div class="row-flex" style="justify-content:space-between;">
+                        <div class="row-flex">
+                          <button class="p-btn sm" data-test-sched-on="${this._esc(s.id)}">▶ Test WŁ</button>
+                          <button class="p-btn sm" data-test-sched-off="${this._esc(s.id)}">⏻ Test WYŁ</button>
+                        </div>
+                        <button class="p-btn sm ${isEditing ? "act-amber" : ""}" data-select-sched="${this._esc(s.id)}">✏️ Edytuj</button>
+                      </div>
+                    </div>
+                  `;
+                })
+                .join("")}
+            </div>
+          `}
+        </div>
+
+        <!-- RIGHT: GROUP SCHEDULE EDITOR -->
+        <div class="cfg-box">
+          <div class="cfg-h">
+            <div>
+              <div class="cfg-title">${this._editingSchedId === "__new__" ? "✨ Nowy harmonogram grupy" : "✏️ Edytor harmonogramu grupy"}</div>
+              <div class="cfg-sub">Niezależne godziny WŁ/WYŁ, dni tygodnia i ochrona kolorów dla wybranej grupy</div>
+            </div>
+            <button class="p-btn sm act-cyan" data-copy-sched-yaml="1">${this._copiedSchedYaml === draft.id ? "✓ Skopiowano!" : "📋 Kopiuj YAML"}</button>
+          </div>
+
+          <div>
+            <div class="cfg-sub" style="margin-bottom:5px;">Nazwa harmonogramu</div>
+            <input type="text" class="sched-input" value="${this._esc(draft.name)}" data-sched-field="name" placeholder="np. Twinkly Elewacja — Wieczór" />
+          </div>
+
+          <div class="sched-sec">
+            <div class="sched-sec-title">1. Grupa świateł</div>
+            <div class="seg-row">
+              <button class="seg-btn ${draft.targetMode === "zone" ? "active" : ""}" data-sched-target="zone">🏷️ Strefa z karty</button>
+              <button class="seg-btn ${draft.targetMode === "custom" ? "active" : ""}" data-sched-target="custom">🧩 Własna grupa lamp</button>
+            </div>
+
+            ${draft.targetMode === "zone" ? `
+              <select class="sched-input" data-sched-zone-select="1">
+                ${targetOptions
+                  .map(
+                    (o) => `<option value="${this._esc(o.id)}" ${o.id === draft.zoneId ? "selected" : ""}>${this._esc(o.name)} (${o.count} opraw)</option>`
+                  )
+                  .join("")}
+              </select>
+              <div class="chip-list">
+                ${zonePreviewIds.map((eid) => {
+                  const it = itemById.get(eid);
+                  return `<span class="chip-tag">${it?.isNew ? `<span class="new-badge">NOWA</span>` : ""}${this._esc(it?.name || eid)}</span>`;
+                }).join("")}
+              </div>
+            ` : `
+              <div class="row-flex">
+                ${zones
+                  .filter((z) => z.items.length > 0)
+                  .map((z) => `<button class="p-btn sm" data-sched-add-zone="${this._esc(z.id)}">+ ${this._esc(z.name)}</button>`)
+                  .join("")}
+                <button class="p-btn sm danger" data-sched-clear-ents="1">Wyczyść (${draft.entities.length})</button>
+              </div>
+              <div class="chk-grid">
+                ${allItems
+                  .map((l) => {
+                    const sel = draft.entities.includes(l.entity);
+                    return `
+                      <label class="chk-item ${sel ? "sel" : ""}">
+                        <input type="checkbox" ${sel ? "checked" : ""} data-sched-ent="${this._esc(l.entity)}" />
+                        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${l.isNew ? "✨ " : ""}${this._esc(l.name)}</span>
+                      </label>
+                    `;
+                  })
+                  .join("")}
+              </div>
+            `}
+          </div>
+
+          <div class="sched-sec">
+            <div class="sched-sec-title">2. Włączenie (WŁ)</div>
+            <div class="seg-row">
+              <button class="seg-btn ${draft.onMode === "sunset" ? "active" : ""}" data-sched-onmode="sunset">🌇 Zachód słońca</button>
+              <button class="seg-btn ${draft.onMode === "time" ? "active" : ""}" data-sched-onmode="time">🕒 Godzina</button>
+              <button class="seg-btn ${draft.onMode === "none" ? "active" : ""}" data-sched-onmode="none">— Brak WŁ</button>
+            </div>
+
+            ${draft.onMode === "sunset" ? `
+              <div class="param-row" style="padding:2px 0;border:none;">
+                <div class="param-head">
+                  <span>Przesunięcie od zachodu słońca</span>
+                  <span class="param-val" data-sched-onoff-lbl="1">${this._formatOffsetLabel(draft.onOffsetMin)}</span>
+                </div>
+                <input type="range" min="-60" max="120" step="5" value="${draft.onOffsetMin}" class="std-sl" data-sched-onoff="1" />
+              </div>
+              ${hasSolarEnt ? `
+                <label style="display:flex;align-items:center;gap:7px;font-size:12px;cursor:pointer;">
+                  <input type="checkbox" ${draft.smartDusk ? "checked" : ""} data-sched-check="smartDusk" />
+                  🌥️ Inteligentny zmierzch Sencor (wcześniej przy zachmurzeniu &lt; ${draft.smartDuskThreshold} W/m²)
+                </label>
+                ${draft.smartDusk ? `
+                  <div class="param-row" style="padding:2px 0;border:none;">
+                    <div class="param-head">
+                      <span>Próg zachmurzenia Sencor</span>
+                      <span class="param-val" data-sched-solar-lbl="1">${draft.smartDuskThreshold} W/m²</span>
+                    </div>
+                    <input type="range" min="5" max="120" step="5" value="${draft.smartDuskThreshold}" class="std-sl" data-sched-solar="1" />
+                  </div>
+                ` : ""}
+              ` : ""}
+            ` : draft.onMode === "time" ? `
+              <div class="row-flex" style="justify-content:space-between;">
+                <span style="font-size:12.5px;">Godzina włączenia</span>
+                <input type="time" value="${this._esc(draft.onTime)}" data-sched-field="onTime"
+                  style="background:rgba(15,23,42,0.92);border:1px solid rgba(56,189,248,0.45);color:#7dd3fc;border-radius:8px;padding:4px 8px;font-size:13px;font-weight:700;font-family:monospace;" />
+              </div>
+              <label style="display:flex;align-items:center;gap:7px;font-size:12px;cursor:pointer;">
+                <input type="checkbox" ${draft.onlyWhenDark ? "checked" : ""} data-sched-check="onlyWhenDark" />
+                🌙 Włączaj tylko gdy ciemno (słońce pod horyzontem)
+              </label>
+            ` : ""}
+          </div>
+
+          <div class="sched-sec">
+            <div class="sched-sec-title">3. Wyłączenie (WYŁ)</div>
+            <div class="seg-row">
+              <button class="seg-btn ${draft.offMode === "time" ? "active" : ""}" data-sched-offmode="time">🕒 Godzina</button>
+              <button class="seg-btn ${draft.offMode === "sunrise" ? "active" : ""}" data-sched-offmode="sunrise">🌅 Wschód słońca</button>
+              <button class="seg-btn ${draft.offMode === "none" ? "active" : ""}" data-sched-offmode="none">— Brak WYŁ</button>
+            </div>
+
+            ${draft.offMode === "time" ? `
+              <div class="row-flex" style="justify-content:space-between;">
+                <span style="font-size:12.5px;">Godzina wyłączenia</span>
+                <input type="time" value="${this._esc(draft.offTime)}" data-sched-field="offTime"
+                  style="background:rgba(15,23,42,0.92);border:1px solid rgba(56,189,248,0.45);color:#7dd3fc;border-radius:8px;padding:4px 8px;font-size:13px;font-weight:700;font-family:monospace;" />
+              </div>
+            ` : draft.offMode === "sunrise" ? `
+              <div class="param-row" style="padding:2px 0;border:none;">
+                <div class="param-head">
+                  <span>Przesunięcie od wschodu słońca</span>
+                  <span class="param-val" data-sched-offoff-lbl="1">${this._formatOffsetLabel(draft.offOffsetMin)}</span>
+                </div>
+                <input type="range" min="-60" max="120" step="5" value="${draft.offOffsetMin}" class="std-sl" data-sched-offoff="1" />
+              </div>
+            ` : ""}
+          </div>
+
+          <div class="sched-sec">
+            <div class="cfg-h">
+              <div class="sched-sec-title">4. Dni tygodnia</div>
+              <div class="row-flex">
+                <button class="p-btn sm" data-sched-days="all">Codziennie</button>
+                <button class="p-btn sm" data-sched-days="work">Pn–Pt</button>
+                <button class="p-btn sm" data-sched-days="weekend">Weekend</button>
+              </div>
+            </div>
+            <div class="day-row">
+              ${AURORA_WEEKDAYS.map(
+                (d) => `<button class="day-btn ${draft.weekdays.includes(d.id) ? "active" : ""}" data-sched-day="${d.id}">${d.lbl}</button>`
+              ).join("")}
+            </div>
+          </div>
+
+          <div class="sched-sec">
+            <div class="sched-sec-title">5. Tryb włączenia</div>
+            <div class="seg-row">
+              <button class="seg-btn ${draft.actionMode === "preserve" ? "active" : ""}" data-sched-actmode="preserve">🎨 Zachowaj kolor, scenę i efekt (zalecane)</button>
+              <button class="seg-btn ${draft.actionMode === "brightness" ? "active" : ""}" data-sched-actmode="brightness">🔆 Wymuś jasność %</button>
+            </div>
+            ${draft.actionMode === "brightness" ? `
+              <div class="param-row" style="padding:2px 0;border:none;">
+                <div class="param-head">
+                  <span>Jasność docelowa przy WŁ</span>
+                  <span class="param-val" data-sched-bri-lbl="1">${draft.brightness}%</span>
+                </div>
+                <input type="range" min="1" max="100" step="5" value="${draft.brightness}" class="std-sl" data-sched-bri="1" />
+              </div>
+              <label style="display:flex;align-items:center;gap:7px;font-size:12px;cursor:pointer;">
+                <input type="checkbox" ${draft.dreamview ? "checked" : ""} data-sched-check="dreamview" />
+                ✨ Włącz także DreamView (dla kompatybilnych lamp Govee)
+              </label>
+            ` : ""}
+          </div>
+
+          <div class="row-flex" style="justify-content:space-between;padding-top:4px;">
+            <div class="row-flex">
+              <button class="p-btn sm danger" data-delete-sched="${this._esc(draft.id)}">🗑️ Usuń</button>
+              <button class="p-btn sm" data-test-draft-on="1">▶ Test WŁ</button>
+              <button class="p-btn sm" data-test-draft-off="1">⏻ Test WYŁ</button>
+            </div>
+            <button ${this._schedSaving ? "disabled" : ""} class="p-btn act-green" data-save-sched="1">
+              ${this._schedSaving ? "Zapisywanie..." : "💾 Zapisz harmonogram w HA"}
+            </button>
           </div>
         </div>
       </div>
@@ -6236,7 +7731,7 @@ class AuroraLightsHubCard extends HTMLElement {
                   return `
                     <label class="chk-item ${sel ? "sel" : ""}">
                       <input type="checkbox" ${sel ? "checked" : ""} data-pr-ent="${this._esc(l.entity)}" />
-                      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${this._esc(l.name)}</span>
+                      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${l.isNew ? "✨ " : ""}${this._esc(l.name)}</span>
                     </label>
                   `;
                 })
@@ -6334,19 +7829,37 @@ class AuroraLightsHubCard extends HTMLElement {
     return `
       <div class="cfg-grid">
         <div class="help-card">
-          <h3>💡 Sterowanie na karcie lampy</h3>
+          <h3>✨ Automatyczne wykrywanie nowych lamp</h3>
           <ul>
-            <li><strong>Kliknięcie w ikonę 2.5D oprawy</strong> — natychmiastowe włączenie lub wyłączenie danej lampy/strefy.</li>
-            <li><strong>Kliknięcie w nazwę lampy</strong> — otwiera natywne okno Home Assistant z pełnym kołem barw, temperaturą bieli i pojedynczymi żarówkami strefy Hue.</li>
-            <li><strong>Gradientowy pasek jasności</strong> — płynne ściemnianie (1–100%). Kolor paska i poświata karty odzwierciedlają aktualny kolor RGB/CCT lampy.</li>
-            <li><strong>Selektor sceny / trybu</strong> — zmienia scenę Philips Hue, efekt Govee lub tryb Twinkly (<code>movie / effect / playlist</code>) bez opuszczania karty.</li>
-            <li><strong>✨ DV / 🎵</strong> — szybkie przełączniki <em>DreamView</em> oraz <em>Music Mode</em> dla kompatybilnych lamp Govee.</li>
-            <li><strong>👁️ Ukryj odłączone</strong> — chowa sezonowe dekoracje odpięte od prądu (<code>unavailable</code>), zachowując porządek na ekranie.</li>
+            <li><strong>Zero ręcznej edycji YAML</strong> — karta skanuje wszystkie encje <code>light.*</code> w Home Assistant i automatycznie wykrywa nowe urządzenia (np. <strong>Twinkly Łańcuch</strong>, nowe taśmy Govee czy żarówki Hue).</li>
+            <li><strong>Inteligentne dopasowanie strefy</strong> — nowe lampy Twinkly trafiają automatycznie do <em>Twinkly Elewacja</em>, Govee do <em>Govee Zewnętrzne</em>, Hue do <em>Ogród &amp; Elewacja</em>, a pozostałe do zakładki <em>✨ Nowo wykryte</em>.</li>
+            <li><strong>Przycisk ⇄ na karcie lampy</strong> — przenosi oprawę do dowolnej strefy, ukrywa niechciane encje diagnostyczne lub kopiuje gotowy blok <code>zones:</code> do YAML.</li>
+            <li><strong>Filtr ✨ Nowe / 👁️ Odłączone</strong> — jeśli nowa lampa sezonowa jest chwilowo wyłączona z gniazdka (<code>offline</code>), kliknięcie przycisku <em>✨ Nowe</em> automatycznie ją odsłoni.</li>
           </ul>
         </div>
 
         <div class="help-card">
-          <h3>🎨 Sceny globalne (górny pasek)</h3>
+          <h3>⏰ Harmonogramy grup świateł (24/7)</h3>
+          <ul>
+            <li><strong>Niezależne harmonogramy per strefa lub własna grupa</strong> — w zakładce <strong>⏰ Harmonogramy</strong> (lub klikając <code>+ ⏰</code> przy strefie) utworzysz osobne reguły WŁ/WYŁ dla dowolnej strefy albo wybranej listy lamp.</li>
+            <li><strong>Zapis bezpośrednio w Home Assistant</strong> — każdy harmonogram zapisuje się jako natywna automatyzacja HA (<code>automations.yaml</code>), dzięki czemu działa na serwerze 24/7 i synchronizuje się między komputerem, telefonem i panelem CrowPanel.</li>
+            <li><strong>Ochrona kolorów i efektów</strong> — domyślny tryb <em>Zachowaj kolor, scenę i efekt</em> wysyła czyste <code>light.turn_on</code> bez zmiany jasności i animacji Twinkly/Govee.</li>
+            <li><strong>Praca przez północ</strong> — wyłączenie po północy (np. 20:00 → 01:00 w piątek i sobotę) automatycznie przesuwa wyłączenie na sobotę/niedzielę rano.</li>
+          </ul>
+        </div>
+
+        <div class="help-card">
+          <h3>💡 Sterowanie na karcie lampy</h3>
+          <ul>
+            <li><strong>Kliknięcie w ikonę 2.5D oprawy</strong> — natychmiastowe włączenie lub wyłączenie danej lampy/strefy.</li>
+            <li><strong>Kliknięcie w nazwę lampy</strong> — otwiera natywne okno Home Assistant z pełnym kołem barw, temperaturą bieli i pojedynczymi żarówkami strefy Hue.</li>
+            <li><strong>Gradientowy pasek jasności + Koło Barw 360°</strong> — płynne ściemnianie (1–100%) oraz szybki wybór koloru RGB i temperatury bieli 2200–6500K.</li>
+            <li><strong>Selektor sceny / trybu</strong> — zmienia scenę Philips Hue, efekt Govee lub tryb Twinkly (<code>movie / effect / playlist</code>) bez opuszczania karty.</li>
+          </ul>
+        </div>
+
+        <div class="help-card">
+          <h3>🎨 Sceny globalne i automatyzacje Aurora</h3>
           <ul>
             ${presets
               .map(
@@ -6354,29 +7867,7 @@ class AuroraLightsHubCard extends HTMLElement {
                   `<li><strong>${this._esc(p.name)}</strong> — włącza ${p.entities.length} wybranych lamp na <strong>${p.brightness}%</strong>${p.dreamview ? " + aktywuje <strong>DreamView</strong>" : ""}${p.turn_off_others ? " oraz gasi pozostałe strefy" : ""}.</li>`
               )
               .join("")}
-            <li><strong>⏻ Zgaś</strong> — wyłącza wszystkie dostępne lampy ze wszystkich stref.</li>
-            <li><strong>Edycja scen</strong> — przejdź do zakładki <strong>⚙️ Sceny i Auto</strong>, zaznacz własne lampy i kliknij <em>📋 Kopiuj YAML</em>, aby utrwalić konfigurację na wszystkich urządzeniach.</li>
-          </ul>
-        </div>
-
-        <div class="help-card">
-          <h3>🛡️ Automatyzacje Aurora i Watchdog</h3>
-          <ul>
-            <li><strong>🌇 Inteligentny zmierzch</strong> — zapala główne strefy zewnętrzne po minięciu <em>zachodu słońca + przesunięcia (min)</em> lub wcześniej w pochmurne dni, gdy czujnik <strong>Sencor (W/m²)</strong> spadnie poniżej progu.</li>
-            <li><strong>🛡️ Watchdog Hue/Govee</strong> — co 15 min po zmierzchu oraz po powrocie połączenia <em>Govee MQTT</em> weryfikuje, czy lampy z aktywnych harmonogramów Hue/Govee rzeczywiście świecą. W razie chwilowego zaniku sieci ponawia komendę, a przy trwałej awarii wysyła powiadomienie na telefon.</li>
-            <li><strong>🌙 Tryb Dobranoc (Rolety)</strong> — po zamknięciu 3 głównych rolet salonowo-tarasowych po 20:00 odlicza zadane opóźnienie, wygasza ogród/taras/reflektory i zostawia delikatny <em>Ganek (20%)</em>.</li>
-            <li><strong>🔋 Ochrona baterii TP30 (Eco Noc)</strong> — po 22:30, gdy stan naładowania baterii SolaX TP30 spadnie poniżej progu SOC, automatycznie gasi energochłonne reflektory i Twinkly.</li>
-            <li><strong>🏠 Scena Powitanie</strong> — po powrocie domownika po zachodzie słońca rozjaśnia <em>Podjazd</em> i <em>Ganek</em> na 100% na 5 minut.</li>
-          </ul>
-        </div>
-
-        <div class="help-card">
-          <h3>🎛️ Znaczenie parametrów i przesunięć</h3>
-          <ul>
-            <li><strong>Przesunięcie od zachodu słońca (min)</strong> — wartość ujemna (np. <code>-15 min</code>) włącza lampy kwadrans <em>przed</em> zachodem; dodatnia (<code>+15 min</code>) opóźnia włączenie.</li>
-            <li><strong>Próg zachmurzenia Sencor (W/m²)</strong> — im wyższa wartość (np. <code>40 W/m²</code>), tym wcześniej w pochmurne popołudnie włączy się oświetlenie.</li>
-            <li><strong>Opóźnienie po roletach (min)</strong> — czas od zamknięcia rolet w salonie do wygaszenia ogrodu.</li>
-            <li><strong>Próg SOC baterii TP30 (%)</strong> — minimalny poziom baterii, poniżej którego w nocy wyłączane są dekoracje.</li>
+            <li><strong>🛡️ Pakiet <code>aurora_oswietlenie.yaml</code></strong> — w zakładce <strong>⚙️ Sceny i Auto</strong> sterujesz nadrzędnymi regułami (Inteligentny zmierzch Sencor, Watchdog Hue/Govee, Tryb Dobranoc z roletami, Ochrona baterii TP30).</li>
           </ul>
         </div>
       </div>
@@ -6403,12 +7894,13 @@ class AuroraLightsHubCard extends HTMLElement {
     }
   }
 
-  _bindEvents(zones, allItems, presets) {
+  _bindEvents(zones, allItems, presets, schedules = []) {
     const root = this.shadowRoot;
 
     root.querySelectorAll("[data-nav]").forEach((el) => {
       el.addEventListener("click", () => {
         this._page = el.getAttribute("data-nav");
+        this._schedMsg = null;
         this._lastSig = "";
         this._render();
       });
@@ -6419,8 +7911,22 @@ class AuroraLightsHubCard extends HTMLElement {
       this._lastSig = "";
       this._render();
     });
+    root.querySelector("[data-toggle-only-new]")?.addEventListener("click", () => {
+      this._onlyNew = !this._onlyNew;
+      if (this._onlyNew && allItems.some((l) => l.isDiscovered && l.offline)) {
+        this._hideOffline = false;
+      }
+      this._lastSig = "";
+      this._render();
+    });
     root.querySelector("[data-toggle-hide-off]")?.addEventListener("click", () => {
       this._hideOffline = !this._hideOffline;
+      this._lastSig = "";
+      this._render();
+    });
+    root.querySelector("[data-unhide-all]")?.addEventListener("click", () => {
+      const ov = this._getZoneOverrides();
+      this._saveZoneOverrides({ ...ov, hidden: [] });
       this._lastSig = "";
       this._render();
     });
@@ -6455,6 +7961,106 @@ class AuroraLightsHubCard extends HTMLElement {
         const ids = parent.subLights.filter((s) => !s.offline).map((s) => s.entity);
         if (!ids.length) return;
         this._hass?.callService("light", act === "on" ? "turn_on" : "turn_off", { entity_id: ids });
+      });
+    });
+
+    // Zone assignment modal bindings
+    root.querySelectorAll("[data-open-assign]").forEach((el) => {
+      el.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        this._zoneAssignEntity = el.getAttribute("data-open-assign");
+        this._lastSig = "";
+        this._render();
+      });
+    });
+    root.querySelector("[data-za-box]")?.addEventListener("click", (ev) => ev.stopPropagation());
+    root.querySelectorAll("[data-za-close]").forEach((el) => {
+      el.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        this._zoneAssignEntity = null;
+        this._lastSig = "";
+        this._render();
+      });
+    });
+    root.querySelectorAll("[data-assign-zone]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const zId = el.getAttribute("data-assign-zone");
+        const eid = el.getAttribute("data-assign-ent");
+        const ov = this._getZoneOverrides();
+        this._saveZoneOverrides({ ...ov, assign: { ...ov.assign, [eid]: zId } });
+        this._zoneAssignEntity = null;
+        this._lastSig = "";
+        this._render();
+      });
+    });
+    root.querySelectorAll("[data-reset-assign]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const eid = el.getAttribute("data-reset-assign");
+        const ov = this._getZoneOverrides();
+        const nextAssign = { ...ov.assign };
+        delete nextAssign[eid];
+        this._saveZoneOverrides({ ...ov, assign: nextAssign });
+        this._zoneAssignEntity = null;
+        this._lastSig = "";
+        this._render();
+      });
+    });
+    root.querySelectorAll("[data-hide-entity]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const eid = el.getAttribute("data-hide-entity");
+        const ov = this._getZoneOverrides();
+        const nextAssign = { ...ov.assign };
+        delete nextAssign[eid];
+        this._saveZoneOverrides({ assign: nextAssign, hidden: [...ov.hidden, eid] });
+        this._zoneAssignEntity = null;
+        this._lastSig = "";
+        this._render();
+      });
+    });
+    root.querySelector("[data-copy-zones-yaml]")?.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(this._zonesToYaml(zones, allItems));
+        this._copiedZonesFlash = true;
+        this._lastSig = "";
+        this._render();
+        setTimeout(() => {
+          this._copiedZonesFlash = false;
+          this._lastSig = "";
+          this._render();
+        }, 1800);
+      } catch (_) {}
+    });
+
+    // Zone header schedule shortcuts
+    root.querySelectorAll("[data-zone-sched]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const zid = el.getAttribute("data-zone-sched");
+        const existing = schedules.find((s) => s.targetMode === "zone" && s.zoneId === zid);
+        this._page = "schedules";
+        this._schedMsg = null;
+        if (existing) {
+          this._editingSchedId = existing.id;
+          this._schedDraft = this._normalizeSched(existing);
+        } else {
+          this._editingSchedId = "__new__";
+          this._schedDraft = this._createDefaultScheduleDraft(zones, zid);
+        }
+        this._lastSig = "";
+        this._render();
+      });
+    });
+    root.querySelectorAll("[data-open-sched]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const sid = el.getAttribute("data-open-sched");
+        const found = schedules.find((s) => s.id === sid);
+        this._page = "schedules";
+        this._schedMsg = null;
+        if (found) {
+          this._editingSchedId = found.id;
+          this._schedDraft = this._normalizeSched(found);
+        }
+        this._lastSig = "";
+        this._render();
       });
     });
 
@@ -6615,6 +8221,256 @@ class AuroraLightsHubCard extends HTMLElement {
       if (online.length) this._hass?.callService("light", "turn_off", { entity_id: online });
     });
 
+    // ---- SCHEDULES TAB BINDINGS ----
+    root.querySelectorAll("[data-new-sched-zone]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const zid = el.getAttribute("data-new-sched-zone");
+        this._editingSchedId = "__new__";
+        this._schedDraft = this._createDefaultScheduleDraft(zones, zid);
+        this._schedMsg = null;
+        this._lastSig = "";
+        this._render();
+      });
+    });
+    root.querySelector("[data-refresh-scheds]")?.addEventListener("click", () => {
+      this._schedFetchState.clear();
+      this._entRegLoaded = false;
+      this._ensureEntityRegistry();
+      this._syncHaGroupSchedules();
+      this._schedMsg = { type: "ok", text: "Odświeżono listę opraw i automatyzacji z Home Assistant." };
+      this._lastSig = "";
+      this._render();
+    });
+    root.querySelector("[data-copy-all-sched-yaml]")?.addEventListener("click", async () => {
+      const blocks = [];
+      for (const s of schedules) {
+        const built = this._buildHaAutomationPayload(s, allItems);
+        if (built.payload) blocks.push(this._automationPayloadToYaml(built.payload));
+      }
+      if (!blocks.length) return;
+      try {
+        await navigator.clipboard.writeText(`automation:\n${blocks.join("\n\n")}`);
+        this._copiedSchedYaml = "__all__";
+        this._lastSig = "";
+        this._render();
+        setTimeout(() => {
+          this._copiedSchedYaml = "";
+          this._lastSig = "";
+          this._render();
+        }, 1800);
+      } catch (_) {}
+    });
+    root.querySelectorAll("[data-select-sched]").forEach((el) => {
+      el.addEventListener("click", (ev) => {
+        if (ev.target.closest("[data-sched-toggle], [data-resync-sched], [data-test-sched-on], [data-test-sched-off]")) return;
+        const sid = el.getAttribute("data-select-sched");
+        const found = schedules.find((s) => s.id === sid);
+        if (!found) return;
+        this._editingSchedId = found.id;
+        this._schedDraft = this._normalizeSched(found);
+        this._schedMsg = null;
+        this._lastSig = "";
+        this._render();
+      });
+    });
+    root.querySelectorAll("[data-sched-toggle]").forEach((el) => {
+      el.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const found = schedules.find((s) => s.id === el.getAttribute("data-sched-toggle"));
+        this._toggleScheduleEnabled(found);
+      });
+    });
+    root.querySelectorAll("[data-resync-sched]").forEach((el) => {
+      el.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const found = schedules.find((s) => s.id === el.getAttribute("data-resync-sched"));
+        if (found) this._resyncZoneSchedule(found, zones, allItems);
+      });
+    });
+    root.querySelectorAll("[data-test-sched-on]").forEach((el) => {
+      el.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const found = schedules.find((s) => s.id === el.getAttribute("data-test-sched-on"));
+        this._testScheduleAction(found, true, allItems);
+      });
+    });
+    root.querySelectorAll("[data-test-sched-off]").forEach((el) => {
+      el.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const found = schedules.find((s) => s.id === el.getAttribute("data-test-sched-off"));
+        this._testScheduleAction(found, false, allItems);
+      });
+    });
+
+    if (this._schedDraft) {
+      const draft = this._schedDraft;
+      root.querySelectorAll("[data-sched-field]").forEach((el) => {
+        const key = el.getAttribute("data-sched-field");
+        el.addEventListener("input", () => {
+          draft[key] = el.value;
+        });
+        el.addEventListener("change", () => {
+          draft[key] = el.value;
+        });
+      });
+      root.querySelectorAll("[data-sched-target]").forEach((el) => {
+        el.addEventListener("click", () => {
+          const mode = el.getAttribute("data-sched-target");
+          draft.targetMode = mode;
+          if (mode === "zone") {
+            const zid = draft.zoneId || zones.find((z) => z.items.length > 0)?.id || "__all_outdoor__";
+            draft.zoneId = zid;
+            draft.zoneName = this._getZoneName(zones, zid);
+            draft.entities = this._getZoneEntities(zones, zid);
+          }
+          this._lastSig = "";
+          this._render();
+        });
+      });
+      root.querySelector("[data-sched-zone-select]")?.addEventListener("change", (ev) => {
+        const zid = ev.target.value;
+        const oldAutoPrefix = draft.zoneName ? `${draft.zoneName} —` : "";
+        draft.zoneId = zid;
+        draft.zoneName = this._getZoneName(zones, zid);
+        draft.entities = this._getZoneEntities(zones, zid);
+        if (!draft.name || draft.name.startsWith(oldAutoPrefix)) {
+          draft.name = `${draft.zoneName} — Wieczór`;
+        }
+        this._lastSig = "";
+        this._render();
+      });
+      root.querySelectorAll("[data-sched-add-zone]").forEach((el) => {
+        el.addEventListener("click", () => {
+          const zEnts = this._getZoneEntities(zones, el.getAttribute("data-sched-add-zone"));
+          draft.entities = [...new Set([...draft.entities, ...zEnts])];
+          this._lastSig = "";
+          this._render();
+        });
+      });
+      root.querySelector("[data-sched-clear-ents]")?.addEventListener("click", () => {
+        draft.entities = [];
+        this._lastSig = "";
+        this._render();
+      });
+      root.querySelectorAll("[data-sched-ent]").forEach((el) => {
+        el.addEventListener("change", () => {
+          const eid = el.getAttribute("data-sched-ent");
+          if (el.checked && !draft.entities.includes(eid)) draft.entities.push(eid);
+          else if (!el.checked) draft.entities = draft.entities.filter((x) => x !== eid);
+          el.closest(".chk-item")?.classList.toggle("sel", el.checked);
+        });
+      });
+      root.querySelectorAll("[data-sched-onmode]").forEach((el) => {
+        el.addEventListener("click", () => {
+          draft.onMode = el.getAttribute("data-sched-onmode");
+          this._lastSig = "";
+          this._render();
+        });
+      });
+      root.querySelectorAll("[data-sched-offmode]").forEach((el) => {
+        el.addEventListener("click", () => {
+          draft.offMode = el.getAttribute("data-sched-offmode");
+          this._lastSig = "";
+          this._render();
+        });
+      });
+      root.querySelectorAll("[data-sched-actmode]").forEach((el) => {
+        el.addEventListener("click", () => {
+          draft.actionMode = el.getAttribute("data-sched-actmode");
+          this._lastSig = "";
+          this._render();
+        });
+      });
+      root.querySelectorAll("[data-sched-check]").forEach((el) => {
+        el.addEventListener("change", () => {
+          const k = el.getAttribute("data-sched-check");
+          draft[k] = el.checked;
+          if (k === "smartDusk") {
+            this._lastSig = "";
+            this._render();
+          }
+        });
+      });
+      const bindDraftRange = (attr, lblAttr, key, fmt) => {
+        const sl = root.querySelector(`[${attr}]`);
+        const lbl = root.querySelector(`[${lblAttr}]`);
+        sl?.addEventListener("pointerdown", () => { this._dragging = true; });
+        sl?.addEventListener("input", () => {
+          draft[key] = Number(sl.value);
+          if (lbl) lbl.textContent = fmt(draft[key]);
+        });
+        sl?.addEventListener("change", () => { this._dragging = false; });
+        sl?.addEventListener("pointerup", () => { this._dragging = false; });
+      };
+      bindDraftRange("data-sched-onoff", "data-sched-onoff-lbl", "onOffsetMin", (v) => this._formatOffsetLabel(v));
+      bindDraftRange("data-sched-offoff", "data-sched-offoff-lbl", "offOffsetMin", (v) => this._formatOffsetLabel(v));
+      bindDraftRange("data-sched-solar", "data-sched-solar-lbl", "smartDuskThreshold", (v) => `${v} W/m²`);
+      bindDraftRange("data-sched-bri", "data-sched-bri-lbl", "brightness", (v) => `${v}%`);
+
+      root.querySelectorAll("[data-sched-day]").forEach((el) => {
+        el.addEventListener("click", () => {
+          const d = el.getAttribute("data-sched-day");
+          if (draft.weekdays.includes(d)) {
+            if (draft.weekdays.length > 1) draft.weekdays = draft.weekdays.filter((x) => x !== d);
+          } else {
+            draft.weekdays = AURORA_ALL_DAYS.filter((x) => x === d || draft.weekdays.includes(x));
+          }
+          this._lastSig = "";
+          this._render();
+        });
+      });
+      root.querySelectorAll("[data-sched-days]").forEach((el) => {
+        el.addEventListener("click", () => {
+          const p = el.getAttribute("data-sched-days");
+          if (p === "all") draft.weekdays = [...AURORA_ALL_DAYS];
+          else if (p === "work") draft.weekdays = ["mon", "tue", "wed", "thu", "fri"];
+          else if (p === "weekend") draft.weekdays = ["sat", "sun"];
+          this._lastSig = "";
+          this._render();
+        });
+      });
+      root.querySelector("[data-save-sched]")?.addEventListener("click", () => {
+        this._saveScheduleToHa(draft, zones, allItems);
+      });
+      root.querySelector("[data-delete-sched]")?.addEventListener("click", () => {
+        this._deleteScheduleFromHa(this._editingSchedId === "__new__" ? "__new__" : draft.id);
+      });
+      root.querySelector("[data-test-draft-on]")?.addEventListener("click", () => {
+        const preview = draft.targetMode === "zone" && draft.zoneId
+          ? { ...draft, entities: this._getZoneEntities(zones, draft.zoneId) }
+          : draft;
+        this._testScheduleAction(preview, true, allItems);
+      });
+      root.querySelector("[data-test-draft-off]")?.addEventListener("click", () => {
+        const preview = draft.targetMode === "zone" && draft.zoneId
+          ? { ...draft, entities: this._getZoneEntities(zones, draft.zoneId) }
+          : draft;
+        this._testScheduleAction(preview, false, allItems);
+      });
+      root.querySelector("[data-copy-sched-yaml]")?.addEventListener("click", async () => {
+        const preview = draft.targetMode === "zone" && draft.zoneId
+          ? { ...draft, entities: this._getZoneEntities(zones, draft.zoneId), zoneName: this._getZoneName(zones, draft.zoneId) }
+          : draft;
+        const built = this._buildHaAutomationPayload(preview, allItems);
+        if (built.error) {
+          this._schedMsg = { type: "err", text: built.error };
+          this._render();
+          return;
+        }
+        try {
+          await navigator.clipboard.writeText(`automation:\n${this._automationPayloadToYaml(built.payload)}`);
+          this._copiedSchedYaml = draft.id;
+          this._lastSig = "";
+          this._render();
+          setTimeout(() => {
+            this._copiedSchedYaml = "";
+            this._lastSig = "";
+            this._render();
+          }, 1800);
+        } catch (_) {}
+      });
+    }
+
     // Config tab: Preset editor controls
     root.querySelectorAll("[data-edit-preset]").forEach((el) => {
       el.addEventListener("click", () => {
@@ -6740,8 +8596,12 @@ class AuroraLightsHubCardEditor extends HTMLElement {
         <label style="display:flex;flex-direction:column;gap:4px;font-size:13px;">Encja nasłonecznienia (W/m²)
           <input id="solar_entity" type="text" value="${this._config.solar_entity || "sensor.weather_station_sws_12500_solar_irradiance"}" style="padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);font-family:monospace;" />
         </label>
+        <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+          <input id="auto_discover" type="checkbox" ${this._config.auto_discover !== false ? "checked" : ""} />
+          Automatycznie wykrywaj nowe encje <code>light.*</code> (Hue, Govee, Twinkly)
+        </label>
         <div style="font-size:12px;color:var(--secondary-text-color);">
-          Strefy (<code>zones</code>) i harmonogramy Hue (<code>automations</code>) konfiguruj w YAML. Sceny (<code>select.*_scene</code> / <code>_mode</code>), DreamView i Music Mode wykrywają się automatycznie.
+          Harmonogramy grup ustawisz bezpośrednio w zakładce <strong>⏰ Harmonogramy</strong> na karcie. Strefy bazowe (<code>zones</code>) oraz wykluczenia (<code>exclude_entities</code>) konfiguruj w YAML.
         </div>
       </div>
     `;
@@ -6750,6 +8610,10 @@ class AuroraLightsHubCardEditor extends HTMLElement {
         this._config = { ...this._config, [key]: ev.target.value };
         this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: this._config }, bubbles: true, composed: true }));
       });
+    });
+    this.querySelector("#auto_discover").addEventListener("change", (ev) => {
+      this._config = { ...this._config, auto_discover: ev.target.checked };
+      this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: this._config }, bubbles: true, composed: true }));
     });
   }
 }
@@ -9554,7 +11418,7 @@ window.customCards.push(
   {
     type: "aurora-lights-hub-card",
     name: "Aurora Lights Hub (Hue / Govee / Twinkly)",
-    description: "Centrum oświetlenia z poświatą RGB/CCT, scenami, DreamView, Music Mode, Twinkly i harmonogramami Hue.",
+    description: "Centrum oświetlenia z automatycznym wykrywaniem nowych lamp, poświatą RGB/CCT, kołem barw 360° i harmonogramami grup 24/7 w HA.",
     preview: true,
   },
   {
