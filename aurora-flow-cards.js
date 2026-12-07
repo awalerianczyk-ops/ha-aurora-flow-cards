@@ -1,5 +1,5 @@
 /**
- * Aurora Flow Cards for Home Assistant (v2.2.0)
+ * Aurora Flow Cards for Home Assistant (v2.3.0)
  * Modular Spatial Obsidian + Multi-Layer Aurora Ribbons cards & custom icons
  * Designed for Stiebel Eltron LWZ, Sencor SWS 12500 (Next-Gen Canvas Sky + Orion), SolaX X3 + TP30 PV, Somfy Blinds, Hue/Govee/Twinkly Lights, Miele AGD, Dreame S10 & Home Command Center.
  *
@@ -17,7 +17,7 @@
  *  - window.customIcons.aurora            (Custom SVG icon pack: aurora:lwz-unit, aurora:solax-pv, aurora:blinds, aurora:lights, aurora:miele, aurora:vacuum, etc.)
  */
 
-const CARD_VERSION = "2.2.0";
+const CARD_VERSION = "2.3.0";
 console.info(
   `%c AURORA-FLOW-CARDS %c v${CARD_VERSION} `,
   "color:#fff;background:#f97316;font-weight:700;padding:2px 6px;border-radius:4px 0 0 4px;",
@@ -71,11 +71,11 @@ window.customIcons.aurora = {
 function defaultLwzEntities(prefix = "kotlownia_stiebel_eltron_lwz_x04_sol_") {
   const p = prefix || "";
   return {
-    compressor: `binary_sensor.${p}compressor`,
-    compressor_frequency: `sensor.${p}compressor_frequency`,
-    pump_hk1: `binary_sensor.${p}pump_hk1`,
+    compressor: `binary_sensor.${p}compressor_on`,
+    compressor_frequency: `sensor.${p}compressor_speed`,
+    pump_hk1: `binary_sensor.${p}pump_on_hk1`,
     evaporator_defrost: `binary_sensor.${p}evaporator_defrost`,
-    electric_heating: `binary_sensor.${p}electric_heating`,
+    electric_heating: `binary_sensor.${p}electric_reheating`,
     outdoor_temperature: `sensor.${p}outdoor_temperature`,
     hot_gas_temperature: `sensor.${p}hot_gas_temperature`,
     high_pressure: `sensor.${p}high_pressure`,
@@ -84,10 +84,10 @@ function defaultLwzEntities(prefix = "kotlownia_stiebel_eltron_lwz_x04_sol_") {
     return_temperature: `sensor.${p}return_temperature`,
     volume_stream: `sensor.${p}volume_stream`,
     heater_pressure: `sensor.${p}heater_pressure`,
-    room_hk1: `sensor.${p}actual_room_temperature_hk_1`,
-    target_hk1: `sensor.${p}target_temperature_hk_1`,
-    room_hk2: `sensor.${p}actual_room_temperature_hk_2`,
-    target_hk2: `sensor.${p}target_temperature_hk_2`,
+    room_hk1: `sensor.${p}actual_room_temperature_hk1`,
+    target_hk1: `sensor.${p}target_room_temperature_hk1`,
+    room_hk2: `sensor.${p}actual_room_temperature_hk2`,
+    target_hk2: `sensor.${p}target_room_temperature_hk2`,
     water_temperature: `sensor.${p}actual_temperature_water`,
     water_target: `sensor.${p}target_temperature_water`,
     extract_air_temperature: `sensor.${p}extract_air_temperature`,
@@ -96,17 +96,26 @@ function defaultLwzEntities(prefix = "kotlownia_stiebel_eltron_lwz_x04_sol_") {
     vent_fan_speed: `sensor.${p}ventilation_air_actual_fan_speed`,
     vent_flow_rate: `sensor.${p}ventilation_air_target_flow_rate`,
     extract_fan_speed: `sensor.${p}extract_air_actual_fan_speed`,
-    extract_flow_rate: `sensor.${p}extract_air_target_flow_rate`,
+    extract_flow_rate: `sensor.${p}extract_air_target_flowrate`,
     fan_level_day: `number.${p}fan_level_day`,
+    fan_level_night: `number.${p}fan_level_night`,
     filter_vent: `binary_sensor.${p}filter_ventilation_air`,
     filter_extract: `binary_sensor.${p}filter_extract_air`,
     error_status: `binary_sensor.${p}error_status`,
     operation_mode: `select.${p}operation_mode`,
     sg_ready_active: `switch.${p}sg_ready_active`,
     sg_ready_state: `sensor.${p}sg_ready_state`,
-    // Analytics counters
+    // Analytics & Daily Energy counters (stiebel_eltron_isg)
     produced_heating: `sensor.${p}produced_heating`,
     consumed_heating: `sensor.${p}consumed_heating`,
+    produced_water: `sensor.${p}produced_water_heating`,
+    consumed_water: `sensor.${p}consumed_water_heating`,
+    produced_recovery: `sensor.${p}produced_recovery`,
+    produced_heating_today: `sensor.${p}produced_heating_today`,
+    consumed_heating_today: `sensor.${p}consumed_heating_today`,
+    produced_water_today: `sensor.${p}produced_water_heating_today`,
+    consumed_water_today: `sensor.${p}consumed_water_heating_today`,
+    produced_recovery_today: `sensor.${p}produced_recovery_today`,
     produced_heating_total: `sensor.${p}produced_heating_total`,
     consumed_heating_total: `sensor.${p}consumed_heating_total`,
     produced_water_total: `sensor.${p}produced_water_heating_total`,
@@ -125,6 +134,21 @@ function defaultLwzEntities(prefix = "kotlownia_stiebel_eltron_lwz_x04_sol_") {
   };
 }
 
+function resolveEntityId(hass, candidates) {
+  const list = (Array.isArray(candidates) ? candidates : [candidates]).filter(Boolean);
+  if (!list.length) return "";
+  if (hass?.states) {
+    for (const id of list) {
+      const st = hass.states[id];
+      if (st && st.state !== "unavailable" && st.state !== "unknown") return id;
+    }
+    for (const id of list) {
+      if (hass.states[id]) return id;
+    }
+  }
+  return list[0];
+}
+
 function numState(hass, entityId, fallback = null) {
   if (!hass || !entityId || !hass.states[entityId]) return fallback;
   const v = parseFloat(hass.states[entityId].state);
@@ -140,6 +164,19 @@ function strState(hass, entityId, fallback = "—") {
 function boolState(hass, entityId) {
   if (!hass || !entityId || !hass.states[entityId]) return false;
   return hass.states[entityId].state === "on";
+}
+
+function energyToKwh(hass, entityId) {
+  const v = numState(hass, entityId, null);
+  if (v === null) return null;
+  const unit = String(hass?.states?.[entityId]?.attributes?.unit_of_measurement || "").trim();
+  if (unit === "Wh") return v / 1000;
+  if (unit === "MWh") return v * 1000;
+  return v;
+}
+
+function localDayKey(d = new Date()) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
 function fmt(val, digits = 1, suffix = "") {
@@ -169,6 +206,431 @@ function navigateTo(path) {
   }
 }
 
+function resolveLwzTelemetry(
+  hass,
+  prefix = "kotlownia_stiebel_eltron_lwz_x04_sol_",
+  overrides = {},
+  cache = null
+) {
+  const p = prefix === undefined || prefix === null ? "kotlownia_stiebel_eltron_lwz_x04_sol_" : String(prefix);
+  const o = overrides || {};
+  const todayKey = localDayKey();
+
+  if (cache && cache.dayKey !== todayKey) {
+    cache.dayKey = todayKey;
+    cache.lastGood = {};
+    cache.recorder = null;
+    cache.recFetchedAt = 0;
+  }
+
+  const pick = (domain, ovKey, ...names) => {
+    const cands = [];
+    if (o[ovKey]) cands.push(o[ovKey]);
+    if (p || o[ovKey] !== undefined) {
+      for (const n of names) {
+        if (!n) continue;
+        cands.push(n.includes(".") ? n : `${domain}.${p}${n}`);
+      }
+    }
+    return resolveEntityId(hass, cands);
+  };
+
+  const ids = {
+    compressor: pick("binary_sensor", "compressor", "compressor_on", "compressor", "heat_pump_1_on"),
+    compressor_frequency: pick("sensor", "compressor_frequency", "compressor_speed", "compressor_frequency"),
+    current_power_consumption: pick("sensor", "current_power_consumption", "current_power_consumption"),
+    is_heating: pick("binary_sensor", "is_heating", "is_heating"),
+    is_heating_water: pick("binary_sensor", "is_heating_water", "is_heating_water"),
+    is_cooling: pick("binary_sensor", "is_cooling", "is_cooling", "cooling_mode"),
+    is_summer_mode: pick("binary_sensor", "is_summer_mode", "is_summer_mode"),
+    pump_hk1: pick("binary_sensor", "pump_hk1", "pump_on_hk1", "pump_hk1", "heating_circuit_1_pump"),
+    pump_hk2: pick("binary_sensor", "pump_hk2", "pump_on_hk2", "pump_hk2", "heating_circuit_2_pump"),
+    evaporator_defrost: pick("binary_sensor", "evaporator_defrost", "evaporator_defrost"),
+    electric_heating: pick(
+      "binary_sensor",
+      "electric_heating",
+      "electric_reheating",
+      "electric_heating",
+      "nhz_stages_running",
+      "emergency_heating_1",
+      "emergency_heating_1_2",
+      "electrical_booster_heating"
+    ),
+    outdoor_temperature: pick("sensor", "outdoor_temperature", "outdoor_temperature", "outside_air_temperature"),
+    hot_gas_temperature: pick("sensor", "hot_gas_temperature", "hot_gas_temperature", "hot_gas_temperature_wp1"),
+    high_pressure: pick("sensor", "high_pressure", "high_pressure", "high_pressure_wp1"),
+    low_pressure: pick("sensor", "low_pressure", "low_pressure", "low_pressure_wp1"),
+    flow_temperature: pick("sensor", "flow_temperature", "flow_temperature", "flow_temperature_wp", "flow_temperature_wp1"),
+    return_temperature: pick("sensor", "return_temperature", "return_temperature", "return_temperature_wp1"),
+    volume_stream: pick("sensor", "volume_stream", "volume_stream", "volume_stream_wp1"),
+    heater_pressure: pick("sensor", "heater_pressure", "heater_pressure"),
+    room_hk1: pick(
+      "sensor",
+      "room_hk1",
+      "actual_room_temperature_hk1",
+      "actual_room_temperature_hk_1",
+      "actual_temperature_hk1",
+      "actual_temperature_hk_1",
+      "actual_temperature_fek"
+    ),
+    target_hk1: pick(
+      "sensor",
+      "target_hk1",
+      "target_room_temperature_hk1",
+      "target_room_temperature_hk_1",
+      "target_temperature_hk1",
+      "target_temperature_hk_1"
+    ),
+    room_hk2: pick(
+      "sensor",
+      "room_hk2",
+      "actual_room_temperature_hk2",
+      "actual_room_temperature_hk_2",
+      "actual_temperature_hk2",
+      "actual_temperature_hk_2"
+    ),
+    target_hk2: pick(
+      "sensor",
+      "target_hk2",
+      "target_room_temperature_hk2",
+      "target_room_temperature_hk_2",
+      "target_temperature_hk2",
+      "target_temperature_hk_2"
+    ),
+    climate_hk1: pick("climate", "climate_hk1", "heat_circuit_1", "climate_hk_1", "hk1"),
+    climate_hk2: pick("climate", "climate_hk2", "heat_circuit_2", "climate_hk_2", "hk2"),
+    water_temperature: pick("sensor", "water_temperature", "actual_temperature_water"),
+    water_target: resolveEntityId(
+      hass,
+      [
+        o.water_target,
+        `sensor.${p}target_temperature_water`,
+        `number.${p}comfort_water_temperature_target`,
+        `number.${p}eco_water_temperature_target`,
+      ].filter(Boolean)
+    ),
+    extract_air_temperature: pick("sensor", "extract_air_temperature", "extract_air_temperature"),
+    extract_air_humidity: pick("sensor", "extract_air_humidity", "extract_air_humidity"),
+    extract_air_dew_point: pick("sensor", "extract_air_dew_point", "extract_air_dew_point"),
+    vent_fan_speed: pick("sensor", "vent_fan_speed", "ventilation_air_actual_fan_speed", "supply_air_fan_control"),
+    vent_flow_rate: pick("sensor", "vent_flow_rate", "ventilation_air_target_flow_rate", "supply_air_flow_rate"),
+    extract_fan_speed: pick(
+      "sensor",
+      "extract_fan_speed",
+      "extract_air_actual_fan_speed",
+      "extract_air_actual",
+      "exhaust_air_fan_control"
+    ),
+    extract_flow_rate: pick(
+      "sensor",
+      "extract_flow_rate",
+      "extract_air_target_flowrate",
+      "extract_air_target_flow_rate",
+      "exhaust_air_flow_rate"
+    ),
+    ventilation: pick("binary_sensor", "ventilation", "ventilation"),
+    fan_level_day: pick(
+      "number",
+      "fan_level_day",
+      "fan_level_day",
+      "fan_level_comfort",
+      "ventilation_stage_comfort"
+    ),
+    fan_level_night: pick(
+      "number",
+      "fan_level_night",
+      "fan_level_night",
+      "fan_level_eco",
+      "ventilation_stage_eco"
+    ),
+    filter_vent: pick("binary_sensor", "filter_vent", "filter_ventilation_air", "filter"),
+    filter_extract: pick("binary_sensor", "filter_extract", "filter_extract_air"),
+    error_status: pick("binary_sensor", "error_status", "error_status"),
+    active_error: pick("sensor", "active_error", "active_error"),
+    operation_mode: pick("select", "operation_mode", "operation_mode"),
+    sg_ready_active: resolveEntityId(
+      hass,
+      [o.sg_ready_active, `switch.${p}sg_ready_active`, `binary_sensor.${p}sg_ready_active`].filter(Boolean)
+    ),
+    sg_ready_state: pick("sensor", "sg_ready_state", "sg_ready_state"),
+    // Energy & Analytics sensors
+    consumed_heating_today: pick("sensor", "consumed_heating_today", "consumed_heating_today"),
+    consumed_water_today: resolveEntityId(
+      hass,
+      [
+        o.consumed_water_today,
+        o.consumed_water_heating_today,
+        `sensor.${p}consumed_water_heating_today`,
+      ].filter(Boolean)
+    ),
+    consumed_heating: pick("sensor", "consumed_heating", "consumed_heating"),
+    consumed_heating_total: pick("sensor", "consumed_heating_total", "consumed_heating_total"),
+    consumed_water: resolveEntityId(
+      hass,
+      [o.consumed_water, o.consumed_water_heating, `sensor.${p}consumed_water_heating`].filter(Boolean)
+    ),
+    consumed_water_total: pick("sensor", "consumed_water_total", "consumed_water_heating_total"),
+    produced_heating_today: pick("sensor", "produced_heating_today", "produced_heating_today"),
+    produced_heating: pick("sensor", "produced_heating", "produced_heating"),
+    produced_heating_total: pick("sensor", "produced_heating_total", "produced_heating_total"),
+    produced_water_today: resolveEntityId(
+      hass,
+      [
+        o.produced_water_today,
+        o.produced_water_heating_today,
+        `sensor.${p}produced_water_heating_today`,
+      ].filter(Boolean)
+    ),
+    produced_water: resolveEntityId(
+      hass,
+      [o.produced_water, o.produced_water_heating, `sensor.${p}produced_water_heating`].filter(Boolean)
+    ),
+    produced_water_total: pick("sensor", "produced_water_total", "produced_water_heating_total"),
+    produced_recovery_today: pick("sensor", "produced_recovery_today", "produced_recovery_today"),
+    produced_recovery: pick("sensor", "produced_recovery", "produced_recovery"),
+    produced_recovery_total: pick("sensor", "produced_recovery_total", "produced_recovery_total"),
+    booster_heating_total: pick("sensor", "booster_heating_total", "produced_electrical_booster_heating_total"),
+    booster_water_total: pick("sensor", "booster_water_total", "produced_electrical_booster_water_heating_total"),
+    efficiency_heating_24h: pick("sensor", "efficiency_heating_24h", "efficiency_heating_1_24_h"),
+    efficiency_heating_12m: pick("sensor", "efficiency_heating_12m", "efficiency_heating_1_12_m"),
+    efficiency_heating_24m: pick("sensor", "efficiency_heating_24m", "efficiency_heating_13_24_m"),
+    efficiency_dhw_24h: pick("sensor", "efficiency_dhw_24h", "efficiency_dhw_1_24_h"),
+    efficiency_dhw_12m: pick("sensor", "efficiency_dhw_12m", "efficiency_dhw_1_12_m"),
+    compressor_starts: pick("sensor", "compressor_starts", "compressor_starts"),
+    compressor_hours_co: pick("sensor", "compressor_hours_co", "compressor_heating", "compressor_heating_hp_1"),
+    compressor_hours_cwu: pick("sensor", "compressor_hours_cwu", "compressor_heating_water", "compressor_heating_water_hp_1"),
+  };
+
+  const resolveDailyChannel = (todayId, dayAndTotalId, totalBaseId, cacheKey, recKey, maxSaneDiff) => {
+    let v = energyToKwh(hass, todayId);
+    if (v === null) {
+      const comb = energyToKwh(hass, dayAndTotalId);
+      const base = energyToKwh(hass, totalBaseId);
+      if (comb !== null && base !== null) {
+        const diff = comb - base;
+        if (diff >= -0.05 && diff <= maxSaneDiff) {
+          v = Math.max(0, diff);
+        }
+      }
+    }
+    const recVal = cache?.dayKey === todayKey && typeof cache?.recorder?.[recKey] === "number" ? cache.recorder[recKey] : null;
+    if (v === null && recVal !== null) v = recVal;
+    if (cache) {
+      cache.lastGood = cache.lastGood || {};
+      if (v !== null) cache.lastGood[cacheKey] = v;
+      else if (typeof cache.lastGood[cacheKey] === "number") v = cache.lastGood[cacheKey];
+    }
+    return v;
+  };
+
+  const coToday = resolveDailyChannel(
+    ids.consumed_heating_today,
+    ids.consumed_heating,
+    ids.consumed_heating_total,
+    "coToday",
+    "co",
+    120
+  );
+  const cwuToday = resolveDailyChannel(
+    ids.consumed_water_today,
+    ids.consumed_water,
+    ids.consumed_water_total,
+    "cwuToday",
+    "cwu",
+    120
+  );
+  const prodCoToday = resolveDailyChannel(
+    ids.produced_heating_today,
+    ids.produced_heating,
+    ids.produced_heating_total,
+    "prodCoToday",
+    "prodCo",
+    400
+  );
+  const prodCwuToday = resolveDailyChannel(
+    ids.produced_water_today,
+    ids.produced_water,
+    ids.produced_water_total,
+    "prodCwuToday",
+    "prodCwu",
+    400
+  );
+  const prodRecToday = resolveDailyChannel(
+    ids.produced_recovery_today,
+    ids.produced_recovery,
+    ids.produced_recovery_total,
+    "prodRecToday",
+    "prodRec",
+    400
+  );
+
+  const cCoLife = energyToKwh(hass, ids.consumed_heating) ?? energyToKwh(hass, ids.consumed_heating_total);
+  const cCwuLife = energyToKwh(hass, ids.consumed_water) ?? energyToKwh(hass, ids.consumed_water_total);
+  let consumedLifetime = cCoLife !== null || cCwuLife !== null ? (cCoLife || 0) + (cCwuLife || 0) : null;
+  if (cache) {
+    cache.lastGood = cache.lastGood || {};
+    if (consumedLifetime !== null) cache.lastGood.consumedLifetime = consumedLifetime;
+    else if (typeof cache.lastGood.consumedLifetime === "number") consumedLifetime = cache.lastGood.consumedLifetime;
+  }
+
+  const consumedToday = coToday !== null || cwuToday !== null ? (coToday || 0) + (cwuToday || 0) : null;
+  const prodToday = prodCoToday !== null || prodCwuToday !== null ? (prodCoToday || 0) + (prodCwuToday || 0) : null;
+  const copToday =
+    prodToday !== null && consumedToday !== null && consumedToday > 0.1 ? prodToday / consumedToday : null;
+
+  const hz = numState(hass, ids.compressor_frequency, 0) || 0;
+  const compBit = boolState(hass, ids.compressor);
+  const isHeatBit = boolState(hass, ids.is_heating);
+  const isCwuBit = boolState(hass, ids.is_heating_water);
+  const isCoolBit = boolState(hass, ids.is_cooling);
+  const summerMode = boolState(hass, ids.is_summer_mode);
+  const defrost = boolState(hass, ids.evaporator_defrost);
+  const booster = boolState(hass, ids.electric_heating);
+  const hk1Pump = boolState(hass, ids.pump_hk1);
+  const hk2Pump = boolState(hass, ids.pump_hk2);
+  const compOn = compBit || hz > 0 || isHeatBit || isCwuBit || isCoolBit;
+  const hasNativeModeBits = Boolean(hass?.states?.[ids.is_heating] || hass?.states?.[ids.is_heating_water]);
+
+  const cwuActive = !defrost && (hasNativeModeBits ? isCwuBit : compOn && !hk1Pump);
+  const coActive = !defrost && (hasNativeModeBits ? isHeatBit : compOn && hk1Pump);
+  const coolActive = !defrost && isCoolBit;
+
+  let modeLabel = "Postój";
+  let modeShort = "Postój";
+  if (booster) {
+    modeLabel = cwuActive ? "CWU + Grzałka" : "Grzanie + Grzałka";
+    modeShort = "Grzałka";
+  } else if (defrost) {
+    modeLabel = "Odszranianie";
+    modeShort = "Odszr.";
+  } else if (cwuActive) {
+    modeLabel = "Grzanie CWU";
+    modeShort = "CWU";
+  } else if (coActive) {
+    modeLabel = "Grzanie CO";
+    modeShort = "CO";
+  } else if (coolActive) {
+    modeLabel = "Chłodzenie";
+    modeShort = "Chłodz.";
+  } else if (compOn) {
+    modeLabel = "Praca sprężarki";
+    modeShort = "Praca";
+  } else if (summerMode) {
+    modeLabel = "Tryb Lato • Rekuperacja";
+    modeShort = "Lato";
+  }
+
+  const climateAttrNum = (eid, attr) => {
+    const val = Number(hass?.states?.[eid]?.attributes?.[attr]);
+    return Number.isFinite(val) ? val : null;
+  };
+  const roomHk1 = numState(hass, ids.room_hk1, null) ?? climateAttrNum(ids.climate_hk1, "current_temperature");
+  const targetHk1 = numState(hass, ids.target_hk1, null) ?? climateAttrNum(ids.climate_hk1, "temperature");
+  const roomHk2 = numState(hass, ids.room_hk2, null) ?? climateAttrNum(ids.climate_hk2, "current_temperature");
+  const targetHk2 = numState(hass, ids.target_hk2, null) ?? climateAttrNum(ids.climate_hk2, "temperature");
+
+  const anyEntityExists = Boolean(
+    hass?.states &&
+      Object.values(ids).some((id) => typeof id === "string" && id && Boolean(hass.states[id]))
+  );
+
+  return {
+    ids,
+    anyEntityExists,
+    coToday,
+    cwuToday,
+    consumedToday,
+    consumedLifetime,
+    prodCoToday,
+    prodCwuToday,
+    prodToday,
+    prodRecToday,
+    copToday,
+    hz,
+    compOn,
+    defrost,
+    booster,
+    hk1Pump,
+    hk2Pump,
+    coActive,
+    cwuActive,
+    coolActive,
+    summerMode,
+    modeLabel,
+    modeShort,
+    roomHk1,
+    targetHk1,
+    roomHk2,
+    targetHk2,
+  };
+}
+
+async function fetchLwzRecorderToday(hass, ids, cache, onUpdate) {
+  if (!hass?.callWS || !hass?.states || !ids || !cache) return;
+  const todayKey = localDayKey();
+  if (cache.dayKey !== todayKey) {
+    cache.dayKey = todayKey;
+    cache.lastGood = {};
+    cache.recorder = null;
+    cache.recFetchedAt = 0;
+  }
+  if (cache.recFetching) return;
+  if (cache.recFetchedAt && Date.now() - cache.recFetchedAt < 300000) return;
+
+  const mapPairs = [
+    ["co", ids.consumed_heating],
+    ["cwu", ids.consumed_water],
+    ["prodCo", ids.produced_heating],
+    ["prodCwu", ids.produced_water],
+    ["prodRec", ids.produced_recovery],
+  ].filter(([, eid]) => eid && hass.states[eid]);
+
+  const statIds = [...new Set(mapPairs.map(([, eid]) => eid))];
+  if (!statIds.length) return;
+
+  cache.recFetching = true;
+  try {
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    const res = await hass.callWS({
+      type: "recorder/statistics_during_period",
+      start_time: start.toISOString(),
+      end_time: new Date().toISOString(),
+      statistic_ids: statIds,
+      period: "hour",
+      types: ["change", "sum", "state"],
+    });
+    const nextRec = {};
+    for (const [key, eid] of mapPairs) {
+      const series = res?.[eid];
+      if (!Array.isArray(series) || !series.length) continue;
+      const unit = String(hass.states[eid]?.attributes?.unit_of_measurement || "").trim();
+      const scale = unit === "Wh" ? 0.001 : unit === "MWh" ? 1000 : 1;
+      let total = 0;
+      let valid = false;
+      for (let i = 0; i < series.length; i++) {
+        const pt = series[i];
+        let d = null;
+        if (typeof pt.change === "number" && Number.isFinite(pt.change)) d = pt.change;
+        else if (i > 0 && typeof pt.sum === "number" && typeof series[i - 1].sum === "number") d = pt.sum - series[i - 1].sum;
+        else if (i > 0 && typeof pt.state === "number" && typeof series[i - 1].state === "number") d = pt.state - series[i - 1].state;
+        if (d !== null && Number.isFinite(d)) {
+          total += Math.max(0, d * scale);
+          valid = true;
+        }
+      }
+      if (valid) nextRec[key] = total;
+    }
+    cache.recorder = nextRec;
+    cache.recFetchedAt = Date.now();
+    if (typeof onUpdate === "function") onUpdate();
+  } catch (_) {
+    cache.recFetchedAt = Date.now();
+  } finally {
+    cache.recFetching = false;
+  }
+}
+
 /* ============================================================================
  * 2. CARD 1: custom:aurora-lwz-hub-card
  * Spatial Obsidian + Multi-Layer Aurora Ribbons + Zero-Wobble Axial Rotors
@@ -180,6 +642,9 @@ class AuroraLwzHubCard extends HTMLElement {
     this._config = {};
     this._hass = null;
     this._rendered = false;
+    this._lwzCache = {};
+    this._lastIds = null;
+    this._roleEntities = {};
   }
 
   static getConfigElement() {
@@ -209,6 +674,9 @@ class AuroraLwzHubCard extends HTMLElement {
       ...defaultLwzEntities(this._config.entity_prefix),
       ...(this._config.entities || {}),
     };
+    this._lwzCache = {};
+    this._lastIds = null;
+    this._roleEntities = {};
     this._rendered = false;
     this._renderSkeleton();
     if (this._hass) this._updateValues();
@@ -218,6 +686,9 @@ class AuroraLwzHubCard extends HTMLElement {
     this._hass = hass;
     if (!this._rendered) this._renderSkeleton();
     this._updateValues();
+    if (this._lastIds) {
+      fetchLwzRecorderToday(hass, this._lastIds, this._lwzCache, () => this._updateValues());
+    }
   }
 
   getCardSize() {
@@ -226,7 +697,6 @@ class AuroraLwzHubCard extends HTMLElement {
 
   _renderSkeleton() {
     this._rendered = true;
-    const e = this._entities;
     const showHeader = this._config.show_header !== false;
 
     this.shadowRoot.innerHTML = `
@@ -308,6 +778,20 @@ class AuroraLwzHubCard extends HTMLElement {
         .t-big { font-size: 18px; font-weight: 800; fill: #ffffff; font-variant-numeric: tabular-nums; }
         .t-val { font-size: 12px; font-weight: 600; fill: #e2e8f0; font-variant-numeric: tabular-nums; }
         .t-sub { font-size: 12px; font-weight: 500; fill: #94a3b8; font-variant-numeric: tabular-nums; }
+
+        .lwz-daily {
+          display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px;
+          margin-top: 12px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,0.08);
+        }
+        .lwz-tile {
+          background: rgba(12, 18, 32, 0.72); border: 1px solid rgba(255,255,255,0.08);
+          border-radius: 15px; padding: 9px 12px; transition: border-color 0.2s, background 0.2s;
+        }
+        .lwz-tile:hover { border-color: rgba(255,255,255,0.28); background: rgba(18, 27, 46, 0.85); }
+        .lwz-tile .lk { font-size: 11px; font-weight: 650; color: #94a3b8; }
+        .lwz-tile .lv { font-size: 17px; font-weight: 800; margin-top: 2px; font-variant-numeric: tabular-nums; }
+        .lwz-tile .ls { font-size: 11px; color: #cbd5e1; margin-top: 2px; font-variant-numeric: tabular-nums; }
+        @media (max-width: 780px) { .lwz-daily { grid-template-columns: repeat(2, 1fr); } }
       </style>
 
       <ha-card id="card">
@@ -418,7 +902,7 @@ class AuroraLwzHubCard extends HTMLElement {
             <path id="rek2-r1" d="M 798 238 C 730 238, 720 248, 648 248" class="aurora-r1" stroke="url(#gRekExt)" stroke-width="5.5" filter="url(#glow)" style="--dur:1.95s" />
 
             <!-- TOP NODE: OUTDOOR -->
-            <g class="clickable" data-entity="${e.outdoor_temperature}" transform="translate(362, 6)">
+            <g class="clickable" data-role="outdoor" transform="translate(362, 6)">
               <rect class="card-bg" width="336" height="72" rx="22" fill="url(#glassCard)" stroke="url(#glassBorder)" stroke-width="1.4" />
               <circle cx="40" cy="36" r="20" fill="#22d3ee" fill-opacity="0.16" class="breath" />
               <path d="M40 22v28M28 29l24 14M52 29L28 43" stroke="#67e8f9" stroke-width="2" stroke-linecap="round" />
@@ -430,7 +914,7 @@ class AuroraLwzHubCard extends HTMLElement {
             </g>
 
             <!-- CENTER HERO: LWZ UNIT (ZERO-WOBBLE CENTERED ROTOR AT 83,102) -->
-            <g class="clickable" data-entity="${e.compressor_frequency}" transform="translate(412, 124)">
+            <g class="clickable" data-role="compressor" transform="translate(412, 124)">
               <ellipse id="center-aura" cx="118" cy="103" rx="130" ry="110" fill="#fb923c" fill-opacity="0.18" filter="url(#glowWide)" class="breath" />
               <rect class="card-bg" width="236" height="206" rx="28" fill="url(#glassCard)" stroke="url(#glassBorder)" stroke-width="1.6" />
               <g transform="translate(35, 14)">
@@ -462,7 +946,7 @@ class AuroraLwzHubCard extends HTMLElement {
             </g>
 
             <!-- LEFT NODE: CO HK1 / HK2 -->
-            <g class="clickable" data-entity="${e.flow_temperature}" transform="translate(18, 102)">
+            <g class="clickable" data-role="co" transform="translate(18, 102)">
               <rect class="card-bg" width="244" height="218" rx="26" fill="url(#glassCard)" stroke="url(#glassBorder)" stroke-width="1.5" />
               <g transform="translate(18, 20)">
                 <polygon points="34,8 66,24 34,40 2,24" fill="url(#floorIso)" stroke="#fb923c" stroke-width="1.4" />
@@ -487,7 +971,7 @@ class AuroraLwzHubCard extends HTMLElement {
             </g>
 
             <!-- RIGHT NODE: REKUPERACJA (ZERO-WOBBLE ROTOR AT 46,46) -->
-            <g class="clickable" data-entity="${e.extract_air_temperature}" transform="translate(798, 102)">
+            <g class="clickable" data-role="vent" transform="translate(798, 102)">
               <rect class="card-bg" width="244" height="218" rx="26" fill="url(#glassCard)" stroke="url(#glassBorder)" stroke-width="1.5" />
               <g transform="translate(46, 46)">
                 <circle cx="0" cy="0" r="26" fill="#10b981" fill-opacity="0.14" class="breath" />
@@ -518,7 +1002,7 @@ class AuroraLwzHubCard extends HTMLElement {
             </g>
 
             <!-- BOTTOM NODE: CWU -->
-            <g class="clickable" data-entity="${e.water_temperature}" transform="translate(362, 362)">
+            <g class="clickable" data-role="cwu" transform="translate(362, 362)">
               <rect class="card-bg" width="336" height="84" rx="24" fill="url(#glassCard)" stroke="url(#glassBorder)" stroke-width="1.5" />
               <g transform="translate(14, -1)">
                 <g clip-path="url(#cwuClip)">
@@ -539,6 +1023,29 @@ class AuroraLwzHubCard extends HTMLElement {
             </g>
           </svg>
         </div>
+
+        <div class="lwz-daily">
+          <div class="lwz-tile clickable" data-role="energy_in">
+            <div class="lk">⚡ Prąd dziś (PC)</div>
+            <div class="lv" id="d-cons" style="color:#fb923c">—</div>
+            <div class="ls" id="d-cons-sub">CO — / CWU —</div>
+          </div>
+          <div class="lwz-tile clickable" data-role="energy_out">
+            <div class="lk">🔥 Ciepło wyprod. dziś</div>
+            <div class="lv" id="d-prod" style="color:#fde047">—</div>
+            <div class="ls" id="d-prod-sub">CO — / CWU —</div>
+          </div>
+          <div class="lwz-tile clickable" data-role="recovery">
+            <div class="lk">💨 Odzysk rekuperacji dziś</div>
+            <div class="lv" id="d-rec" style="color:#34d399">—</div>
+            <div class="ls" id="d-rec-sub">Wymiennik LWZ</div>
+          </div>
+          <div class="lwz-tile clickable" data-role="cop">
+            <div class="lk">📊 COP dziś / Łącznie</div>
+            <div class="lv" id="d-cop" style="color:#60a5fa">—</div>
+            <div class="ls" id="d-life">Łącznie prąd: —</div>
+          </div>
+        </div>
       </ha-card>
     `;
 
@@ -548,7 +1055,11 @@ class AuroraLwzHubCard extends HTMLElement {
       ctrlBtn.addEventListener("click", () => navigateTo(this._config.popup_hash));
     }
     this.shadowRoot.querySelectorAll(".clickable").forEach((g) => {
-      g.addEventListener("click", () => openMoreInfo(this, g.dataset.entity));
+      g.addEventListener("click", () => {
+        const role = g.dataset.role;
+        const target = role ? this._roleEntities[role] : g.dataset.entity;
+        if (target) openMoreInfo(this, target);
+      });
     });
   }
 
@@ -562,16 +1073,32 @@ class AuroraLwzHubCard extends HTMLElement {
   _updateValues() {
     if (!this._hass) return;
     const h = this._hass;
-    const e = this._entities;
+    const tel = resolveLwzTelemetry(h, this._config.entity_prefix, this._entities, this._lwzCache);
+    const e = tel.ids;
+    this._lastIds = e;
     const $ = (id) => this.shadowRoot.getElementById(id);
 
-    const hz = numState(h, e.compressor_frequency, 0);
-    const comp = boolState(h, e.compressor) || hz > 0;
-    const hk1 = boolState(h, e.pump_hk1);
-    const defrost = boolState(h, e.evaporator_defrost);
-    const booster = boolState(h, e.electric_heating);
-    const cwuActive = comp && !hk1 && !defrost;
-    const coActive = comp && hk1 && !defrost;
+    this._roleEntities = {
+      outdoor: e.outdoor_temperature,
+      compressor: resolveEntityId(h, [e.compressor_frequency, e.compressor].filter(Boolean)),
+      co: e.flow_temperature,
+      vent: e.extract_air_temperature,
+      cwu: e.water_temperature,
+      energy_in: resolveEntityId(h, [e.consumed_heating_today, e.consumed_heating, e.consumed_heating_total].filter(Boolean)),
+      energy_out: resolveEntityId(h, [e.produced_heating_today, e.produced_heating, e.produced_heating_total].filter(Boolean)),
+      recovery: resolveEntityId(h, [e.produced_recovery_today, e.produced_recovery, e.produced_recovery_total].filter(Boolean)),
+      cop: resolveEntityId(h, [e.efficiency_heating_24h, e.efficiency_heating_12m].filter(Boolean)),
+    };
+
+    const hz = tel.hz || 0;
+    const comp = tel.compOn;
+    const hk1 = tel.hk1Pump;
+    const defrost = tel.defrost;
+    const booster = tel.booster;
+    const cwuActive = tel.cwuActive;
+    const coActive = tel.coActive;
+    const coolActive = tel.coolActive;
+    const summerMode = tel.summerMode;
 
     const outT = numState(h, e.outdoor_temperature);
     const hotGas = numState(h, e.hot_gas_temperature);
@@ -591,7 +1118,9 @@ class AuroraLwzHubCard extends HTMLElement {
     const maxHz = Number(this._config.max_compressor_hz) || 90;
     const dash = Math.min(252, Math.round((hz / maxHz) * 252));
     $("hz-ring").setAttribute("stroke-dasharray", `${dash} 252`);
-    $("v-hz").textContent = comp ? `SPRĘŻARKA ${Math.round(hz)} Hz` : "SPRĘŻARKA • POSTÓJ";
+    $("v-hz").textContent = comp
+      ? (hz > 0 ? `SPRĘŻARKA ${Math.round(hz)} Hz` : `SPRĘŻARKA · ${tel.modeShort.toUpperCase()}`)
+      : "SPRĘŻARKA • POSTÓJ";
     $("v-power").textContent = `Moc: ${fmt(powerKw, 1, " kW")} (${fmt(vol, 1, " l/m")})`;
 
     const compFan = $("comp-fan");
@@ -600,8 +1129,8 @@ class AuroraLwzHubCard extends HTMLElement {
 
     $("v-flow").textContent = fmt(flowT, 1, " °C");
     $("v-ret").textContent = `Powrót: ${fmt(retT, 1, "°C")}${dt !== null ? ` (ΔT ${dt.toFixed(1)}°C)` : ""}`;
-    $("v-hk1").textContent = `${fmt(numState(h, e.room_hk1), 1, "°")} / ${fmt(numState(h, e.target_hk1), 1, "°C")}`;
-    $("v-hk2").textContent = `${fmt(numState(h, e.room_hk2), 1, "°")} / ${fmt(numState(h, e.target_hk2), 1, "°C")}`;
+    $("v-hk1").textContent = `${fmt(tel.roomHk1, 1, "°")} / ${fmt(tel.targetHk1, 1, "°C")}`;
+    $("v-hk2").textContent = `${fmt(tel.roomHk2, 1, "°")} / ${fmt(tel.targetHk2, 1, "°C")}`;
     $("v-pump").textContent = `Pompa HK1: ${hk1 ? "ON" : "OFF"}`;
     $("v-pump").style.fill = hk1 ? "#fdba74" : "#64748b";
     $("v-press").textContent = `Ciśn.: ${fmt(press, 2, " bar")}`;
@@ -615,18 +1144,25 @@ class AuroraLwzHubCard extends HTMLElement {
 
     // Recuperation
     const supFlow = numState(h, e.vent_flow_rate);
-    const supRpm = numState(h, e.vent_fan_speed);
+    const supSpd = numState(h, e.vent_fan_speed);
     const extFlow = numState(h, e.extract_flow_rate);
-    const extRpm = numState(h, e.extract_fan_speed);
-    const fanLvl = numState(h, e.fan_level_day);
-    const ventActive = (supRpm !== null && supRpm > 0) || (supFlow !== null && supFlow > 0) || (fanLvl !== null && fanLvl > 0);
+    const extSpd = numState(h, e.extract_fan_speed);
+    const rawSupUnit = h.states[e.vent_fan_speed]?.attributes?.unit_of_measurement;
+    const rawExtUnit = h.states[e.extract_fan_speed]?.attributes?.unit_of_measurement;
+    const supUnit = rawSupUnit ? ` ${String(rawSupUnit).trim()}` : " Hz";
+    const extUnit = rawExtUnit ? ` ${String(rawExtUnit).trim()}` : " Hz";
+    const fanLvlDay = numState(h, e.fan_level_day);
+    const fanLvlNight = numState(h, e.fan_level_night);
+    const fanLvl = fanLvlDay ?? fanLvlNight;
+    const ventBool = boolState(h, e.ventilation);
+    const ventActive = ventBool || (supSpd !== null && supSpd > 0) || (supFlow !== null && supFlow > 0) || (fanLvl !== null && fanLvl > 0);
 
     $("v-ext-t").textContent = fmt(numState(h, e.extract_air_temperature), 1, " °C");
     $("v-ext-rh").textContent = `Wywiew • ${fmt(numState(h, e.extract_air_humidity), 0, "% RH")}`;
-    $("v-sup-flow").textContent = `${fmt(supFlow, 0, " m³/h")}${supRpm !== null ? ` (${Math.round(supRpm)} rpm)` : ""}`;
-    $("v-ext-flow").textContent = `${fmt(extFlow, 0, " m³/h")}${extRpm !== null ? ` (${Math.round(extRpm)} rpm)` : ""}`;
+    $("v-sup-flow").textContent = `${fmt(supFlow, 0, " m³/h")}${supSpd !== null ? ` (${Math.round(supSpd)}${supUnit})` : ""}`;
+    $("v-ext-flow").textContent = `${fmt(extFlow, 0, " m³/h")}${extSpd !== null ? ` (${Math.round(extSpd)}${extUnit})` : ""}`;
     $("v-dew").textContent = `Punkt rosy: ${fmt(numState(h, e.extract_air_dew_point), 1, " °C")}`;
-    $("v-fan-lvl").textContent = `Bieg dzień: ${fanLvl !== null ? Math.round(fanLvl) : "—"}`;
+    $("v-fan-lvl").textContent = `Bieg dzień/noc: ${fanLvlDay !== null ? Math.round(fanLvlDay) : "—"} / ${fanLvlNight !== null ? Math.round(fanLvlNight) : "—"}`;
 
     const filterWarn = boolState(h, e.filter_vent) || boolState(h, e.filter_extract);
     $("v-filter").textContent = filterWarn ? "⚠ Wymień filtry!" : "Filtry: OK";
@@ -639,19 +1175,23 @@ class AuroraLwzHubCard extends HTMLElement {
     const ventArc = fanLvl !== null ? Math.min(138, Math.round((fanLvl / 3) * 138)) : 92;
     $("vent-ring").setAttribute("stroke-dasharray", `${ventArc} 138`);
 
-    // Ambient theme priority: booster -> defrost -> cwu -> co -> standby
+    // Ambient theme priority: booster -> defrost -> cwu -> co -> cool -> summer -> standby
     let theme = {
       glow: "rgba(52, 211, 153, 0.12)", border: "rgba(255, 255, 255, 0.14)", shadow: "rgba(0,0,0,0.4)",
-      color: "#34d399", light: "#6ee7b7", label: "Postój • Rekuperacja",
+      color: "#34d399", light: "#6ee7b7", label: tel.modeLabel,
     };
     if (booster) {
-      theme = { glow: "rgba(239,68,68,0.22)", border: "rgba(239,68,68,0.65)", shadow: "rgba(239,68,68,0.26)", color: "#ef4444", light: "#fca5a5", label: "Grzanie + Grzałka" };
+      theme = { glow: "rgba(239,68,68,0.22)", border: "rgba(239,68,68,0.65)", shadow: "rgba(239,68,68,0.26)", color: "#ef4444", light: "#fca5a5", label: tel.modeLabel };
     } else if (defrost) {
-      theme = { glow: "rgba(34,211,238,0.20)", border: "rgba(34,211,238,0.60)", shadow: "rgba(34,211,238,0.25)", color: "#22d3ee", light: "#67e8f9", label: "Odszranianie" };
+      theme = { glow: "rgba(34,211,238,0.20)", border: "rgba(34,211,238,0.60)", shadow: "rgba(34,211,238,0.25)", color: "#22d3ee", light: "#67e8f9", label: tel.modeLabel };
     } else if (cwuActive) {
-      theme = { glow: "rgba(59,130,246,0.20)", border: "rgba(59,130,246,0.55)", shadow: "rgba(59,130,246,0.24)", color: "#3b82f6", light: "#93c5fd", label: "Grzanie CWU" };
+      theme = { glow: "rgba(59,130,246,0.20)", border: "rgba(59,130,246,0.55)", shadow: "rgba(59,130,246,0.24)", color: "#3b82f6", light: "#93c5fd", label: tel.modeLabel };
     } else if (coActive) {
-      theme = { glow: "rgba(251,146,60,0.18)", border: "rgba(251,146,60,0.48)", shadow: "rgba(251,146,60,0.2)", color: "#fb923c", light: "#fdba74", label: "Grzanie CO (HK1)" };
+      theme = { glow: "rgba(251,146,60,0.18)", border: "rgba(251,146,60,0.48)", shadow: "rgba(251,146,60,0.2)", color: "#fb923c", light: "#fdba74", label: tel.modeLabel };
+    } else if (coolActive) {
+      theme = { glow: "rgba(56,189,248,0.20)", border: "rgba(56,189,248,0.55)", shadow: "rgba(56,189,248,0.24)", color: "#38bdf8", light: "#7dd3fc", label: tel.modeLabel };
+    } else if (summerMode) {
+      theme = { glow: "rgba(250,204,21,0.12)", border: "rgba(52,211,153,0.35)", shadow: "rgba(0,0,0,0.4)", color: "#34d399", light: "#fde047", label: tel.modeLabel };
     }
 
     const card = $("card");
@@ -663,14 +1203,44 @@ class AuroraLwzHubCard extends HTMLElement {
     $("v-hz").style.fill = theme.light;
     $("hz-ring").setAttribute("stroke", theme.color);
     $("booster-ring").classList.toggle("hidden", !booster);
-    $("floor-coil").setAttribute("stroke", hk1 ? "#f97316" : "#475569");
+    $("floor-coil").setAttribute("stroke", hk1 || coActive ? "#f97316" : coolActive ? "#38bdf8" : "#475569");
     $("floor-heat").style.display = coActive ? "block" : "none";
 
     // Aurora flows
     this._setFlow(["out-bed", "out-r1", "out-c1"], comp);
-    this._setFlow(["co-bed", "co-r1", "co-r2", "co-c1", "ret-bed", "ret-r1", "ret-c1"], hk1 && comp);
+    this._setFlow(["co-bed", "co-r1", "co-r2", "co-c1", "ret-bed", "ret-r1", "ret-c1"], (hk1 && comp) || coActive);
     this._setFlow(["cwu-bed", "cwu-r1", "cwu-c1"], cwuActive);
     this._setFlow(["rek1-bed", "rek1-r1", "rek1-c1", "rek2-bed", "rek2-r1"], ventActive);
+
+    // Daily energy & COP strip
+    if ($("d-cons")) {
+      $("d-cons").textContent = tel.consumedToday !== null ? `${tel.consumedToday.toFixed(1)} kWh` : "— kWh";
+      $("d-cons-sub").textContent =
+        tel.coToday !== null || tel.cwuToday !== null
+          ? `CO ${(tel.coToday ?? 0).toFixed(1)} · CWU ${(tel.cwuToday ?? 0).toFixed(1)} kWh`
+          : "Brak licznika dobowego";
+    }
+    if ($("d-prod")) {
+      $("d-prod").textContent = tel.prodToday !== null ? `${tel.prodToday.toFixed(1)} kWh` : "— kWh";
+      $("d-prod-sub").textContent =
+        tel.prodCoToday !== null || tel.prodCwuToday !== null
+          ? `CO ${(tel.prodCoToday ?? 0).toFixed(1)} · CWU ${(tel.prodCwuToday ?? 0).toFixed(1)} kWh`
+          : "Brak licznika dobowego";
+    }
+    if ($("d-rec")) {
+      $("d-rec").textContent = tel.prodRecToday !== null ? `${tel.prodRecToday.toFixed(1)} kWh` : "— kWh";
+      const cop24h = numState(h, e.efficiency_heating_24h);
+      $("d-rec-sub").textContent = cop24h !== null ? `ISG COP CO 24h: ${cop24h.toFixed(2)}` : "Odzysk rekuperacji";
+    }
+    if ($("d-cop")) {
+      const cop24h = numState(h, e.efficiency_heating_24h);
+      const copShow = tel.copToday !== null ? tel.copToday : cop24h;
+      $("d-cop").textContent = copShow !== null ? copShow.toFixed(2) : "—";
+      $("d-life").textContent =
+        tel.consumedLifetime !== null
+          ? `Łącznie prąd: ${Math.round(tel.consumedLifetime).toLocaleString("pl-PL")} kWh`
+          : "Łącznie prąd: —";
+    }
 
     // Header badges
     if ($("status-pill")) {
@@ -737,6 +1307,7 @@ class AuroraLwzAnalyticsCard extends HTMLElement {
     this._selectedBin = 3;
     this._lastFetch = 0;
     this._statsCache = {};
+    this._lwzCache = {};
     this._tempBins = null;
     this._rendered = false;
   }
@@ -765,6 +1336,7 @@ class AuroraLwzAnalyticsCard extends HTMLElement {
       ...defaultLwzEntities(this._config.entity_prefix),
       ...(this._config.entities || {}),
     };
+    this._lwzCache = {};
     this._rendered = false;
     this._renderSkeleton();
     if (this._hass) this._refreshAll(true);
@@ -775,6 +1347,10 @@ class AuroraLwzAnalyticsCard extends HTMLElement {
     this._hass = hass;
     if (!this._rendered) this._renderSkeleton();
     this._updateLiveKpis();
+    const tel = resolveLwzTelemetry(hass, this._config.entity_prefix, this._entities, this._lwzCache);
+    fetchLwzRecorderToday(hass, tel.ids, this._lwzCache, () => {
+      if (this._period === "day") this._refreshPeriod(false);
+    });
     if (first || Date.now() - this._lastFetch > 300000) {
       this._refreshAll(false);
     }
@@ -904,7 +1480,9 @@ class AuroraLwzAnalyticsCard extends HTMLElement {
   _updateLiveKpis() {
     if (!this._hass) return;
     const h = this._hass;
-    const e = this._entities;
+    this._lwzCache = this._lwzCache || {};
+    const tel = resolveLwzTelemetry(h, this._config.entity_prefix, this._entities, this._lwzCache);
+    const e = tel.ids;
     const $ = (id) => this.shadowRoot.getElementById(id);
 
     // Cycle time from lifetime counters
@@ -928,15 +1506,23 @@ class AuroraLwzAnalyticsCard extends HTMLElement {
     await Promise.all([this._refreshPeriod(force), this._refreshTempBins(force)]);
   }
 
+  _statScale(entityId) {
+    const u = String(this._hass?.states?.[entityId]?.attributes?.unit_of_measurement || "").trim();
+    return u === "Wh" ? 0.001 : u === "MWh" ? 1000 : 1;
+  }
+
   async _fetchStats(statisticIds, startDate, endDate, period) {
     if (!this._hass || !this._hass.callWS) return {};
+    const uniqIds = [...new Set((statisticIds || []).filter(Boolean))];
+    if (!uniqIds.length) return {};
     try {
       return await this._hass.callWS({
         type: "recorder/statistics_during_period",
         start_time: startDate.toISOString(),
         end_time: endDate.toISOString(),
-        statistic_ids: statisticIds.filter(Boolean),
+        statistic_ids: uniqIds,
         period,
+        types: ["change", "sum", "mean", "state"],
       });
     } catch (err) {
       console.warn("aurora-lwz-analytics-card: statistics fetch error", err);
@@ -944,23 +1530,46 @@ class AuroraLwzAnalyticsCard extends HTMLElement {
     }
   }
 
-  _deltas(series) {
+  _deltas(series, unitScale = 1) {
     if (!Array.isArray(series) || series.length === 0) return [];
     const out = [];
     for (let i = 0; i < series.length; i++) {
       const cur = series[i];
-      let d = 0;
-      if (typeof cur.change === "number") d = cur.change;
+      const startMs = typeof cur.start === "number" ? cur.start : new Date(cur.start).getTime();
+      if (!Number.isFinite(startMs)) continue;
+      let d = null;
+      if (typeof cur.change === "number" && Number.isFinite(cur.change)) d = cur.change;
       else if (i > 0 && typeof cur.sum === "number" && typeof series[i - 1].sum === "number") d = cur.sum - series[i - 1].sum;
       else if (i > 0 && typeof cur.state === "number" && typeof series[i - 1].state === "number") d = cur.state - series[i - 1].state;
-      out.push({ start: cur.start, val: Math.max(0, d) });
+      if (d !== null && Number.isFinite(d)) {
+        out.push({ start: cur.start, startMs, val: Math.max(0, d * unitScale) });
+      }
     }
     return out;
   }
 
+  _chooseChannelSeries(data, dayTotalId, totalId, preferIntraday = false) {
+    const sDay = dayTotalId ? this._deltas(data[dayTotalId], this._statScale(dayTotalId)) : [];
+    const sTot = totalId ? this._deltas(data[totalId], this._statScale(totalId)) : [];
+    const sumArr = (arr) => arr.reduce((a, b) => a + b.val, 0);
+    if (!sDay.length) return sTot;
+    if (!sTot.length) return sDay;
+    const totDay = sumArr(sDay);
+    const totTot = sumArr(sTot);
+    if (preferIntraday && (totDay > 0.01 || totTot <= 0.01)) {
+      return sDay;
+    }
+    const nzDay = sDay.filter((x) => x.val > 0.001).length;
+    const nzTot = sTot.filter((x) => x.val > 0.001).length;
+    if (nzTot > nzDay && totTot > totDay * 1.05) return sTot;
+    return totDay >= totTot ? sDay : sTot;
+  }
+
   async _refreshPeriod(force) {
     if (!this._hass) return;
-    const e = this._entities;
+    this._lwzCache = this._lwzCache || {};
+    const tel = resolveLwzTelemetry(this._hass, this._config.entity_prefix, this._entities, this._lwzCache);
+    const e = tel.ids;
     const now = new Date();
     const cfg = {
       day:   { ms: 24 * 3600e3,       wsPeriod: "hour",  title: "Energia i COP — Ostatnie 24h (godzinowo)" },
@@ -972,32 +1581,53 @@ class AuroraLwzAnalyticsCard extends HTMLElement {
     this.shadowRoot.getElementById("c1-title").textContent = cfg.title;
     const start = new Date(now.getTime() - cfg.ms);
     const ids = [
+      e.produced_heating,
       e.produced_heating_total,
+      e.consumed_heating,
       e.consumed_heating_total,
+      e.produced_water,
       e.produced_water_total,
+      e.consumed_water,
       e.consumed_water_total,
+      e.produced_recovery,
       e.produced_recovery_total,
       e.booster_heating_total,
+      e.booster_water_total,
     ];
 
     const data = await this._fetchStats(ids, start, now, cfg.wsPeriod);
-    const pCo = this._deltas(data[e.produced_heating_total]);
-    const cCo = this._deltas(data[e.consumed_heating_total]);
-    const pCwu = this._deltas(data[e.produced_water_total]);
-    const cCwu = this._deltas(data[e.consumed_water_total]);
-    const pRec = this._deltas(data[e.produced_recovery_total]);
-    const pBst = this._deltas(data[e.booster_heating_total]);
+    const isDay = this._period === "day";
+    const pCo = this._chooseChannelSeries(data, e.produced_heating, e.produced_heating_total, isDay);
+    const cCo = this._chooseChannelSeries(data, e.consumed_heating, e.consumed_heating_total, isDay);
+    const pCwu = this._chooseChannelSeries(data, e.produced_water, e.produced_water_total, isDay);
+    const cCwu = this._chooseChannelSeries(data, e.consumed_water, e.consumed_water_total, isDay);
+    const pRec = this._chooseChannelSeries(data, e.produced_recovery, e.produced_recovery_total, isDay);
+    const pBstH = this._deltas(data[e.booster_heating_total], this._statScale(e.booster_heating_total));
+    const pBstW = this._deltas(data[e.booster_water_total], this._statScale(e.booster_water_total));
 
     const sum = (arr) => arr.reduce((a, b) => a + b.val, 0);
     const totPCo = sum(pCo), totCCo = sum(cCo);
     const totPCwu = sum(pCwu), totCCwu = sum(cCwu);
-    const totRec = sum(pRec), totBst = sum(pBst);
-    const totProd = totPCo + totPCwu;
-    const totCons = totCCo + totCCwu;
+    const totRecRaw = sum(pRec);
+    const totBst = sum(pBstH) + sum(pBstW);
+    const totProdRaw = totPCo + totPCwu;
+    const totConsRaw = totCCo + totCCwu;
+
+    const totProd = totProdRaw > 0.05 ? totProdRaw : (isDay && tel.prodToday !== null ? tel.prodToday : totProdRaw);
+    const totCons = totConsRaw > 0.05 ? totConsRaw : (isDay && tel.consumedToday !== null ? tel.consumedToday : totConsRaw);
+    const totRec = totRecRaw > 0.05 ? totRecRaw : (isDay && tel.prodRecToday !== null ? tel.prodRecToday : totRecRaw);
 
     const $ = (id) => this.shadowRoot.getElementById(id);
-    const copCo = totCCo > 0.1 ? totPCo / totCCo : numState(this._hass, e.efficiency_heating_24h);
-    const copCwu = totCCwu > 0.1 ? totPCwu / totCCwu : numState(this._hass, e.efficiency_dhw_24h);
+    const copCo = totCCo > 0.1
+      ? totPCo / totCCo
+      : (isDay && tel.prodCoToday !== null && tel.coToday !== null && tel.coToday > 0.1
+          ? tel.prodCoToday / tel.coToday
+          : numState(this._hass, e.efficiency_heating_24h));
+    const copCwu = totCCwu > 0.1
+      ? totPCwu / totCCwu
+      : (isDay && tel.prodCwuToday !== null && tel.cwuToday !== null && tel.cwuToday > 0.1
+          ? tel.prodCwuToday / tel.cwuToday
+          : numState(this._hass, e.efficiency_dhw_24h));
     const scop = totCons > 0.1 ? totProd / totCons : null;
 
     $("k-cop-co").textContent = fmt(copCo, 2);
@@ -1011,8 +1641,8 @@ class AuroraLwzAnalyticsCard extends HTMLElement {
     // Build chart bars
     const mapByStart = new Map();
     const addTo = (arr, field) => arr.forEach((pt) => {
-      if (!mapByStart.has(pt.start)) mapByStart.set(pt.start, { start: pt.start, co: 0, cwu: 0, cCo: 0, cCwu: 0 });
-      mapByStart.get(pt.start)[field] += pt.val;
+      if (!mapByStart.has(pt.startMs)) mapByStart.set(pt.startMs, { start: pt.startMs, co: 0, cwu: 0, cCo: 0, cCwu: 0 });
+      mapByStart.get(pt.startMs)[field] += pt.val;
     });
     addTo(pCo, "co"); addTo(pCwu, "cwu"); addTo(cCo, "cCo"); addTo(cCwu, "cCwu");
 
@@ -1021,7 +1651,9 @@ class AuroraLwzAnalyticsCard extends HTMLElement {
     $("status-note").textContent =
       rows.length > 0
         ? `Załadowano ${rows.length} punktów ze statystyk długoterminowych Home Assistant.`
-        : "Brak wystarczającej historii w Recorderze dla wybranego okresu (dane pojawią się po zebraniu statystyk).";
+        : (isDay && (tel.prodToday !== null || tel.consumedToday !== null)
+            ? "Oczekiwanie na godzinowe statystyki Recordera (KPI pokazują bieżące liczniki dobowe)."
+            : "Brak wystarczającej historii w Recorderze dla wybranego okresu (dane pojawią się po zebraniu statystyk).");
   }
 
   _drawPeriodSvg(rows, wsPeriod) {
@@ -1082,11 +1714,19 @@ class AuroraLwzAnalyticsCard extends HTMLElement {
 
   async _refreshTempBins() {
     if (!this._hass) return;
-    const e = this._entities;
+    const tel = resolveLwzTelemetry(this._hass, this._config.entity_prefix, this._entities);
+    const e = tel.ids;
     const now = new Date();
     const start = new Date(now.getTime() - 30 * 24 * 3600e3);
     const data = await this._fetchStats(
-      [e.outdoor_temperature, e.produced_heating_total, e.consumed_heating_total, e.compressor_frequency],
+      [
+        e.outdoor_temperature,
+        e.produced_heating,
+        e.produced_heating_total,
+        e.consumed_heating,
+        e.consumed_heating_total,
+        e.compressor_frequency,
+      ],
       start,
       now,
       "hour"
@@ -1101,10 +1741,13 @@ class AuroraLwzAnalyticsCard extends HTMLElement {
       { range: "+10..+15°C", min: 10,  max: 40,  p: 0, c: 0, hzSum: 0, hours: 0 },
     ];
 
-    const tMap = new Map((data[e.outdoor_temperature] || []).map((x) => [x.start, x.mean]));
-    const hzMap = new Map((data[e.compressor_frequency] || []).map((x) => [x.start, x.mean]));
-    const pMap = new Map(this._deltas(data[e.produced_heating_total]).map((x) => [x.start, x.val]));
-    const cMap = new Map(this._deltas(data[e.consumed_heating_total]).map((x) => [x.start, x.val]));
+    const toMs = (s) => (typeof s === "number" ? s : new Date(s).getTime());
+    const tMap = new Map((data[e.outdoor_temperature] || []).map((x) => [toMs(x.start), x.mean]));
+    const hzMap = new Map((data[e.compressor_frequency] || []).map((x) => [toMs(x.start), x.mean]));
+    const pSeries = this._chooseChannelSeries(data, e.produced_heating, e.produced_heating_total, true);
+    const cSeries = this._chooseChannelSeries(data, e.consumed_heating, e.consumed_heating_total, true);
+    const pMap = new Map(pSeries.map((x) => [x.startMs, x.val]));
+    const cMap = new Map(cSeries.map((x) => [x.startMs, x.val]));
 
     tMap.forEach((temp, ts) => {
       if (typeof temp !== "number") return;
@@ -2889,13 +3532,14 @@ function defaultSolaxEntities(cfg = {}) {
   const inv = cfg.inverter_id || "h34t10h7309001";
   const bat = cfg.battery_id || "tp30ah806ad132";
   const plant = cfg.plant_id || "1556702531429089282";
-  const lwz = cfg.lwz_prefix || "kotlownia_stiebel_eltron_lwz_x04_sol_";
-  const wxp = cfg.weather_prefix || "sencor_sws12500_";
+  const lwz = cfg.lwz_prefix !== undefined ? cfg.lwz_prefix : "kotlownia_stiebel_eltron_lwz_x04_sol_";
+  const wxp = cfg.weather_prefix || "weather_station_sws_12500_";
   return {
     pv_total: `sensor.system_solax_developer_mppttotal_input_power_device_${inv}`,
     mppt1: `sensor.system_solax_developer_mppt_map_mppt1_power_device_${inv}`,
     mppt2: `sensor.system_solax_developer_mppt_map_mppt2_power_device_${inv}`,
     ac_power: "sensor.system_solax_developer_system_ac_power_solax",
+    house_load: cfg.house_load || "",
     grid_power: `sensor.system_solax_developer_grid_power_device_${inv}`,
     inv_status: `sensor.system_solax_developer_device_status_device_${inv}`,
     inv_temp: `sensor.system_solax_developer_inverter_temperature_device_${inv}`,
@@ -2918,14 +3562,18 @@ function defaultSolaxEntities(cfg = {}) {
     daily_import: `sensor.system_solax_developer_plant_${plant}_daily_imported`,
     daily_export: `sensor.system_solax_developer_plant_${plant}_daily_exported`,
     // Heat pump energy correlation (Stiebel Eltron LWZ)
+    hp_consumed_co_today: lwz ? `sensor.${lwz}consumed_heating_today` : "",
+    hp_consumed_cwu_today: lwz ? `sensor.${lwz}consumed_water_heating_today` : "",
     hp_consumed_co: lwz ? `sensor.${lwz}consumed_heating` : "",
+    hp_consumed_co_total: lwz ? `sensor.${lwz}consumed_heating_total` : "",
     hp_consumed_cwu: lwz ? `sensor.${lwz}consumed_water_heating` : "",
-    hp_compressor: lwz ? `binary_sensor.${lwz}compressor` : "",
-    hp_freq: lwz ? `sensor.${lwz}compressor_frequency` : "",
-    // Live weather sky correlation
+    hp_consumed_cwu_total: lwz ? `sensor.${lwz}consumed_water_heating_total` : "",
+    hp_compressor: lwz ? `binary_sensor.${lwz}compressor_on` : "",
+    hp_freq: lwz ? `sensor.${lwz}compressor_speed` : "",
+    // Live weather sky correlation (Sencor SWS 12500)
     weather_entity: cfg.weather_entity || "weather.dom",
-    wx_temp: `sensor.${wxp}temperatura_zewnetrzna`,
-    wx_rain: `sensor.${wxp}opad_deszczu_h`,
+    wx_temp: `sensor.${wxp}outside_temperature`,
+    wx_rain: `sensor.${wxp}rain_rate`,
   };
 }
 
@@ -2944,6 +3592,10 @@ class AuroraSolaxHubCard extends HTMLElement {
     this._histCache = null;
     this._histTs = 0;
     this._histFetching = false;
+    this._lwzCache = {};
+    this._lastLwzIds = null;
+    this._lastLivePv = 0;
+    this._lastLiveHm = 0;
     this._onVisChange = () => {
       if (document.hidden) this._stopCanvas();
       else this._startCanvas();
@@ -2988,6 +3640,8 @@ class AuroraSolaxHubCard extends HTMLElement {
       ...defaultSolaxEntities(this._config),
       ...(this._config.entities || {}),
     };
+    this._lwzCache = {};
+    this._lastLwzIds = null;
     this._storageKey = `aurora_solax_variant_${this._config.inverter_id || "default"}`;
     let saved = null;
     try { saved = localStorage.getItem(this._storageKey); } catch (_) {}
@@ -3005,6 +3659,9 @@ class AuroraSolaxHubCard extends HTMLElement {
     this._hass = hass;
     if (!this._rendered) this._renderSkeleton();
     this._updateValues();
+    if (this._lastLwzIds) {
+      fetchLwzRecorderToday(hass, this._lastLwzIds, this._lwzCache, () => this._updateValues());
+    }
     this._maybeFetchHistory();
   }
 
@@ -3257,40 +3914,53 @@ class AuroraSolaxHubCard extends HTMLElement {
     if (!this._hass || this._histFetching) return;
     if (Date.now() - this._histTs < 15 * 60 * 1000 && this._histCache) return;
     const e = this._entities;
-    if (!e.pv_total || !e.ac_power) return;
+    const histIds = [e.pv_total, e.house_load || "", e.ac_power, e.grid_power].filter(Boolean);
+    if (!histIds.length || !e.pv_total) return;
     this._histFetching = true;
     try {
       const start = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
-      const url = `history/period/${encodeURIComponent(start)}?filter_entity_id=${encodeURIComponent(e.pv_total + "," + e.ac_power)}&minimal_response&no_attributes`;
+      const url = `history/period/${encodeURIComponent(start)}?filter_entity_id=${encodeURIComponent(histIds.join(","))}&minimal_response&no_attributes`;
       const res = await this._hass.callApi("GET", url);
       if (Array.isArray(res) && res.length) {
+        const tNow = Date.now();
+        const t0 = tNow - 24 * 3600 * 1000;
         const buckets = Array.from({ length: 12 }, (_, i) => ({
-          ts: Date.now() - (11 - i) * 2 * 3600 * 1000, pvSum: 0, pvN: 0, ldSum: 0, ldN: 0,
+          ts: tNow - (11 - i) * 2 * 3600 * 1000,
+          pvSum: 0, pvN: 0,
+          hmSum: 0, hmN: 0,
+          acSum: 0, acN: 0,
+          grSum: 0, grN: 0,
         }));
-        const t0 = Date.now() - 24 * 3600 * 1000;
+        const hmUnit = e.house_load ? String(this._hass.states[e.house_load]?.attributes?.unit_of_measurement || "").trim() : "";
         for (const series of res) {
           if (!Array.isArray(series) || !series.length) continue;
           const eid = series[0].entity_id;
-          const isPv = eid === e.pv_total;
           for (const pt of series) {
             const v = parseFloat(pt.state);
             if (!Number.isFinite(v)) continue;
             const t = new Date(pt.last_changed || pt.last_updated).getTime();
             const idx = Math.max(0, Math.min(11, Math.floor(((t - t0) / (24 * 3600 * 1000)) * 12)));
-            if (isPv) { buckets[idx].pvSum += v; buckets[idx].pvN++; }
-            else { buckets[idx].ldSum += v; buckets[idx].ldN++; }
+            if (eid === e.pv_total) { buckets[idx].pvSum += v; buckets[idx].pvN++; }
+            else if (e.house_load && eid === e.house_load) { buckets[idx].hmSum += (hmUnit === "kW" ? v * 1000 : v); buckets[idx].hmN++; }
+            else if (eid === e.ac_power) { buckets[idx].acSum += v; buckets[idx].acN++; }
+            else if (eid === e.grid_power) { buckets[idx].grSum += v; buckets[idx].grN++; }
           }
         }
-        this._histCache = buckets.map((b) => ({
-          h: new Date(b.ts).toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" }),
-          pv: b.pvN ? b.pvSum / b.pvN : 0,
-          ld: b.ldN ? b.ldSum / b.ldN : 0,
-        }));
+        this._histCache = buckets.map((b) => {
+          const avgAc = b.acN ? b.acSum / b.acN : 0;
+          const avgGr = b.grN ? b.grSum / b.grN : 0;
+          const avgHm = b.hmN ? b.hmSum / b.hmN : (b.acN || b.grN ? Math.max(0, avgAc - avgGr) : 0);
+          return {
+            h: new Date(b.ts).toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" }),
+            pv: b.pvN ? b.pvSum / b.pvN : 0,
+            ld: Math.max(0, avgHm),
+          };
+        });
         this._histTs = Date.now();
-        this._renderSpline();
+        this._renderSpline(this._lastLivePv, this._lastLiveHm);
       }
     } catch (_) {
-      // Fallback handled in _renderSpline
+      // Empty state rendered in _renderSpline
     } finally {
       this._histFetching = false;
     }
@@ -3311,16 +3981,15 @@ class AuroraSolaxHubCard extends HTMLElement {
     const svg = this.shadowRoot.getElementById("solax-spline");
     if (!svg) return;
     const peak = Number(this._config.pv_peak_w) || 10000;
-    const data = this._histCache || Array.from({ length: 12 }, (_, i) => {
-      const t = new Date(Date.now() - (11 - i) * 2 * 3600 * 1000);
-      const hr = t.getHours();
-      const bell = Math.max(0, Math.sin(((hr - 5) / 14) * Math.PI));
-      return {
-        h: t.toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" }),
-        pv: i === 11 ? livePv : bell * Math.max(livePv, peak * 0.45),
-        ld: i === 11 ? liveLd : Math.max(400, liveLd * (0.7 + 0.35 * Math.sin(i))),
-      };
-    });
+    if (!this._histCache || !this._histCache.length) {
+      svg.innerHTML = `<line x1="22" y1="72" x2="938" y2="72" stroke="rgba(148,163,184,0.18)"/><text x="480" y="48" text-anchor="middle" font-size="12" fill="#94a3b8">Ładowanie rzeczywistej 24h historii PV i obciążenia domu…</text>`;
+      return;
+    }
+    const data = this._histCache.map((d, i, arr) =>
+      i === arr.length - 1 && (livePv > 0 || liveLd > 0)
+        ? { ...d, pv: livePv, ld: liveLd }
+        : d
+    );
     const maxV = Math.max(peak * 0.5, ...data.map((d) => Math.max(d.pv, d.ld)), 1000);
     const w = 960, h = 92, pL = 22, pR = 22, pT = 10, pB = 20;
     const baseY = h - pB;
@@ -3648,7 +4317,7 @@ class AuroraSolaxHubCard extends HTMLElement {
                 <div class="box-head"><span>3 Fazy L1 / L2 / L3</span><span class="tag-sm m-ph-badge">Symetria OK</span></div>
                 <div class="m-phases-box"></div>
               </div>
-              <div class="glass clickable" data-entity="${e.hp_consumed_co}">
+              <div class="glass clickable" data-entity="${e.hp_consumed_co_today || e.hp_consumed_co}" data-lwz-entity="1">
                 <div class="box-head"><span>Pompa Ciepła LWZ</span><span class="tag-sm" style="color:#fdba74;border-color:rgba(249,115,22,0.35);background:rgba(249,115,22,0.14)">Stiebel</span></div>
                 <div style="font-size:19px;font-weight:800;color:#fb923c"><span class="m-hp-kwh">—</span> <span style="font-size:11.5px;color:#94a3b8;font-weight:600">dziś (CO + CWU)</span></div>
                 <div style="font-size:11.5px;color:#cbd5e1;margin-top:6px" class="m-hp-status">—</div>
@@ -3719,8 +4388,8 @@ class AuroraSolaxHubCard extends HTMLElement {
                   <div class="box-head"><span>3 Fazy + Napięcie</span><span class="tag-sm m-ph-badge">OK</span></div>
                   <div class="m-phases-box"></div>
                 </div>
-                <div class="glass clickable" data-entity="${e.hp_consumed_co}">
-                  <div class="box-head"><span>Stiebel LWZ & Bilans</span><span class="tag-sm" style="color:#86efac" class="m-year-pln">—</span></div>
+                <div class="glass clickable" data-entity="${e.hp_consumed_co_today || e.hp_consumed_co}" data-lwz-entity="1">
+                  <div class="box-head"><span>Stiebel LWZ & Bilans</span><span class="tag-sm m-year-pln" style="color:#86efac">—</span></div>
                   <div style="display:grid;grid-template-columns:1fr 1fr;gap:7px;font-size:12px">
                     <div>Pompa dziś: <b style="color:#fb923c" class="m-hp-kwh">—</b></div>
                     <div>Status: <b style="color:#e2e8f0" class="m-hp-short">—</b></div>
@@ -3794,9 +4463,9 @@ class AuroraSolaxHubCard extends HTMLElement {
             </div>
 
             <div class="kpi-strip">
-              <div class="kpi-tile clickable" data-entity="${e.daily_yield}"><div class="k">PV Dziś</div><div class="v" style="color:#fde047" class="m-daily-pv"><span class="m-daily-pv">—</span></div><div class="s">Mies: <span class="m-month-pv">—</span></div></div>
-              <div class="kpi-tile clickable" data-entity="${e.bat_soc}"><div class="k">Magazyn TP30</div><div class="v" style="color:#4ade80"><span class="m-soc">—</span></div><div class="s" class="m-bat-rem"><span class="m-bat-rem">—</span></div></div>
-              <div class="kpi-tile clickable" data-entity="${e.hp_consumed_co}"><div class="k">Pompa Ciepła LWZ</div><div class="v" style="color:#fb923c"><span class="m-hp-kwh">—</span></div><div class="s"><span class="m-hp-short">—</span></div></div>
+              <div class="kpi-tile clickable" data-entity="${e.daily_yield}"><div class="k">PV Dziś</div><div class="v" style="color:#fde047"><span class="m-daily-pv">—</span></div><div class="s">Mies: <span class="m-month-pv">—</span></div></div>
+              <div class="kpi-tile clickable" data-entity="${e.bat_soc}"><div class="k">Magazyn TP30</div><div class="v" style="color:#4ade80"><span class="m-soc">—</span></div><div class="s"><span class="m-bat-rem">—</span></div></div>
+              <div class="kpi-tile clickable" data-entity="${e.hp_consumed_co_today || e.hp_consumed_co}" data-lwz-entity="1"><div class="k">Pompa Ciepła LWZ</div><div class="v" style="color:#fb923c"><span class="m-hp-kwh">—</span></div><div class="s"><span class="m-hp-short">—</span></div></div>
               <div class="kpi-tile clickable" data-entity="${e.grid_power}"><div class="k">Bilans & 3 Fazy</div><div class="v" style="color:#5eead4"><span class="m-year-pln">—</span></div><div class="s"><span class="m-volts-sm">—</span></div></div>
             </div>
           </div>
@@ -3850,8 +4519,24 @@ class AuroraSolaxHubCard extends HTMLElement {
     const sunSt = h.states["sun.sun"] ? h.states["sun.sun"].state : "above_horizon";
     const wxObj = e.weather_entity ? h.states[e.weather_entity] : null;
     const wxSt = wxObj ? String(wxObj.state || "").toLowerCase() : "";
-    const temp = numState(h, e.wx_temp, wxObj && wxObj.attributes ? wxObj.attributes.temperature : null);
-    const rain = numState(h, e.wx_rain, 0);
+    const wxp = this._config.weather_prefix || "weather_station_sws_12500_";
+    const tempEid = resolveEntityId(h, [
+      e.wx_temp,
+      `sensor.${wxp}outside_temperature`,
+      `sensor.${wxp}temperatura_zewnetrzna`,
+      "sensor.weather_station_sws_12500_outside_temperature",
+      "sensor.sencor_sws12500_temperatura_zewnetrzna",
+    ].filter(Boolean));
+    const rainEid = resolveEntityId(h, [
+      e.wx_rain,
+      `sensor.${wxp}rain_rate`,
+      `sensor.${wxp}rain_hourly`,
+      `sensor.${wxp}opad_deszczu_h`,
+      "sensor.weather_station_sws_12500_rain_rate",
+      "sensor.sencor_sws12500_opad_deszczu_h",
+    ].filter(Boolean));
+    const temp = numState(h, tempEid, wxObj && wxObj.attributes ? wxObj.attributes.temperature : null);
+    const rain = numState(h, rainEid, 0);
 
     if (wxSt.includes("snow") || (temp !== null && temp <= 0 && (rain > 0 || wxSt.includes("sleet")))) {
       return { mode: "snow", icon: "❄️", label: "Śnieg / Mróz", temp, wet: false, frost: true };
@@ -3878,22 +4563,61 @@ class AuroraSolaxHubCard extends HTMLElement {
     const pv = numState(h, e.pv_total, 0);
     const s1 = numState(h, e.mppt1, 0);
     const s2 = numState(h, e.mppt2, 0);
-    const hm = numState(h, e.ac_power, 0);
+    const invAc = numState(h, e.ac_power, 0);
     const grid = numState(h, e.grid_power, 0);
+    // True house consumption by Kirchoff balance: inverter AC out minus grid export (or plus grid import)
+    let hm = null;
+    if (e.house_load) {
+      const customHm = numState(h, e.house_load, null);
+      if (customHm !== null) {
+        const unit = String(h.states[e.house_load]?.attributes?.unit_of_measurement || "").trim();
+        hm = unit === "kW" ? Math.max(0, customHm * 1000) : Math.max(0, customHm);
+      }
+    }
+    if (hm === null) hm = Math.max(0, invAc - grid);
     const batW = numState(h, e.bat_power, 0);
     const soc = numState(h, e.bat_soc, 0);
     const peak = Number(this._config.pv_peak_w) || 10000;
+    this._lastLivePv = pv;
+    this._lastLiveHm = hm;
 
     const p1 = numState(h, e.ac_p1, 0), p2 = numState(h, e.ac_p2, 0), p3 = numState(h, e.ac_p3, 0);
     const v1 = numState(h, e.ac_v1, 0), v2 = numState(h, e.ac_v2, 0), v3 = numState(h, e.ac_v3, 0);
     const maxV = Math.max(v1, v2, v3);
     const overV = maxV >= 250;
 
-    const hpCo = numState(h, e.hp_consumed_co, 0);
-    const hpCwu = numState(h, e.hp_consumed_cwu, 0);
-    const hpTot = hpCo + hpCwu;
-    const hpHz = numState(h, e.hp_freq, 0);
-    const hpOn = boolState(h, e.hp_compressor) || hpHz > 0;
+    // Heat pump daily telemetry with today-sensor -> (day_and_total - total) -> Recorder -> cache fallback
+    const lwzPrefix = this._config.lwz_prefix !== undefined
+      ? this._config.lwz_prefix
+      : "kotlownia_stiebel_eltron_lwz_x04_sol_";
+    const lwzOv = {
+      consumed_heating_today: e.hp_consumed_co_today,
+      consumed_water_today: e.hp_consumed_cwu_today,
+      consumed_heating: e.hp_consumed_co,
+      consumed_heating_total: e.hp_consumed_co_total,
+      consumed_water: e.hp_consumed_cwu,
+      consumed_water_total: e.hp_consumed_cwu_total,
+      compressor: e.hp_compressor,
+      compressor_frequency: e.hp_freq,
+    };
+    const lwz = resolveLwzTelemetry(h, lwzPrefix, lwzOv, this._lwzCache);
+    this._lastLwzIds = lwz.ids;
+    const hpCo = lwz.coToday;
+    const hpCwu = lwz.cwuToday;
+    const hpTot = lwz.consumedToday;
+    const hpLife = lwz.consumedLifetime;
+    const hpHz = lwz.hz || 0;
+    const hpOn = lwz.compOn;
+
+    const lwzClickEntity = resolveEntityId(h, [
+      lwz.ids.consumed_heating_today,
+      lwz.ids.consumed_heating,
+      e.hp_consumed_co_today,
+      e.hp_consumed_co,
+    ].filter(Boolean));
+    this.shadowRoot.querySelectorAll('[data-lwz-entity="1"]').forEach((el) => {
+      if (lwzClickEntity) el.dataset.entity = lwzClickEntity;
+    });
 
     const dailyPv = numState(h, e.daily_yield, 0);
     const monthPv = numState(h, e.month_yield, 0);
@@ -3924,8 +4648,32 @@ class AuroraSolaxHubCard extends HTMLElement {
       $("sub-meta").textContent = `${(peak / 1000).toFixed(1)} kWp · ${fmt(numState(h, e.inv_temp), 0, "°C")} · ${fmt(numState(h, e.ac_freq), 1, " Hz")}`;
     }
 
-    // Autarky estimate
-    const autarky = hm > 20 ? Math.max(0, Math.min(100, Math.round((1 - Math.max(0, -grid) / hm) * 100))) : 100;
+    // Real inverter status
+    const rawInvSt = h.states[e.inv_status]?.state;
+    let invStLbl = pv > 30 || Math.abs(invAc) > 30 || Math.abs(batW) > 30 ? "ON" : "IDLE";
+    if (rawInvSt && !["unavailable", "unknown", ""].includes(rawInvSt)) {
+      const low = rawInvSt.toLowerCase();
+      if (low.includes("normal")) invStLbl = "NORMAL";
+      else if (low.includes("idle") || low.includes("standby")) invStLbl = "IDLE";
+      else if (low.includes("wait")) invStLbl = "WAIT";
+      else if (low.includes("fault") || low.includes("err")) invStLbl = "FAULT";
+      else if (low.includes("off")) invStLbl = "OFF";
+      else invStLbl = rawInvSt.length <= 8 ? rawInvSt.toUpperCase() : rawInvSt.slice(0, 8).toUpperCase();
+    }
+
+    // True Autarky estimate based on Kirchoff house load and grid import
+    const gridImportW = Math.max(0, -grid);
+    const autarky = hm > 20
+      ? Math.max(0, Math.min(100, Math.round((1 - gridImportW / hm) * 100)))
+      : (gridImportW > 20 ? 0 : 100);
+
+    // Format LWZ strings keeping daily kWh always visible
+    const hpTotTxt = hpTot !== null ? `${hpTot.toFixed(1)} kWh` : "— kWh";
+    const hpSplitTxt = hpCo !== null || hpCwu !== null
+      ? `CO ${(hpCo ?? 0).toFixed(1)} / CWU ${(hpCwu ?? 0).toFixed(1)} kWh`
+      : "Brak licznika dziennego";
+    const hpLifeTxt = hpLife !== null ? ` · Łącznie ${Math.round(hpLife).toLocaleString("pl-PL")} kWh` : "";
+    const lwzHzShort = hpHz > 0 ? `${Math.round(hpHz)} Hz` : lwz.modeShort;
 
     // Broadcast values across all 3 variants
     setAll(".m-pv", fmtKw(pv));
@@ -3936,17 +4684,20 @@ class AuroraSolaxHubCard extends HTMLElement {
     setAll(".m-bat-rem", `Zapas: ${batRem.toFixed(1)} kWh · ${Math.round(batCyc)} cykli`);
     setAll(".m-bat-sub", batW > 50 ? `Ładowanie · ${batRem.toFixed(1)} kWh` : batW < -50 ? `Rozładowanie · ${batRem.toFixed(1)} kWh` : `Postój · ${batRem.toFixed(1)} kWh`);
     setAll(".m-eff", fmt(numState(h, e.inv_eff), 0, "%"));
-    setAll(".m-inv-t", `${fmt(numState(h, e.inv_temp), 0, "°C")} · ON`);
+    setAll(".m-inv-t", `${fmt(numState(h, e.inv_temp), 0, "°C")} · ${invStLbl}`);
     setAll(".m-hm", fmtKw(hm));
-    setAll(".m-lwz", hpOn ? `LWZ: ${Math.round(hpHz)} Hz` : `LWZ dziś: ${hpTot.toFixed(1)} kWh`);
+    setAll(".m-lwz", hpOn ? `LWZ ${lwzHzShort} · dziś ${hpTot !== null ? `${hpTot.toFixed(1)} kWh` : "—"}` : `LWZ dziś: ${hpTotTxt}`);
     setAll(".m-hm-sub", grid < -80 ? `Z sieci: ${fmtKw(Math.abs(grid))}` : "100% ze Słońca / TP30");
     setAll(".m-grid-lbl", grid > 50 ? "SIEĆ · EKSPORT" : grid < -50 ? "SIEĆ · POBÓR" : "SIEĆ · BALANS");
     setAll(".m-grid", fmtKw(grid, true));
     setAll(".m-volts-sm", `${Math.round(v1)}·${Math.round(v2)}·${Math.round(v3)}V`);
     setAll(".m-grid-day", `↑${dExp.toFixed(1)} · ↓${dImp.toFixed(1)} kWh`);
-    setAll(".m-hp-kwh", `${hpTot.toFixed(1)} kWh`);
-    setAll(".m-hp-status", hpOn ? `Sprężarka aktywna (${Math.round(hpHz)} Hz) · CO ${hpCo.toFixed(1)} / CWU ${hpCwu.toFixed(1)} kWh` : `Postój · CO ${hpCo.toFixed(1)} / CWU ${hpCwu.toFixed(1)} kWh`);
-    setAll(".m-hp-short", hpOn ? `Praca ${Math.round(hpHz)} Hz` : "Postój");
+    setAll(".m-hp-kwh", hpTotTxt);
+    setAll(
+      ".m-hp-status",
+      `${hpOn ? `Sprężarka (${hpHz > 0 ? `${Math.round(hpHz)} Hz` : lwz.modeShort})` : lwz.modeLabel} · ${hpSplitTxt}${hpLifeTxt}`
+    );
+    setAll(".m-hp-short", hpOn ? `Praca ${lwzHzShort} (${hpSplitTxt})` : `Postój · ${hpSplitTxt}`);
     setAll(".m-aut", `${autarky}%`);
     setAll(".m-daily-pv", `${dailyPv.toFixed(1)} kWh`);
     setAll(".m-month-pv", `${Math.round(monthPv)} kWh`);
@@ -4004,7 +4755,7 @@ class AuroraSolaxHubCard extends HTMLElement {
     } else if (grid > 1500) {
       iColor = "#facc15"; iText = `Nadwyżka PV ${fmtKw(grid, true)} — idealny moment na Miele lub CWU LWZ`; iTag = "EKSPORT PV";
     } else if (hpOn && pv > 800) {
-      iColor = "#fb923c"; iText = `Pompa ciepła LWZ pracuje (${Math.round(hpHz)} Hz) ze wsparciem PV`; iTag = "LWZ + PV";
+      iColor = "#fb923c"; iText = `Pompa ciepła LWZ pracuje (${hpHz > 0 ? `${Math.round(hpHz)} Hz` : lwz.modeShort}) ze wsparciem PV`; iTag = "LWZ + PV";
     } else if (batW < -100 && pv < 100) {
       iColor = "#22c55e"; iText = `Dom zasilany z magazynu TP30 (${Math.round(soc)}% · ${batRem.toFixed(1)} kWh)`; iTag = "MAGAZYN TP30";
     } else if (grid < -1000) {
