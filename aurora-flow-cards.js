@@ -1,5 +1,5 @@
 /**
- * Aurora Flow Cards for Home Assistant (v2.4.0)
+ * Aurora Flow Cards for Home Assistant (v2.4.1)
  * Modular Spatial Obsidian + Multi-Layer Aurora Ribbons cards & custom icons
  * Designed for Stiebel Eltron LWZ, AeroNode S3 (SCD41 + BME688 BSEC2), Sencor SWS 12500 (Next-Gen Canvas Sky + Orion), SolaX X3 + TP30 PV, Somfy Blinds, Hue/Govee/Twinkly Lights, Miele AGD, Dreame S10 & Home Command Center.
  *
@@ -19,7 +19,7 @@
  *  - window.customIcons.aurora            (Custom SVG icon pack: aurora:lwz-unit, aurora:aeronode, aurora:solax-pv, aurora:blinds, aurora:lights, aurora:miele, aurora:vacuum, etc.)
  */
 
-const CARD_VERSION = "2.4.0";
+const CARD_VERSION = "2.4.1";
 console.info(
   `%c AURORA-FLOW-CARDS %c v${CARD_VERSION} `,
   "color:#fff;background:#f97316;font-weight:700;padding:2px 6px;border-radius:4px 0 0 4px;",
@@ -68,6 +68,61 @@ window.customIcons.aurora = {
   },
   getIconList: async () => Object.keys(AURORA_ICONS).map((name) => ({ name })),
 };
+
+function refreshAuroraIcons() {
+  if (typeof document === "undefined") return;
+  let visited = 0;
+  const maxNodes = 4000;
+  const stack = [document];
+  while (stack.length && visited < maxNodes) {
+    const root = stack.pop();
+    if (!root) continue;
+    let nodes = [];
+    try {
+      nodes = root.querySelectorAll ? root.querySelectorAll("*") : [];
+    } catch (_err) {
+      continue;
+    }
+    for (let i = 0; i < nodes.length && visited < maxNodes; i++) {
+      visited++;
+      const el = nodes[i];
+      if (!el) continue;
+      try {
+        if (
+          el.localName === "ha-icon" &&
+          typeof el.icon === "string" &&
+          el.icon.startsWith("aurora:") &&
+          (el._legacy || !el._path)
+        ) {
+          const ic = el.icon;
+          el._legacy = false;
+          el.icon = "";
+          const restore = () => {
+            try {
+              el._legacy = false;
+              el.icon = ic;
+            } catch (_e) {}
+          };
+          if (el.updateComplete && typeof el.updateComplete.then === "function") {
+            el.updateComplete.then(restore).catch(() => setTimeout(restore, 0));
+          } else {
+            setTimeout(restore, 0);
+          }
+        }
+        if (el.shadowRoot) {
+          stack.push(el.shadowRoot);
+        }
+      } catch (_err) {
+        // Ignore inaccessible elements/shadow roots
+      }
+    }
+  }
+}
+
+if (typeof document !== "undefined") {
+  refreshAuroraIcons();
+  [120, 500, 1500].forEach((ms) => setTimeout(refreshAuroraIcons, ms));
+}
 
 /* ============================================================================
  * SHARED HELPERS
@@ -1161,11 +1216,14 @@ class AuroraLwzHubCard extends HTMLElement {
     const ventBool = boolState(h, e.ventilation);
     const ventActive = ventBool || (supSpd !== null && supSpd > 0) || (supFlow !== null && supFlow > 0) || (fanLvl !== null && fanLvl > 0);
 
-    $("v-ext-t").textContent = fmt(numState(h, e.extract_air_temperature), 1, " °C");
-    $("v-ext-rh").textContent = `Wywiew • ${fmt(numState(h, e.extract_air_humidity), 0, "% RH")}`;
+    const extT = numState(h, e.extract_air_temperature);
+    const extRh = numState(h, e.extract_air_humidity);
+    const extDew = numState(h, e.extract_air_dew_point) ?? calcDewPointC(extT, extRh);
+    $("v-ext-t").textContent = fmt(extT, 1, " °C");
+    $("v-ext-rh").textContent = `Wywiew • ${fmt(extRh, 0, "% RH")}`;
     $("v-sup-flow").textContent = `${fmt(supFlow, 0, " m³/h")}${supSpd !== null ? ` (${Math.round(supSpd)}${supUnit})` : ""}`;
     $("v-ext-flow").textContent = `${fmt(extFlow, 0, " m³/h")}${extSpd !== null ? ` (${Math.round(extSpd)}${extUnit})` : ""}`;
-    $("v-dew").textContent = `Punkt rosy: ${fmt(numState(h, e.extract_air_dew_point), 1, " °C")}`;
+    $("v-dew").textContent = `Punkt rosy: ${fmt(extDew, 1, " °C")}`;
     $("v-fan-lvl").textContent = `Bieg dzień/noc: ${fanLvlDay !== null ? Math.round(fanLvlDay) : "—"} / ${fanLvlNight !== null ? Math.round(fanLvlNight) : "—"}`;
 
     const filterWarn = boolState(h, e.filter_vent) || boolState(h, e.filter_extract);
@@ -12104,10 +12162,11 @@ function defaultAeronodeEntities(prefix = "aeronode_s3_") {
 }
 
 function calcDewPointC(tempC, rhPct) {
-  if (!Number.isFinite(tempC) || !Number.isFinite(rhPct) || rhPct <= 0 || rhPct > 100) return null;
+  if (!Number.isFinite(tempC) || !Number.isFinite(rhPct) || rhPct <= 0) return null;
+  const rh = Math.min(100, rhPct);
   const a = 17.625;
   const b = 243.04;
-  const alpha = Math.log(rhPct / 100) + (a * tempC) / (b + tempC);
+  const alpha = Math.log(rh / 100) + (a * tempC) / (b + tempC);
   return (b * alpha) / (a - alpha);
 }
 
@@ -12540,8 +12599,8 @@ class AuroraAeronodeHubCard extends HTMLElement {
     bind("tile-hum", () => openMoreInfo(this, e.humidity));
     bind("tile-press", () => openMoreInfo(this, e.pressure));
     bind("tile-bvoc", () => openMoreInfo(this, e.bvoc));
-    bind("tile-dew", () => openMoreInfo(this, this._hass?.states?.[e.dew_point] ? e.dew_point : e.humidity));
-    bind("tile-comfort", () => openMoreInfo(this, this._hass?.states?.[e.comfort] ? e.comfort : e.temperature));
+    bind("tile-dew", () => openMoreInfo(this, numState(this._hass, e.dew_point) !== null ? e.dew_point : e.humidity));
+    bind("tile-comfort", () => openMoreInfo(this, strState(this._hass, e.comfort, "") !== "" ? e.comfort : e.temperature));
     bind("btn-stats", () => navigateRelativeView(this._config.stats_path));
     bind("btn-diag", () => navigateRelativeView(this._config.diag_path));
     bind("btn-auto", () => {

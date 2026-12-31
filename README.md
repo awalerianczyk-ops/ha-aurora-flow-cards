@@ -4,7 +4,7 @@
 
 Modułowy zestaw nowoczesnych kart Home Assistant w estetyce **Spatial Obsidian + Multi-Layer Aurora Ribbons + realistyczne urządzenia 2.5D SVG** (zero zewnętrznych zależności, czysty ES Module / Web Components).
 
-## Zawartość paczki (`v2.4.0`)
+## Zawartość paczki (`v2.4.1`)
 
 | Karta | Przeznaczenie | Przykładowy YAML |
 | --- | --- | --- |
