@@ -1,11 +1,13 @@
 /**
- * Aurora Flow Cards for Home Assistant (v2.3.0)
+ * Aurora Flow Cards for Home Assistant (v2.4.0)
  * Modular Spatial Obsidian + Multi-Layer Aurora Ribbons cards & custom icons
- * Designed for Stiebel Eltron LWZ, Sencor SWS 12500 (Next-Gen Canvas Sky + Orion), SolaX X3 + TP30 PV, Somfy Blinds, Hue/Govee/Twinkly Lights, Miele AGD, Dreame S10 & Home Command Center.
+ * Designed for Stiebel Eltron LWZ, AeroNode S3 (SCD41 + BME688 BSEC2), Sencor SWS 12500 (Next-Gen Canvas Sky + Orion), SolaX X3 + TP30 PV, Somfy Blinds, Hue/Govee/Twinkly Lights, Miele AGD, Dreame S10 & Home Command Center.
  *
  * Registered components:
  *  - custom:aurora-lwz-hub-card           (Animated thermal & ventilation flow hub)
  *  - custom:aurora-lwz-analytics-card     (Multi-period COP/SCOP & outdoor-temp analytics via HA Recorder)
+ *  - custom:aurora-aeronode-hub-card      (AeroNode S3 SCD41 + BME688 BSEC2 air quality hub + LWZ bridge)
+ *  - custom:aurora-aeronode-analytics-card (Multi-period CO2, IAQ, T/RH, pressure stats via HA Recorder)
  *  - custom:aurora-weather-hub-card       (Sencor SWS 12500 Next-Gen v2: Canvas sky, Orion, Moon phase, 3D Spatial Glass, Dynamic Island & 24h spline)
  *  - custom:aurora-weather-analytics-card (Multi-period weather stats, extremes & insights via HA Recorder)
  *  - custom:aurora-solax-hub-card         (SolaX X3 + TP30 realistic 2.5D hardware hub + LWZ heat pump energy)
@@ -14,10 +16,10 @@
  *  - custom:aurora-miele-hub-card         (Miele Kitchen & Laundry AGD + BioFresh Fridge 2.5D hub with App-style launcher)
  *  - custom:aurora-dreame-hub-card        (Dreame S10 2.5D Robot Vacuum Hub: controls, consumables/service, rooms & AI/DND)
  *  - custom:aurora-home-hub-card          (Home Command Center Fusion 1+3: orbital house photo, live/finished processes, 6 wings & quick deck)
- *  - window.customIcons.aurora            (Custom SVG icon pack: aurora:lwz-unit, aurora:solax-pv, aurora:blinds, aurora:lights, aurora:miele, aurora:vacuum, etc.)
+ *  - window.customIcons.aurora            (Custom SVG icon pack: aurora:lwz-unit, aurora:aeronode, aurora:solax-pv, aurora:blinds, aurora:lights, aurora:miele, aurora:vacuum, etc.)
  */
 
-const CARD_VERSION = "2.3.0";
+const CARD_VERSION = "2.4.0";
 console.info(
   `%c AURORA-FLOW-CARDS %c v${CARD_VERSION} `,
   "color:#fff;background:#f97316;font-weight:700;padding:2px 6px;border-radius:4px 0 0 4px;",
@@ -53,6 +55,8 @@ const AURORA_ICONS = {
     "M5 2h14a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm1 3v3h12V5H6zm6 5a5 5 0 1 0 5 5 5 5 0 0 0-5-5zm0 2.5A2.5 2.5 0 1 1 9.5 15 2.5 2.5 0 0 1 12 12.5z",
   "vacuum":
     "M12 3a9 9 0 1 0 9 9 9 9 0 0 0-9-9zm0 2a7 7 0 1 1-7 7 7 7 0 0 1 7-7zm0 2.5A2.5 2.5 0 1 0 14.5 10 2.5 2.5 0 0 0 12 7.5zm-4.5 7.5a1.5 1.5 0 1 0 1.5 1.5 1.5 1.5 0 0 0-1.5-1.5zm9 0a1.5 1.5 0 1 0 1.5 1.5 1.5 1.5 0 0 0-1.5-1.5z",
+  "aeronode":
+    "M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm0 2.2A7.8 7.8 0 1 1 4.2 12 7.8 7.8 0 0 1 12 4.2zM6.8 10.6c1.2-1.4 2.8-1.4 4.1-.2 1.1 1 2.2 1 3.3-.1l1.2-1.2 1.3 1.3-1.2 1.2c-1.8 1.8-4 1.8-5.9.1-.6-.5-1.1-.5-1.6.1l-.9 1-1.3-1.2zm0 4.2c1.2-1.4 2.8-1.4 4.1-.2 1.1 1 2.2 1 3.3-.1l1.2-1.2 1.3 1.3-1.2 1.2c-1.8 1.8-4 1.8-5.9.1-.6-.5-1.1-.5-1.6.1l-.9 1-1.3-1.2z",
 };
 
 window.customIcons = window.customIcons || {};
@@ -12065,6 +12069,1249 @@ class AuroraHomeHubCardEditor extends HTMLElement {
 }
 
 /* ============================================================================
+ * AERONODE S3 (SCD41 + BME688 BSEC2) — SHARED HELPERS
+ * ============================================================================ */
+function defaultAeronodeEntities(prefix = "aeronode_s3_") {
+  const p = prefix === undefined || prefix === null ? "aeronode_s3_" : String(prefix);
+  return {
+    co2: `sensor.${p}stezenie_co2`,
+    co2_quality: `sensor.${p}jakosc_powietrza`,
+    temperature: `sensor.${p}temperatura`,
+    humidity: `sensor.${p}wilgotnosc`,
+    pressure: `sensor.${p}cisnienie_atmosferyczne`,
+    iaq: `sensor.${p}indeks_iaq_voc`,
+    voc_quality: `sensor.${p}ocena_voc_bme688`,
+    bvoc: `sensor.${p}ekwiwalent_bvoc`,
+    voc_resistance: `sensor.${p}rezystancja_gazu_voc`,
+    bsec_accuracy: `sensor.${p}dokladnosc_kalibracji_iaq`,
+    eco2_bme: `sensor.${p}szacowane_eco2_bme688`,
+    temp_bme: `sensor.${p}temperatura_bme688`,
+    hum_bme: `sensor.${p}wilgotnosc_bme688`,
+    wifi_signal: `sensor.${p}sygnal_wi_fi`,
+    btn_frc: `button.${p}kalibracja_wymuszona_co2_420_ppm`,
+    btn_restart: `button.${p}restart_czujnika`,
+    // Optional HA package helpers & derived sensors
+    co2_rate: `sensor.${p}tempo_co2`,
+    dew_point: `sensor.${p}punkt_rosy`,
+    comfort: `sensor.${p}komfort_cieplny`,
+    location: `input_select.${p}miejsce_postoju`,
+    auto_vent: "input_boolean.aeronode_lwz_auto_wietrzenie",
+    boost_active: "input_boolean.aeronode_lwz_boost_aktywny",
+    boost_timer: "timer.aeronode_lwz_boost_timer",
+    boost_script: "script.aeronode_lwz_boost_30min",
+    boost_stop_script: "script.aeronode_lwz_przywracanie_biegu",
+  };
+}
+
+function calcDewPointC(tempC, rhPct) {
+  if (!Number.isFinite(tempC) || !Number.isFinite(rhPct) || rhPct <= 0 || rhPct > 100) return null;
+  const a = 17.625;
+  const b = 243.04;
+  const alpha = Math.log(rhPct / 100) + (a * tempC) / (b + tempC);
+  return (b * alpha) / (a - alpha);
+}
+
+function evaluateThermalComfort(tempC, rhPct, dewC = null) {
+  if (!Number.isFinite(tempC) || !Number.isFinite(rhPct)) {
+    return { label: "Brak danych", color: "#94a3b8", hint: "Oczekiwanie na SCD41" };
+  }
+  const dew = Number.isFinite(dewC) ? dewC : calcDewPointC(tempC, rhPct);
+  if (Number.isFinite(dew) && tempC - dew <= 2.0) {
+    return { label: "Ryzyko kondensacji", color: "#f87171", hint: `Δ do punktu rosy ${(tempC - dew).toFixed(1)} °C` };
+  }
+  if (rhPct < 35) {
+    return { label: "Zbyt sucho", color: "#fbbf24", hint: "Zalecane nawilżanie powietrza" };
+  }
+  if (rhPct > 65) {
+    return { label: "Zbyt wilgotno", color: "#60a5fa", hint: "Rozważ intensywniejsze wietrzenie" };
+  }
+  if (tempC < 19) {
+    return { label: "Chłodno", color: "#38bdf8", hint: "Poniżej typowej strefy komfortu" };
+  }
+  if (tempC > 25) {
+    return { label: "Ciepło", color: "#fb923c", hint: "Powyżej typowej strefy komfortu" };
+  }
+  return { label: "Optymalnie", color: "#34d399", hint: "Komfortowa temperatura i wilgotność" };
+}
+
+function evaluateCo2Zone(co2) {
+  if (!Number.isFinite(co2)) {
+    return { severity: 0, label: "Brak odczytu", hint: "Oczekiwanie na SCD41", color: "#94a3b8", glow: "rgba(148,163,184,0.14)", border: "rgba(255,255,255,0.12)" };
+  }
+  if (co2 >= 1400) {
+    return { severity: 3, label: "Wysokie — wietrz!", hint: "Pilnie przewietrz lub uruchom Boost LWZ", color: "#f87171", glow: "rgba(248,113,113,0.22)", border: "rgba(248,113,113,0.58)" };
+  }
+  if (co2 >= 1000) {
+    return { severity: 2, label: "Umiarkowane", hint: "Rozważ wietrzenie lub wyższy bieg LWZ", color: "#fbbf24", glow: "rgba(251,191,36,0.20)", border: "rgba(251,191,36,0.52)" };
+  }
+  return { severity: 1, label: "Świeże powietrze", hint: "Poziom CO₂ w strefie komfortu", color: "#34d399", glow: "rgba(52,211,153,0.16)", border: "rgba(52,211,153,0.34)" };
+}
+
+function evaluateIaqZone(iaq) {
+  if (!Number.isFinite(iaq)) {
+    return { severity: 0, label: "Brak odczytu", hint: "Oczekiwanie na BME688", color: "#94a3b8", glow: "rgba(148,163,184,0.14)", border: "rgba(255,255,255,0.12)" };
+  }
+  if (iaq > 150) {
+    return { severity: 3, label: "Zanieczyszczone", hint: "Podwyższone związki lotne VOC", color: "#f87171", glow: "rgba(248,113,113,0.22)", border: "rgba(248,113,113,0.58)" };
+  }
+  if (iaq > 100) {
+    return { severity: 2, label: "Lekko zaniecz.", hint: "Umiarkowane VOC — rozważ wietrzenie", color: "#fbbf24", glow: "rgba(251,191,36,0.20)", border: "rgba(251,191,36,0.52)" };
+  }
+  if (iaq > 50) {
+    return { severity: 1, label: "Dobre", hint: "Niski poziom VOC (BSEC2)", color: "#2dd4bf", glow: "rgba(45,212,191,0.16)", border: "rgba(45,212,191,0.36)" };
+  }
+  return { severity: 1, label: "Doskonałe", hint: "Bardzo czyste powietrze (BSEC2)", color: "#34d399", glow: "rgba(52,211,153,0.16)", border: "rgba(52,211,153,0.34)" };
+}
+
+function evaluateBsecAccuracy(raw) {
+  const s = String(raw || "").trim().toLowerCase();
+  if (s === "calibrated") return { label: "Calibrated", color: "#34d399", ready: true, desc: "Pełna dokładność modelu IAQ / bVOC" };
+  if (s === "calibrating") return { label: "Calibrating", color: "#38bdf8", ready: false, desc: "Zbieranie punktów odniesienia tła VOC" };
+  if (s === "uncertain") return { label: "Uncertain", color: "#fbbf24", ready: false, desc: "Tło VOC jeszcze niepewne" };
+  if (s === "stabilizing") return { label: "Stabilizing", color: "#94a3b8", ready: false, desc: "Wygrzewanie sensora po uruchomieniu" };
+  return { label: raw && raw !== "—" ? String(raw) : "Brak danych", color: "#94a3b8", ready: false, desc: "Status BSEC2 niedostępny" };
+}
+
+function navigateRelativeView(path) {
+  if (!path) return;
+  const p = String(path).trim();
+  if (p.startsWith("#") || p.startsWith("/")) {
+    navigateTo(p);
+    return;
+  }
+  const cur = window.location.pathname || "/";
+  const parts = cur.split("/").filter(Boolean);
+  if (parts.length >= 2) {
+    parts[parts.length - 1] = p;
+    navigateTo(`/${parts.join("/")}`);
+  } else {
+    navigateTo(`/${p}`);
+  }
+}
+
+/* ============================================================================
+ * CARD: custom:aurora-aeronode-hub-card
+ * AeroNode S3 (SCD41 + BME688 BSEC2) 2.5D Air Quality Hub + Stiebel LWZ Bridge
+ * ============================================================================ */
+class AuroraAeronodeHubCard extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._config = {};
+    this._hass = null;
+    this._entities = defaultAeronodeEntities();
+    this._lwzCache = {};
+    this._rendered = false;
+  }
+
+  static getConfigElement() {
+    return document.createElement("aurora-aeronode-hub-card-editor");
+  }
+
+  static getStubConfig() {
+    return {
+      title: "AeroNode S3 · Jakość Powietrza",
+      entity_prefix: "aeronode_s3_",
+      lwz_prefix: "kotlownia_stiebel_eltron_lwz_x04_sol_",
+      popup_hash: "#aeronode-rekuperacja",
+      stats_path: "aeronode-statystyki",
+      diag_path: "aeronode-diagnostyka",
+      show_header: true,
+      show_lwz_bridge: true,
+    };
+  }
+
+  setConfig(config) {
+    this._config = {
+      title: "AeroNode S3 · Jakość Powietrza",
+      entity_prefix: "aeronode_s3_",
+      lwz_prefix: "kotlownia_stiebel_eltron_lwz_x04_sol_",
+      popup_hash: "#aeronode-rekuperacja",
+      stats_path: "aeronode-statystyki",
+      diag_path: "aeronode-diagnostyka",
+      show_header: true,
+      show_lwz_bridge: true,
+      entities: {},
+      ...config,
+    };
+    this._entities = {
+      ...defaultAeronodeEntities(this._config.entity_prefix),
+      ...(this._config.entities || {}),
+    };
+    this._rendered = false;
+    this._renderSkeleton();
+    if (this._hass) this._update();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    if (!this._rendered) this._renderSkeleton();
+    this._update();
+  }
+
+  getCardSize() {
+    return 7;
+  }
+
+  _renderSkeleton() {
+    this._rendered = true;
+    const showHeader = this._config.show_header !== false;
+    const showLwz = this._config.show_lwz_bridge !== false;
+
+    this.shadowRoot.innerHTML = `
+      <style>
+        :host { display: block; font-family: var(--paper-font-body1_-_font-family, system-ui, -apple-system, sans-serif); }
+        ha-card {
+          --ambient-glow: rgba(52, 211, 153, 0.16);
+          --stage-border: rgba(52, 211, 153, 0.34);
+          background:
+            radial-gradient(620px 300px at 18% 0%, var(--ambient-glow), transparent 65%),
+            radial-gradient(480px 260px at 88% 12%, rgba(56, 189, 248, 0.11), transparent 65%),
+            linear-gradient(165deg, #080d18 0%, #0d1526 100%) !important;
+          border: 1px solid var(--stage-border) !important;
+          border-radius: 26px !important;
+          box-shadow: 0 22px 55px rgba(0,0,0,0.50), inset 0 1px 0 rgba(255,255,255,0.09) !important;
+          padding: 18px 20px;
+          color: #f8fafc;
+          overflow: hidden;
+          transition: border-color 0.45s ease;
+        }
+        .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+        .head-left { min-width: 190px; }
+        .title { font-size: 17px; font-weight: 800; letter-spacing: -0.01em; margin: 0; color: #f8fafc; display: flex; align-items: center; gap: 8px; }
+        .dot-live { width: 9px; height: 9px; border-radius: 50%; background: #34d399; box-shadow: 0 0 12px #34d399; display: inline-block; flex-shrink: 0; }
+        .sub { font-size: 12px; color: #94a3b8; margin-top: 3px; }
+        .pills { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+        .pill {
+          display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border-radius: 999px;
+          font-size: 11.5px; font-weight: 700; cursor: pointer; border: 1px solid rgba(255,255,255,0.12);
+          background: rgba(15, 23, 42, 0.78); color: #e2e8f0; transition: all 0.2s ease;
+          font-variant-numeric: tabular-nums;
+        }
+        .pill:hover { background: rgba(30, 41, 59, 0.92); border-color: rgba(255,255,255,0.24); }
+        .pill-accent { border-color: rgba(56,189,248,0.42); color: #7dd3fc; background: rgba(56,189,248,0.12); }
+
+        .hero-stage {
+          display: grid;
+          grid-template-columns: ${showLwz ? "minmax(170px, 1fr) minmax(240px, 1.35fr) minmax(170px, 1fr)" : "1fr 1fr"};
+          gap: 14px;
+          align-items: center;
+          padding: 14px;
+          border-radius: 20px;
+          background: linear-gradient(155deg, rgba(255,255,255,0.035), rgba(15,23,42,0.58));
+          border: 1px solid rgba(255,255,255,0.07);
+          margin-bottom: 14px;
+        }
+        .gauge-card {
+          display: flex; flex-direction: column; align-items: center; text-align: center; cursor: pointer;
+          padding: 8px 6px; border-radius: 16px; transition: transform 0.18s ease, background 0.18s ease;
+        }
+        .gauge-card:hover { background: rgba(255,255,255,0.04); transform: translateY(-1px); }
+        .gauge-svg { width: 146px; height: 146px; overflow: visible; }
+        .g-label { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; fill: #94a3b8; }
+        .g-val { font-size: 30px; font-weight: 800; fill: #f8fafc; font-variant-numeric: tabular-nums; }
+        .g-unit { font-size: 11.5px; font-weight: 600; fill: #94a3b8; }
+        .g-sub-main { font-size: 12.5px; font-weight: 700; margin-top: -6px; }
+        .g-sub-meta { font-size: 11px; color: #94a3b8; margin-top: 2px; font-variant-numeric: tabular-nums; }
+
+        .bridge-box {
+          display: ${showLwz ? "flex" : "none"};
+          flex-direction: column; align-items: center; justify-content: center;
+          cursor: pointer; padding: 6px; border-radius: 16px; transition: background 0.18s ease;
+        }
+        .bridge-box:hover { background: rgba(255,255,255,0.035); }
+        .bridge-svg { width: 100%; max-width: 310px; height: auto; display: block; }
+        .flow-line { stroke-dasharray: 8 10; opacity: 0.22; }
+        .flow-line.active { opacity: 0.92; animation: flowDash 1.25s linear infinite; }
+        @keyframes flowDash { from { stroke-dashoffset: 36; } to { stroke-dashoffset: 0; } }
+        .fan-rotor { transform-origin: 222px 62px; animation: spinRotor var(--spin, 2s) linear infinite; }
+        .fan-rotor.stopped { animation: none; opacity: 0.45; }
+        @keyframes spinRotor { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+        .led-pulse { animation: ledBreath 2.6s ease-in-out infinite; }
+        @keyframes ledBreath { 0%, 100% { opacity: 0.65; } 50% { opacity: 1; } }
+        .bridge-meta {
+          display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 12px;
+          font-size: 11px; color: #cbd5e1; margin-top: 4px; font-variant-numeric: tabular-nums;
+        }
+        .badge-inline { padding: 2px 8px; border-radius: 999px; font-size: 10px; font-weight: 800; letter-spacing: 0.04em; border: 1px solid rgba(255,255,255,0.14); }
+        .hidden { display: none !important; }
+
+        .climate-grid {
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+          gap: 10px;
+          margin-bottom: 14px;
+        }
+        .mini-tile {
+          background: linear-gradient(155deg, rgba(255,255,255,0.045), rgba(15,23,42,0.72));
+          border: 1px solid rgba(255,255,255,0.08);
+          border-radius: 16px;
+          padding: 11px 12px;
+          cursor: pointer;
+          transition: transform 0.16s ease, border-color 0.2s ease;
+        }
+        .mini-tile:hover { transform: translateY(-1px); border-color: rgba(255,255,255,0.20); }
+        .m-lbl { font-size: 11px; color: #94a3b8; font-weight: 600; }
+        .m-val { font-size: 18px; font-weight: 800; margin-top: 3px; font-variant-numeric: tabular-nums; color: #f8fafc; }
+        .m-sub { font-size: 10.5px; color: #94a3b8; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+        .dock {
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+          gap: 9px;
+        }
+        .dock-btn {
+          display: flex; align-items: center; justify-content: center; gap: 7px;
+          padding: 10px 12px; border-radius: 14px; cursor: pointer;
+          border: 1px solid rgba(255,255,255,0.10);
+          background: rgba(15, 23, 42, 0.80);
+          color: #e2e8f0; font-size: 12px; font-weight: 700;
+          transition: all 0.2s ease;
+        }
+        .dock-btn:hover { background: rgba(30, 41, 59, 0.96); border-color: rgba(255,255,255,0.24); }
+        .dock-btn.on { background: rgba(45, 212, 191, 0.18); border-color: rgba(45, 212, 191, 0.48); color: #5eead4; }
+        .dock-btn.boost-on { background: rgba(251, 191, 36, 0.20); border-color: rgba(251, 191, 36, 0.56); color: #fde68a; }
+
+        @media (max-width: 720px) {
+          ha-card { padding: 14px; border-radius: 22px !important; }
+          .hero-stage { grid-template-columns: 1fr 1fr; padding: 10px 8px; gap: 8px; }
+          .bridge-box { grid-column: 1 / -1; order: 3; border-top: 1px solid rgba(255,255,255,0.06); padding-top: 10px; }
+          .gauge-svg { width: 128px; height: 128px; }
+          .g-val { font-size: 26px; }
+          .climate-grid { grid-template-columns: repeat(2, 1fr); }
+          .dock { grid-template-columns: repeat(2, 1fr); }
+        }
+      </style>
+
+      <ha-card id="card">
+        ${showHeader ? `
+        <div class="head">
+          <div class="head-left">
+            <h2 class="title"><span class="dot-live" id="status-dot"></span><span id="card-title"></span></h2>
+            <div class="sub" id="card-sub">Oczekiwanie na odczyty z czujnika SCD41 / BME688…</div>
+          </div>
+          <div class="pills">
+            <button class="pill" id="pill-loc" type="button">📍 <span id="loc-txt">Mobilny</span></button>
+            <button class="pill" id="pill-bsec" type="button">BSEC2: <span id="bsec-txt">—</span></button>
+            <button class="pill pill-accent" id="pill-lwz" type="button">⚙ Rekuperacja</button>
+          </div>
+        </div>` : ""}
+
+        <div class="hero-stage">
+          <div class="gauge-card" id="box-co2">
+            <svg class="gauge-svg" viewBox="0 0 136 136">
+              <g transform="rotate(-225 68 68)">
+                <circle cx="68" cy="68" r="54" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="10" stroke-linecap="round" stroke-dasharray="254.5 339.3" />
+                <circle id="arc-co2" cx="68" cy="68" r="54" fill="none" stroke="#34d399" stroke-width="10" stroke-linecap="round" stroke-dasharray="0 339.3" style="transition: stroke-dasharray 0.5s ease, stroke 0.4s ease;" />
+              </g>
+              <text x="68" y="45" text-anchor="middle" class="g-label">CO₂ · SCD41</text>
+              <text x="68" y="76" text-anchor="middle" class="g-val" id="val-co2">—</text>
+              <text x="68" y="96" text-anchor="middle" class="g-unit">ppm (NDIR)</text>
+              <text x="68" y="122" text-anchor="middle" class="g-unit" font-size="9.5" opacity="0.65">400 – 2000</text>
+            </svg>
+            <div class="g-sub-main" id="sub-co2-label" style="color:#94a3b8">—</div>
+            <div class="g-sub-meta" id="sub-co2-rate">Tempo: —</div>
+          </div>
+
+          <div class="bridge-box" id="box-lwz">
+            <svg class="bridge-svg" viewBox="0 0 280 124">
+              <defs>
+                <linearGradient id="puckGrad" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0%" stop-color="#1e293b"/>
+                  <stop offset="100%" stop-color="#0b1120"/>
+                </linearGradient>
+                <linearGradient id="lwzGrad" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0%" stop-color="#162033"/>
+                  <stop offset="100%" stop-color="#0a101d"/>
+                </linearGradient>
+              </defs>
+
+              <!-- Airflow bridge ribbons -->
+              <path id="flow-top" class="flow-line" d="M 88 50 C 122 30, 152 30, 186 50" fill="none" stroke="#34d399" stroke-width="3.2" stroke-linecap="round"/>
+              <path id="flow-bot" class="flow-line" d="M 186 74 C 152 94, 122 94, 88 74" fill="none" stroke="#38bdf8" stroke-width="2.6" stroke-linecap="round"/>
+
+              <!-- AeroNode S3 matte puck (no display) -->
+              <g>
+                <rect x="24" y="34" width="64" height="56" rx="18" fill="url(#puckGrad)" stroke="rgba(255,255,255,0.16)" stroke-width="1.3"/>
+                <rect id="puck-led" class="led-pulse" x="38" y="42" width="36" height="4" rx="2" fill="#34d399"/>
+                <!-- Subtle air intake louver slots -->
+                <rect x="37" y="54" width="38" height="2.4" rx="1.2" fill="rgba(148,163,184,0.34)"/>
+                <rect x="37" y="61" width="38" height="2.4" rx="1.2" fill="rgba(148,163,184,0.34)"/>
+                <rect x="37" y="68" width="38" height="2.4" rx="1.2" fill="rgba(148,163,184,0.34)"/>
+                <text x="56" y="106" text-anchor="middle" font-size="9.5" font-weight="700" fill="#cbd5e1">AeroNode S3</text>
+                <text x="56" y="118" text-anchor="middle" font-size="8.2" fill="#64748b">SCD41 + BME688</text>
+              </g>
+
+              <!-- Stiebel LWZ 8 CS Premium recuperation rotor module -->
+              <g>
+                <rect x="186" y="26" width="72" height="72" rx="16" fill="url(#lwzGrad)" stroke="rgba(56,189,248,0.28)" stroke-width="1.3"/>
+                <circle cx="222" cy="62" r="21" fill="rgba(15,23,42,0.85)" stroke="rgba(56,189,248,0.30)" stroke-width="1.2"/>
+                <g id="lwz-rotor" class="fan-rotor stopped">
+                  <path d="M222 62 C214 52, 217 44, 224 44 C228 48, 226 55, 222 62 Z" fill="#38bdf8"/>
+                  <path d="M222 62 C232 54, 240 57, 240 64 C236 68, 229 66, 222 62 Z" fill="#2dd4bf"/>
+                  <path d="M222 62 C230 72, 227 80, 220 80 C216 76, 218 69, 222 62 Z" fill="#38bdf8"/>
+                  <path d="M222 62 C212 70, 204 67, 204 60 C208 56, 215 58, 222 62 Z" fill="#2dd4bf"/>
+                </g>
+                <circle cx="222" cy="62" r="4" fill="#e2e8f0"/>
+                <text x="222" y="111" text-anchor="middle" font-size="9.5" font-weight="700" fill="#cbd5e1">LWZ 8 CS</text>
+                <text x="222" y="122" text-anchor="middle" font-size="8" fill="#64748b" id="svg-lwz-stage">Bieg D/N: —</text>
+              </g>
+            </svg>
+            <div class="bridge-meta">
+              <span id="lwz-flow-txt">Przepływ: —</span>
+              <span id="lwz-filter-badge" class="badge-inline" style="color:#34d399;border-color:rgba(52,211,153,0.35)">Filtry OK</span>
+              <span id="lwz-boost-badge" class="badge-inline hidden" style="color:#fde68a;border-color:rgba(251,191,36,0.55);background:rgba(251,191,36,0.14)">BOOST</span>
+            </div>
+          </div>
+
+          <div class="gauge-card" id="box-iaq">
+            <svg class="gauge-svg" viewBox="0 0 136 136">
+              <g transform="rotate(-225 68 68)">
+                <circle cx="68" cy="68" r="54" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="10" stroke-linecap="round" stroke-dasharray="254.5 339.3" />
+                <circle id="arc-iaq" cx="68" cy="68" r="54" fill="none" stroke="#2dd4bf" stroke-width="10" stroke-linecap="round" stroke-dasharray="0 339.3" style="transition: stroke-dasharray 0.5s ease, stroke 0.4s ease;" />
+              </g>
+              <text x="68" y="45" text-anchor="middle" class="g-label">IAQ · BSEC2</text>
+              <text x="68" y="76" text-anchor="middle" class="g-val" id="val-iaq">—</text>
+              <text x="68" y="96" text-anchor="middle" class="g-unit">/ 500</text>
+              <text x="68" y="122" text-anchor="middle" class="g-unit" font-size="9.5" opacity="0.65">skala 0 – 300</text>
+            </svg>
+            <div class="g-sub-main" id="sub-iaq-label" style="color:#94a3b8">—</div>
+            <div class="g-sub-meta" id="sub-iaq-meta">bVOC: —</div>
+          </div>
+        </div>
+
+        <div class="climate-grid">
+          <div class="mini-tile" id="tile-temp">
+            <div class="m-lbl">Temperatura (SCD41)</div>
+            <div class="m-val" id="m-temp" style="color:#fb923c">—</div>
+            <div class="m-sub" id="m-temp-sub">Wywiew LWZ: —</div>
+          </div>
+          <div class="mini-tile" id="tile-hum">
+            <div class="m-lbl">Wilgotność (SCD41)</div>
+            <div class="m-val" id="m-hum" style="color:#38bdf8">—</div>
+            <div class="m-sub" id="m-hum-sub">Wywiew LWZ: —</div>
+          </div>
+          <div class="mini-tile" id="tile-press">
+            <div class="m-lbl">Ciśnienie (BME688)</div>
+            <div class="m-val" id="m-press" style="color:#a5b4fc">—</div>
+            <div class="m-sub">Barometr hPa</div>
+          </div>
+          <div class="mini-tile" id="tile-bvoc">
+            <div class="m-lbl">Ekwiwalent bVOC</div>
+            <div class="m-val" id="m-bvoc" style="color:#2dd4bf">—</div>
+            <div class="m-sub" id="m-bvoc-sub">BSEC2 (VOC)</div>
+          </div>
+          <div class="mini-tile" id="tile-dew">
+            <div class="m-lbl">Punkt rosy</div>
+            <div class="m-val" id="m-dew" style="color:#7dd3fc">—</div>
+            <div class="m-sub" id="m-dew-sub">Wzór Magnusa</div>
+          </div>
+          <div class="mini-tile" id="tile-comfort">
+            <div class="m-lbl">Komfort cieplny</div>
+            <div class="m-val" id="m-comfort" style="font-size:15px;">—</div>
+            <div class="m-sub" id="m-comfort-sub">SCD41 T + RH</div>
+          </div>
+        </div>
+
+        <div class="dock">
+          <button class="dock-btn" id="btn-auto" type="button">🤖 Auto LWZ</button>
+          <button class="dock-btn" id="btn-boost" type="button">💨 Boost 30 min</button>
+          <button class="dock-btn" id="btn-stats" type="button">📊 Statystyki</button>
+          <button class="dock-btn" id="btn-diag" type="button">🩺 Diagnostyka</button>
+        </div>
+      </ha-card>
+    `;
+
+    const bind = (id, fn) => {
+      const el = this.shadowRoot.getElementById(id);
+      if (el) el.addEventListener("click", fn);
+    };
+    const e = this._entities;
+    bind("box-co2", () => openMoreInfo(this, e.co2));
+    bind("box-iaq", () => openMoreInfo(this, e.iaq));
+    bind("box-lwz", () => navigateTo(this._config.popup_hash));
+    bind("pill-loc", () => {
+      if (this._hass?.states?.[e.location]) openMoreInfo(this, e.location);
+      else navigateTo(this._config.popup_hash);
+    });
+    bind("pill-bsec", () => openMoreInfo(this, e.bsec_accuracy));
+    bind("pill-lwz", () => navigateTo(this._config.popup_hash));
+    bind("tile-temp", () => openMoreInfo(this, e.temperature));
+    bind("tile-hum", () => openMoreInfo(this, e.humidity));
+    bind("tile-press", () => openMoreInfo(this, e.pressure));
+    bind("tile-bvoc", () => openMoreInfo(this, e.bvoc));
+    bind("tile-dew", () => openMoreInfo(this, this._hass?.states?.[e.dew_point] ? e.dew_point : e.humidity));
+    bind("tile-comfort", () => openMoreInfo(this, this._hass?.states?.[e.comfort] ? e.comfort : e.temperature));
+    bind("btn-stats", () => navigateRelativeView(this._config.stats_path));
+    bind("btn-diag", () => navigateRelativeView(this._config.diag_path));
+    bind("btn-auto", () => {
+      if (this._hass?.states?.[e.auto_vent]) {
+        this._hass.callService("input_boolean", "toggle", { entity_id: e.auto_vent });
+      } else {
+        navigateTo(this._config.popup_hash);
+      }
+    });
+    bind("btn-boost", () => {
+      const active = boolState(this._hass, e.boost_active) || this._hass?.states?.[e.boost_timer]?.state === "active";
+      if (active && this._hass?.states?.[e.boost_stop_script]) {
+        this._hass.callService("script", "turn_on", { entity_id: e.boost_stop_script });
+      } else if (!active && this._hass?.states?.[e.boost_script]) {
+        this._hass.callService("script", "turn_on", { entity_id: e.boost_script });
+      } else {
+        navigateTo(this._config.popup_hash);
+      }
+    });
+  }
+
+  _update() {
+    if (!this._hass) return;
+    const h = this._hass;
+    const e = this._entities;
+    const $ = (id) => this.shadowRoot.getElementById(id);
+
+    const co2 = numState(h, e.co2);
+    const co2Text = strState(h, e.co2_quality, "");
+    const co2Rate = numState(h, e.co2_rate);
+    const iaq = numState(h, e.iaq);
+    const vocText = strState(h, e.voc_quality, "");
+    const bvoc = numState(h, e.bvoc);
+    const temp = numState(h, e.temperature);
+    const hum = numState(h, e.humidity);
+    const press = numState(h, e.pressure);
+    const bsecRaw = strState(h, e.bsec_accuracy, "—");
+
+    const co2Zone = evaluateCo2Zone(co2);
+    const iaqZone = evaluateIaqZone(iaq);
+    const bsec = evaluateBsecAccuracy(bsecRaw);
+    const worst = iaqZone.severity > co2Zone.severity ? iaqZone : co2Zone;
+
+    // Overall ambient styling
+    const card = $("card");
+    if (card) {
+      card.style.setProperty("--ambient-glow", worst.glow);
+      card.style.setProperty("--stage-border", worst.border);
+    }
+    if ($("card-title")) $("card-title").textContent = this._config.title;
+    if ($("status-dot")) {
+      $("status-dot").style.background = worst.color;
+      $("status-dot").style.boxShadow = `0 0 12px ${worst.color}`;
+    }
+    if ($("card-sub")) $("card-sub").textContent = `${worst.label} · ${worst.hint}`;
+
+    if ($("loc-txt")) {
+      const loc = strState(h, e.location, "Czujnik mobilny");
+      $("loc-txt").textContent = loc;
+    }
+    if ($("bsec-txt")) {
+      $("bsec-txt").textContent = bsec.label;
+      $("bsec-txt").style.color = bsec.color;
+    }
+
+    // CO2 radial gauge (400 - 2000 ppm)
+    const co2Ratio = co2 === null ? 0 : Math.max(0, Math.min(1, (co2 - 400) / 1600));
+    $("arc-co2").setAttribute("stroke-dasharray", `${(co2Ratio * 254.5).toFixed(1)} 339.3`);
+    $("arc-co2").setAttribute("stroke", co2Zone.color);
+    $("val-co2").textContent = co2 === null ? "—" : String(Math.round(co2));
+    $("sub-co2-label").textContent = co2Text && co2Text !== "—" ? `${co2Text} · ${co2Zone.label}` : co2Zone.label;
+    $("sub-co2-label").style.color = co2Zone.color;
+    $("sub-co2-rate").textContent =
+      co2Rate === null ? "Tempo: zainstaluj pakiet HA" : `Tempo: ${co2Rate >= 0 ? "+" : ""}${Math.round(co2Rate)} ppm/h`;
+
+    // IAQ radial gauge (0 - 300 display range)
+    const iaqRatio = iaq === null ? 0 : Math.max(0, Math.min(1, iaq / 300));
+    $("arc-iaq").setAttribute("stroke-dasharray", `${(iaqRatio * 254.5).toFixed(1)} 339.3`);
+    $("arc-iaq").setAttribute("stroke", iaqZone.color);
+    $("val-iaq").textContent = iaq === null ? "—" : String(Math.round(iaq));
+    $("sub-iaq-label").textContent = vocText && vocText !== "—" ? `${vocText} · ${iaqZone.label}` : iaqZone.label;
+    $("sub-iaq-label").style.color = iaqZone.color;
+    $("sub-iaq-meta").textContent = `bVOC: ${fmt(bvoc, 2, " ppm")}${bsec.ready ? "" : ` · ${bsec.label}`}`;
+
+    // Puck LED
+    const puckLed = $("puck-led");
+    if (puckLed) puckLed.setAttribute("fill", worst.color);
+
+    // LWZ 8 CS Premium Bridge
+    const lwzTel = resolveLwzTelemetry(h, this._config.lwz_prefix, {}, this._lwzCache);
+    const li = lwzTel.ids;
+    const lwzSupFlow = numState(h, li.vent_flow_rate);
+    const lwzExtFlow = numState(h, li.extract_flow_rate);
+    const lwzExtT = numState(h, li.extract_air_temperature);
+    const lwzExtRH = numState(h, li.extract_air_humidity);
+    const fanDay = numState(h, li.fan_level_day);
+    const fanNight = numState(h, li.fan_level_night);
+    const fanLvl = fanDay ?? fanNight;
+    const ventActive =
+      boolState(h, li.ventilation) ||
+      (lwzSupFlow !== null && lwzSupFlow > 0) ||
+      (lwzExtFlow !== null && lwzExtFlow > 0) ||
+      (fanLvl !== null && fanLvl > 0);
+    const filterWarn = boolState(h, li.filter_vent) || boolState(h, li.filter_extract);
+    const boostOn = boolState(h, e.boost_active) || h.states[e.boost_timer]?.state === "active";
+
+    const flowTop = $("flow-top");
+    const flowBot = $("flow-bot");
+    if (flowTop) {
+      flowTop.classList.toggle("active", ventActive);
+      flowTop.setAttribute("stroke", boostOn ? "#fbbf24" : worst.color);
+    }
+    if (flowBot) {
+      flowBot.classList.toggle("active", ventActive);
+      flowBot.setAttribute("stroke", boostOn ? "#38bdf8" : "#38bdf8");
+    }
+    const rotor = $("lwz-rotor");
+    if (rotor) {
+      rotor.classList.toggle("stopped", !ventActive);
+      const spin = boostOn || fanLvl >= 3 ? "0.75s" : fanLvl === 2 ? "1.35s" : fanLvl === 1 ? "2.4s" : "2.0s";
+      rotor.style.setProperty("--spin", spin);
+    }
+    if ($("svg-lwz-stage")) {
+      $("svg-lwz-stage").textContent = `Bieg D/N: ${fanDay !== null ? Math.round(fanDay) : "—"}/${fanNight !== null ? Math.round(fanNight) : "—"}`;
+    }
+    if ($("lwz-flow-txt")) {
+      const flowTxt =
+        lwzSupFlow !== null || lwzExtFlow !== null
+          ? `Naw/Wyw: ${fmt(lwzSupFlow, 0)}/${fmt(lwzExtFlow, 0)} m³/h`
+          : "Stiebel LWZ 8 CS";
+      $("lwz-flow-txt").textContent = flowTxt;
+    }
+    if ($("lwz-filter-badge")) {
+      $("lwz-filter-badge").textContent = filterWarn ? "⚠ Filtry!" : "Filtry OK";
+      $("lwz-filter-badge").style.color = filterWarn ? "#fbbf24" : "#34d399";
+      $("lwz-filter-badge").style.borderColor = filterWarn ? "rgba(251,191,36,0.5)" : "rgba(52,211,153,0.35)";
+    }
+    if ($("lwz-boost-badge")) {
+      $("lwz-boost-badge").classList.toggle("hidden", !boostOn);
+    }
+
+    // 6 Micro-climate tiles
+    $("m-temp").textContent = fmt(temp, 1, " °C");
+    $("m-temp-sub").textContent =
+      lwzExtT !== null && temp !== null
+        ? `LWZ: ${lwzExtT.toFixed(1)} °C (Δ ${(temp - lwzExtT) >= 0 ? "+" : ""}${(temp - lwzExtT).toFixed(1)})`
+        : lwzExtT !== null
+          ? `Wywiew LWZ: ${lwzExtT.toFixed(1)} °C`
+          : "SCD41 główny";
+
+    $("m-hum").textContent = fmt(hum, 1, " %");
+    $("m-hum-sub").textContent =
+      lwzExtRH !== null && hum !== null
+        ? `LWZ: ${lwzExtRH.toFixed(0)}% (Δ ${(hum - lwzExtRH) >= 0 ? "+" : ""}${(hum - lwzExtRH).toFixed(0)} pp)`
+        : lwzExtRH !== null
+          ? `Wywiew LWZ: ${lwzExtRH.toFixed(0)} %`
+          : "SCD41 główny";
+
+    $("m-press").textContent = fmt(press, 1, " hPa");
+    $("m-bvoc").textContent = fmt(bvoc, 2, " ppm");
+    $("m-bvoc-sub").textContent = vocText && vocText !== "—" ? `VOC: ${vocText}` : "Bosch BSEC2";
+
+    const dewEnt = numState(h, e.dew_point);
+    const dew = dewEnt !== null ? dewEnt : calcDewPointC(temp, hum);
+    $("m-dew").textContent = fmt(dew, 1, " °C");
+    $("m-dew-sub").textContent = dew !== null && temp !== null ? `Zapas: ${(temp - dew).toFixed(1)} °C` : "Wzór Magnusa";
+
+    const comfortInfo = evaluateThermalComfort(temp, hum, dew);
+    const comfortEnt = strState(h, e.comfort, "");
+    $("m-comfort").textContent = comfortEnt && comfortEnt !== "—" ? comfortEnt : comfortInfo.label;
+    $("m-comfort").style.color = comfortInfo.color;
+    $("m-comfort-sub").textContent = comfortInfo.hint;
+
+    // Dock states
+    const autoOn = boolState(h, e.auto_vent);
+    const btnAuto = $("btn-auto");
+    if (btnAuto) {
+      btnAuto.classList.toggle("on", autoOn);
+      btnAuto.textContent = autoOn ? "🤖 Auto LWZ: WŁ" : "🤖 Auto LWZ: WYŁ";
+    }
+    const btnBoost = $("btn-boost");
+    if (btnBoost) {
+      btnBoost.classList.toggle("boost-on", boostOn);
+      btnBoost.textContent = boostOn ? "⏹ Zatrzymaj Boost" : "💨 Boost LWZ 30 min";
+    }
+  }
+}
+
+/* Visual Editor for aurora-aeronode-hub-card */
+class AuroraAeronodeHubCardEditor extends HTMLElement {
+  setConfig(config) {
+    this._config = { ...config };
+    this._render();
+  }
+
+  _render() {
+    this.innerHTML = `
+      <div style="display:grid;gap:10px;padding:8px 0;">
+        <label style="display:grid;gap:4px;font-size:12px;">
+          <span>Tytuł karty</span>
+          <input id="title" type="text" value="${this._config.title || "AeroNode S3 · Jakość Powietrza"}" style="padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);" />
+        </label>
+        <label style="display:grid;gap:4px;font-size:12px;">
+          <span>Prefix encji AeroNode S3</span>
+          <input id="entity_prefix" type="text" value="${this._config.entity_prefix || "aeronode_s3_"}" style="padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);font-family:monospace;" />
+        </label>
+        <label style="display:grid;gap:4px;font-size:12px;">
+          <span>Prefix encji Stiebel LWZ</span>
+          <input id="lwz_prefix" type="text" value="${this._config.lwz_prefix || "kotlownia_stiebel_eltron_lwz_x04_sol_"}" style="padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);font-family:monospace;" />
+        </label>
+        <label style="display:grid;gap:4px;font-size:12px;">
+          <span>Hash pop-upu rekuperacji</span>
+          <input id="popup_hash" type="text" value="${this._config.popup_hash || "#aeronode-rekuperacja"}" style="padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);font-family:monospace;" />
+        </label>
+        <label style="display:grid;gap:4px;font-size:12px;">
+          <span>Ścieżka zakładki Statystyki</span>
+          <input id="stats_path" type="text" value="${this._config.stats_path || "aeronode-statystyki"}" style="padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);font-family:monospace;" />
+        </label>
+        <label style="display:grid;gap:4px;font-size:12px;">
+          <span>Ścieżka zakładki Diagnostyka</span>
+          <input id="diag_path" type="text" value="${this._config.diag_path || "aeronode-diagnostyka"}" style="padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);font-family:monospace;" />
+        </label>
+      </div>
+    `;
+    ["title", "entity_prefix", "lwz_prefix", "popup_hash", "stats_path", "diag_path"].forEach((key) => {
+      this.querySelector(`#${key}`).addEventListener("change", (ev) => {
+        this._config = { ...this._config, [key]: ev.target.value };
+        this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: this._config }, bubbles: true, composed: true }));
+      });
+    });
+  }
+}
+
+/* ============================================================================
+ * CARD: custom:aurora-aeronode-analytics-card
+ * Multi-period CO2 / IAQ / Micro-climate Analytics via HA Recorder
+ * ============================================================================ */
+class AuroraAeronodeAnalyticsCard extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._config = {};
+    this._hass = null;
+    this._period = "week";
+    this._lastFetch = 0;
+    this._rendered = false;
+    this._entities = defaultAeronodeEntities();
+    this._lwzCache = {};
+  }
+
+  static getConfigElement() {
+    return document.createElement("aurora-aeronode-analytics-card-editor");
+  }
+
+  static getStubConfig() {
+    return {
+      title: "Statystyki Jakości Powietrza (AeroNode S3)",
+      entity_prefix: "aeronode_s3_",
+      lwz_prefix: "kotlownia_stiebel_eltron_lwz_x04_sol_",
+      default_period: "week",
+    };
+  }
+
+  setConfig(config) {
+    this._config = {
+      title: "Statystyki Jakości Powietrza (AeroNode S3)",
+      entity_prefix: "aeronode_s3_",
+      lwz_prefix: "kotlownia_stiebel_eltron_lwz_x04_sol_",
+      default_period: "week",
+      entities: {},
+      ...config,
+    };
+    this._period = this._config.default_period || "week";
+    this._entities = {
+      ...defaultAeronodeEntities(this._config.entity_prefix),
+      ...(this._config.entities || {}),
+    };
+    this._rendered = false;
+    this._renderSkeleton();
+    if (this._hass) this._refreshPeriod();
+  }
+
+  set hass(hass) {
+    const first = !this._hass;
+    this._hass = hass;
+    if (!this._rendered) this._renderSkeleton();
+    this._updateLiveInsights();
+    if (first || Date.now() - this._lastFetch > 300000) {
+      this._refreshPeriod();
+    }
+  }
+
+  getCardSize() {
+    return 8;
+  }
+
+  _renderSkeleton() {
+    this._rendered = true;
+    this.shadowRoot.innerHTML = `
+      <style>
+        :host { display: block; font-family: var(--paper-font-body1_-_font-family, system-ui, -apple-system, sans-serif); }
+        ha-card {
+          background:
+            radial-gradient(560px 260px at 14% 0%, rgba(52,211,153,0.12), transparent 65%),
+            radial-gradient(480px 260px at 88% 0%, rgba(56,189,248,0.10), transparent 65%),
+            linear-gradient(165deg, #080d18 0%, #0d1526 100%) !important;
+          border: 1px solid rgba(255,255,255,0.09) !important;
+          border-radius: 26px !important;
+          box-shadow: 0 20px 55px rgba(0,0,0,0.48), inset 0 1px 0 rgba(255,255,255,0.09) !important;
+          padding: 18px;
+          color: #f8fafc;
+        }
+        .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+        .title { font-size: 16px; font-weight: 800; margin: 0; color: #fff; }
+        .sub { font-size: 12px; color: #94a3b8; margin-top: 2px; }
+        .tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; border-radius: 14px; background: rgba(15,23,42,0.9); border: 1px solid rgba(255,255,255,0.1); }
+        .tab {
+          cursor: pointer; border: 1px solid transparent; background: transparent; color: #cbd5e1;
+          font-size: 12px; font-weight: 600; padding: 6px 12px; border-radius: 10px; transition: all 0.2s;
+        }
+        .tab.active { background: rgba(52,211,153,0.20); border-color: rgba(52,211,153,0.45); color: #6ee7b7; }
+        .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 10px; margin-bottom: 16px; }
+        .tile {
+          background: linear-gradient(155deg, rgba(255,255,255,0.05), rgba(15,23,42,0.72));
+          border: 1px solid rgba(255,255,255,0.08); border-radius: 16px; padding: 12px;
+        }
+        .k-lbl { font-size: 11.5px; color: #94a3b8; font-weight: 600; }
+        .k-val { font-size: 18px; font-weight: 800; margin-top: 4px; font-variant-numeric: tabular-nums; }
+        .k-sub { font-size: 11px; color: #94a3b8; margin-top: 3px; font-variant-numeric: tabular-nums; }
+        .zone-bar { display: flex; height: 7px; border-radius: 999px; overflow: hidden; background: rgba(255,255,255,0.08); margin-top: 7px; }
+        .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; margin-bottom: 14px; }
+        .chart-box {
+          background: linear-gradient(155deg, rgba(255,255,255,0.04), rgba(15,23,42,0.68));
+          border: 1px solid rgba(255,255,255,0.08); border-radius: 18px; padding: 14px;
+        }
+        .c-title { font-size: 13px; font-weight: 700; color: #fff; margin: 0 0 2px; }
+        .c-sub { font-size: 11px; color: #94a3b8; margin-bottom: 8px; }
+        .svg-scroll { width: 100%; overflow-x: auto; }
+        svg { width: 100%; min-width: 340px; height: auto; display: block; }
+        .insights { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+        .ins-chip {
+          background: rgba(15,23,42,0.82); border: 1px solid rgba(255,255,255,0.09);
+          border-radius: 14px; padding: 10px 12px; font-size: 12px;
+        }
+        .ins-chip strong { display: block; margin-top: 3px; font-size: 13px; }
+      </style>
+
+      <ha-card>
+        <div class="head">
+          <div>
+            <h2 class="title" id="an-title"></h2>
+            <div class="sub">Długoterminowe statystyki CO₂, IAQ, stref komfortu, temperatury i ciśnienia (Recorder HA)</div>
+          </div>
+          <div class="tabs">
+            <button class="tab" data-p="day">Dzień (24h)</button>
+            <button class="tab" data-p="week">Tydzień (7d)</button>
+            <button class="tab" data-p="month">Miesiąc (30d)</button>
+            <button class="tab" data-p="year">Rok (12m)</button>
+          </div>
+        </div>
+
+        <div class="kpis">
+          <div class="tile">
+            <div class="k-lbl">CO₂ Min / Śr / Max</div>
+            <div class="k-val" id="an-co2" style="color:#34d399">—</div>
+            <div class="k-sub" id="an-co2-sub">Średnia: —</div>
+          </div>
+          <div class="tile">
+            <div class="k-lbl">IAQ Min / Śr / Max</div>
+            <div class="k-val" id="an-iaq" style="color:#2dd4bf">—</div>
+            <div class="k-sub" id="an-iaq-sub">Maks. bVOC: —</div>
+          </div>
+          <div class="tile">
+            <div class="k-lbl">Strefy CO₂ (%)</div>
+            <div class="k-val" id="an-zones" style="color:#6ee7b7;font-size:15px;">—</div>
+            <div class="zone-bar">
+              <div id="zb-ok" style="width:0%;background:#34d399;"></div>
+              <div id="zb-mid" style="width:0%;background:#fbbf24;"></div>
+              <div id="zb-hi" style="width:0%;background:#f87171;"></div>
+            </div>
+            <div class="k-sub" id="an-zones-sub">&lt;1000 / 1000–1399 / ≥1400 ppm</div>
+          </div>
+          <div class="tile">
+            <div class="k-lbl">Temp. &amp; Wilgotność</div>
+            <div class="k-val" id="an-temp" style="color:#fb923c">—</div>
+            <div class="k-sub" id="an-temp-sub">Śr. RH: —</div>
+          </div>
+          <div class="tile">
+            <div class="k-lbl">Ciśnienie Min / Max</div>
+            <div class="k-val" id="an-press" style="color:#a5b4fc">—</div>
+            <div class="k-sub" id="an-press-sub">Amplituda: —</div>
+          </div>
+        </div>
+
+        <div class="charts">
+          <div class="chart-box">
+            <h3 class="c-title" id="an-c1-title">Pasma CO₂ (Min / Śr / Max)</h3>
+            <div class="c-sub">Pasma SCD41 (ppm) • Linie progowe: 1000 ppm (bursztyn) i 1400 ppm (czerwień)</div>
+            <div class="svg-scroll"><svg id="svg-an-co2" viewBox="0 0 520 200"></svg></div>
+          </div>
+          <div class="chart-box">
+            <h3 class="c-title" id="an-c2-title">Indeks IAQ (BSEC2) i Wilgotność (%)</h3>
+            <div class="c-sub">Pasma IAQ (0–50 / 51–100 / 101–150 / &gt;150) • Przerywana linia: RH (%)</div>
+            <div class="svg-scroll"><svg id="svg-an-iaq" viewBox="0 0 520 200"></svg></div>
+          </div>
+        </div>
+
+        <div class="insights">
+          <div class="ins-chip"><span style="color:#94a3b8">Ocena wentylacji</span><strong id="ins-vent">—</strong></div>
+          <div class="ins-chip"><span style="color:#94a3b8">AeroNode S3 vs Wywiew LWZ</span><strong id="ins-lwz-cmp">—</strong></div>
+          <div class="ins-chip"><span style="color:#94a3b8">Komfort i Punkt Rosy</span><strong id="ins-aero-dew">—</strong></div>
+          <div class="ins-chip"><span style="color:#94a3b8">Kondycja czujników (SCD41 / BSEC2)</span><strong id="ins-health">—</strong></div>
+        </div>
+      </ha-card>
+    `;
+
+    this.shadowRoot.getElementById("an-title").textContent = this._config.title;
+    this.shadowRoot.querySelectorAll(".tab").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this._period = btn.dataset.p;
+        this._updateTabs();
+        this._refreshPeriod();
+      });
+    });
+    this._updateTabs();
+  }
+
+  _updateTabs() {
+    this.shadowRoot.querySelectorAll(".tab").forEach((b) => {
+      b.classList.toggle("active", b.dataset.p === this._period);
+    });
+  }
+
+  _updateLiveInsights() {
+    if (!this._hass) return;
+    const h = this._hass;
+    const e = this._entities;
+    const $ = (id) => this.shadowRoot.getElementById(id);
+
+    const temp = numState(h, e.temperature);
+    const hum = numState(h, e.humidity);
+    const dewEnt = numState(h, e.dew_point);
+    const dew = dewEnt !== null ? dewEnt : calcDewPointC(temp, hum);
+    const comfort = evaluateThermalComfort(temp, hum, dew);
+
+    $("ins-aero-dew").textContent =
+      dew !== null ? `${comfort.label} · Punkt rosy ${dew.toFixed(1)} °C` : comfort.label;
+    $("ins-aero-dew").style.color = comfort.color;
+
+    const lwzTel = resolveLwzTelemetry(h, this._config.lwz_prefix, {}, this._lwzCache);
+    const lwzT = numState(h, lwzTel.ids.extract_air_temperature);
+    const lwzRH = numState(h, lwzTel.ids.extract_air_humidity);
+    if (temp !== null && lwzT !== null) {
+      const dt = temp - lwzT;
+      const drh = hum !== null && lwzRH !== null ? hum - lwzRH : null;
+      $("ins-lwz-cmp").textContent = `ΔT ${dt >= 0 ? "+" : ""}${dt.toFixed(1)} °C${drh !== null ? ` · ΔRH ${drh >= 0 ? "+" : ""}${drh.toFixed(0)} pp` : ""}`;
+      $("ins-lwz-cmp").style.color = Math.abs(dt) >= 2 ? "#fbbf24" : "#7dd3fc";
+    } else {
+      $("ins-lwz-cmp").textContent = "Brak odczytu wywiewu LWZ";
+      $("ins-lwz-cmp").style.color = "#94a3b8";
+    }
+
+    const bsec = evaluateBsecAccuracy(strState(h, e.bsec_accuracy, "—"));
+    const tempBme = numState(h, e.temp_bme);
+    const rssi = numState(h, e.wifi_signal);
+    const heaterDelta = temp !== null && tempBme !== null ? ` · Δgrzałka ${(tempBme - temp) >= 0 ? "+" : ""}${(tempBme - temp).toFixed(1)}°` : "";
+    const wifiTxt = rssi !== null ? ` · Wi-Fi ${Math.round(rssi)} dBm` : "";
+    $("ins-health").textContent = `BSEC2: ${bsec.label}${heaterDelta}${wifiTxt}`;
+    $("ins-health").style.color = bsec.color;
+  }
+
+  async _refreshPeriod() {
+    if (!this._hass || !this._hass.callWS) return;
+    this._lastFetch = Date.now();
+    const e = this._entities;
+    const now = new Date();
+    const cfg = {
+      day:   { ms: 24 * 3600e3,       wsPeriod: "hour",  title: "Pasma CO₂ — Ostatnie 24h" },
+      week:  { ms: 7 * 24 * 3600e3,   wsPeriod: "day",   title: "Pasma CO₂ — Ostatnie 7 dni" },
+      month: { ms: 30 * 24 * 3600e3,  wsPeriod: "day",   title: "Pasma CO₂ — Ostatnie 30 dni" },
+      year:  { ms: 365 * 24 * 3600e3, wsPeriod: "month", title: "Pasma CO₂ — Ostatnie 12 miesięcy" },
+    }[this._period] || { ms: 7 * 24 * 3600e3, wsPeriod: "day", title: "Pasma CO₂ — Ostatnie 7 dni" };
+
+    this.shadowRoot.getElementById("an-c1-title").textContent = cfg.title;
+    const statIds = [e.co2, e.iaq, e.bvoc, e.temperature, e.humidity, e.pressure].filter(
+      (id) => id && this._hass.states[id]
+    );
+    let data = {};
+    if (statIds.length) {
+      try {
+        data = await this._hass.callWS({
+          type: "recorder/statistics_during_period",
+          start_time: new Date(now.getTime() - cfg.ms).toISOString(),
+          end_time: now.toISOString(),
+          statistic_ids: statIds,
+          period: cfg.wsPeriod,
+          types: ["mean", "min", "max"],
+        });
+      } catch (err) {
+        console.warn("aurora-aeronode-analytics-card: fetch error", err);
+      }
+    }
+
+    const $ = (id) => this.shadowRoot.getElementById(id);
+    const co2Arr = data[e.co2] || [];
+    const iaqArr = data[e.iaq] || [];
+    const bvocArr = data[e.bvoc] || [];
+    const tArr = data[e.temperature] || [];
+    const hArr = data[e.humidity] || [];
+    const pArr = data[e.pressure] || [];
+
+    const vals = (arr, k) => arr.map((x) => x[k]).filter((v) => typeof v === "number" && Number.isFinite(v));
+    const avg = (arr) => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : null);
+
+    // CO2 KPI
+    const co2Mins = vals(co2Arr, "min");
+    const co2Means = vals(co2Arr, "mean");
+    const co2Maxs = vals(co2Arr, "max");
+    const cMin = co2Mins.length ? Math.min(...co2Mins) : null;
+    const cMean = avg(co2Means);
+    const cMax = co2Maxs.length ? Math.max(...co2Maxs) : null;
+    $("an-co2").textContent = cMin !== null && cMax !== null ? `${Math.round(cMin)} / ${Math.round(cMax)}` : "—";
+    $("an-co2").style.color = evaluateCo2Zone(cMax).color;
+    $("an-co2-sub").textContent = `Średnia: ${cMean !== null ? `${Math.round(cMean)} ppm` : "—"}`;
+
+    // IAQ KPI
+    const iaqMins = vals(iaqArr, "min");
+    const iaqMeans = vals(iaqArr, "mean");
+    const iaqMaxs = vals(iaqArr, "max");
+    const iMin = iaqMins.length ? Math.min(...iaqMins) : null;
+    const iMean = avg(iaqMeans);
+    const iMax = iaqMaxs.length ? Math.max(...iaqMaxs) : null;
+    const bvocMaxs = vals(bvocArr, "max");
+    $("an-iaq").textContent = iMin !== null && iMax !== null ? `${Math.round(iMin)} / ${Math.round(iMax)}` : "—";
+    $("an-iaq").style.color = evaluateIaqZone(iMean ?? iMax).color;
+    $("an-iaq-sub").textContent = `Śr.: ${iMean !== null ? Math.round(iMean) : "—"} · Maks. bVOC: ${bvocMaxs.length ? `${Math.max(...bvocMaxs).toFixed(2)} ppm` : "—"}`;
+
+    // CO2 Zones (%)
+    const zonePts = co2Arr.map((r) => (typeof r.mean === "number" ? r.mean : r.max)).filter((v) => typeof v === "number");
+    if (zonePts.length) {
+      const ok = zonePts.filter((v) => v < 1000).length;
+      const mid = zonePts.filter((v) => v >= 1000 && v < 1400).length;
+      const hi = zonePts.filter((v) => v >= 1400).length;
+      const pOk = Math.round((ok / zonePts.length) * 100);
+      const pMid = Math.round((mid / zonePts.length) * 100);
+      const pHi = Math.max(0, 100 - pOk - pMid);
+      $("an-zones").textContent = `${pOk}% / ${pMid}% / ${pHi}%`;
+      $("zb-ok").style.width = `${pOk}%`;
+      $("zb-mid").style.width = `${pMid}%`;
+      $("zb-hi").style.width = `${pHi}%`;
+      $("ins-vent").textContent =
+        pHi > 15
+          ? `Wymaga poprawy (${pHi}% czasu ≥1400 ppm)`
+          : pOk >= 80
+            ? `Bardzo dobra (${pOk}% świeżego powietrza)`
+            : `Umiarkowana (${pOk}% <1000 ppm)`;
+      $("ins-vent").style.color = pHi > 15 ? "#f87171" : pOk >= 80 ? "#34d399" : "#fbbf24";
+    } else {
+      $("an-zones").textContent = "—";
+      $("zb-ok").style.width = "0%";
+      $("zb-mid").style.width = "0%";
+      $("zb-hi").style.width = "0%";
+      $("ins-vent").textContent = "Brak danych z Recordera dla okresu";
+      $("ins-vent").style.color = "#94a3b8";
+    }
+
+    // Temp & Humidity KPI
+    const tMins = vals(tArr, "min");
+    const tMaxs = vals(tArr, "max");
+    const hMean = avg(vals(hArr, "mean"));
+    const tMean = avg(vals(tArr, "mean"));
+    const dMean = calcDewPointC(tMean, hMean);
+    $("an-temp").textContent = tMins.length && tMaxs.length ? `${Math.min(...tMins).toFixed(1)}° / ${Math.max(...tMaxs).toFixed(1)}°` : "—";
+    $("an-temp-sub").textContent = `Śr. RH: ${hMean !== null ? `${hMean.toFixed(0)}%` : "—"}${dMean !== null ? ` · DP: ${dMean.toFixed(1)}°` : ""}`;
+
+    // Pressure KPI
+    const pMins = vals(pArr, "min");
+    const pMaxs = vals(pArr, "max");
+    if (pMins.length && pMaxs.length) {
+      const pMn = Math.min(...pMins);
+      const pMx = Math.max(...pMaxs);
+      $("an-press").textContent = `${Math.round(pMn)} / ${Math.round(pMx)}`;
+      $("an-press-sub").textContent = `Amplituda: ${(pMx - pMn).toFixed(1)} hPa`;
+    } else {
+      $("an-press").textContent = "—";
+      $("an-press-sub").textContent = "Amplituda: —";
+    }
+
+    this._drawCo2Chart(co2Arr.slice(-16), cfg.wsPeriod);
+    this._drawIaqHumChart(iaqArr.slice(-16), hArr.slice(-16), cfg.wsPeriod);
+  }
+
+  _fmtBucketLabel(ts, wsPeriod) {
+    const dt = new Date(ts);
+    if (wsPeriod === "hour") return `${dt.getHours()}h`;
+    if (wsPeriod === "month") return dt.toLocaleDateString("pl-PL", { month: "short" });
+    return `${dt.getDate()}.${dt.getMonth() + 1}`;
+  }
+
+  _drawCo2Chart(rows, wsPeriod) {
+    const svg = this.shadowRoot.getElementById("svg-an-co2");
+    if (!rows.length) {
+      svg.innerHTML = `<text x="260" y="102" text-anchor="middle" font-size="12" fill="#94a3b8">Brak historii CO₂ w Recorderze dla tego okresu.</text>`;
+      return;
+    }
+    const W = 520, H = 200, padL = 40, padR = 16, padT = 18, padB = 26;
+    const cW = W - padL - padR, cH = H - padT - padB;
+    const allV = rows.flatMap((r) => [r.min, r.mean, r.max]).filter((v) => typeof v === "number");
+    const minV = Math.min(400, Math.floor((Math.min(...allV) - 50) / 100) * 100);
+    const maxV = Math.max(1600, Math.ceil((Math.max(...allV) + 100) / 200) * 200);
+    const span = Math.max(400, maxV - minV);
+    const yOf = (v) => padT + cH - ((v - minV) / span) * cH;
+    const step = cW / rows.length;
+    const barW = Math.min(16, Math.max(6, step * 0.42));
+
+    let out = "";
+    for (let g = 0; g <= 4; g++) {
+      const val = maxV - (span / 4) * g;
+      const y = yOf(val);
+      out += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="rgba(255,255,255,0.06)"/>`;
+      out += `<text x="${padL - 5}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" font-size="9.5" fill="#64748b">${Math.round(val)}</text>`;
+    }
+
+    // Threshold lines: 1000 and 1400 ppm
+    [
+      { v: 1000, c: "#fbbf24" },
+      { v: 1400, c: "#f87171" },
+    ].forEach((th) => {
+      if (th.v >= minV && th.v <= maxV) {
+        const y = yOf(th.v);
+        out += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="${th.c}" stroke-width="1.2" stroke-dasharray="4 4" opacity="0.8"/>`;
+      }
+    });
+
+    const meanPts = [];
+    rows.forEach((r, i) => {
+      const cx = padL + step * i + step / 2;
+      const col = evaluateCo2Zone(typeof r.max === "number" ? r.max : r.mean).color;
+      if (typeof r.min === "number" && typeof r.max === "number") {
+        const yTop = yOf(r.max), yBot = yOf(r.min);
+        out += `<rect x="${(cx - barW / 2).toFixed(1)}" y="${yTop.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(4, yBot - yTop).toFixed(1)}" rx="${(barW / 2).toFixed(1)}" fill="${col}" fill-opacity="0.30" stroke="${col}" stroke-opacity="0.72"/>`;
+      }
+      if (typeof r.mean === "number") meanPts.push({ x: cx, y: yOf(r.mean) });
+      if (rows.length <= 12 || i % 2 === 0 || i === rows.length - 1) {
+        out += `<text x="${cx.toFixed(1)}" y="${H - 7}" text-anchor="middle" font-size="9.5" fill="#94a3b8">${this._fmtBucketLabel(r.start, wsPeriod)}</text>`;
+      }
+    });
+
+    if (meanPts.length > 1) {
+      const d = meanPts.map((p, idx) => `${idx === 0 ? "M" : "L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ");
+      out += `<path d="${d}" fill="none" stroke="#f8fafc" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" opacity="0.92"/>`;
+    }
+    svg.innerHTML = out;
+  }
+
+  _drawIaqHumChart(iaqRows, hRows, wsPeriod) {
+    const svg = this.shadowRoot.getElementById("svg-an-iaq");
+    if (!iaqRows.length && !hRows.length) {
+      svg.innerHTML = `<text x="260" y="102" text-anchor="middle" font-size="12" fill="#94a3b8">Brak historii IAQ / wilgotności w Recorderze.</text>`;
+      return;
+    }
+    const W = 520, H = 200, padL = 34, padR = 32, padT = 18, padB = 26;
+    const cW = W - padL - padR, cH = H - padT - padB;
+    const n = Math.max(iaqRows.length, hRows.length);
+    const iaqVals = iaqRows.flatMap((r) => [r.min, r.mean, r.max]).filter((v) => typeof v === "number");
+    const maxIaq = Math.max(200, Math.ceil((Math.max(...iaqVals, 160) + 20) / 50) * 50);
+    const yIaq = (v) => padT + cH - (Math.max(0, v) / maxIaq) * cH;
+    const yRh = (v) => padT + cH - (Math.max(0, Math.min(100, v)) / 100) * cH;
+    const step = cW / n;
+    const barW = Math.min(16, Math.max(6, step * 0.42));
+
+    let out = "";
+    for (let g = 0; g <= 4; g++) {
+      const val = maxIaq - (maxIaq / 4) * g;
+      const y = yIaq(val);
+      out += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="rgba(255,255,255,0.06)"/>`;
+      out += `<text x="${padL - 5}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" font-size="9.5" fill="#64748b">${Math.round(val)}</text>`;
+      out += `<text x="${W - padR + 4}" y="${(y + 3.5).toFixed(1)}" font-size="9.5" fill="#38bdf8" opacity="0.8">${Math.round(100 - g * 25)}%</text>`;
+    }
+
+    // IAQ thresholds: 50 / 100 / 150
+    [
+      { v: 50, c: "#2dd4bf" },
+      { v: 100, c: "#fbbf24" },
+      { v: 150, c: "#f87171" },
+    ].forEach((th) => {
+      if (th.v <= maxIaq) {
+        const y = yIaq(th.v);
+        out += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="${th.c}" stroke-width="1.1" stroke-dasharray="4 4" opacity="0.72"/>`;
+      }
+    });
+
+    const meanPts = [];
+    const rhPts = [];
+    for (let i = 0; i < n; i++) {
+      const cx = padL + step * i + step / 2;
+      const r = iaqRows[i];
+      if (r) {
+        const col = evaluateIaqZone(typeof r.mean === "number" ? r.mean : r.max).color;
+        if (typeof r.min === "number" && typeof r.max === "number") {
+          const yTop = yIaq(r.max), yBot = yIaq(r.min);
+          out += `<rect x="${(cx - barW / 2).toFixed(1)}" y="${yTop.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(4, yBot - yTop).toFixed(1)}" rx="${(barW / 2).toFixed(1)}" fill="${col}" fill-opacity="0.32" stroke="${col}" stroke-opacity="0.75"/>`;
+        }
+        if (typeof r.mean === "number") meanPts.push({ x: cx, y: yIaq(r.mean) });
+      }
+      const hr = hRows[i];
+      if (hr && typeof hr.mean === "number") {
+        rhPts.push({ x: cx, y: yRh(hr.mean) });
+      }
+      const ts = (r && r.start) || (hr && hr.start);
+      if (ts && (n <= 12 || i % 2 === 0 || i === n - 1)) {
+        out += `<text x="${cx.toFixed(1)}" y="${H - 7}" text-anchor="middle" font-size="9.5" fill="#94a3b8">${this._fmtBucketLabel(ts, wsPeriod)}</text>`;
+      }
+    }
+
+    if (meanPts.length > 1) {
+      const d = meanPts.map((p, idx) => `${idx === 0 ? "M" : "L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ");
+      out += `<path d="${d}" fill="none" stroke="#f8fafc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>`;
+    }
+    if (rhPts.length > 1) {
+      const d = rhPts.map((p, idx) => `${idx === 0 ? "M" : "L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ");
+      out += `<path d="${d}" fill="none" stroke="#38bdf8" stroke-width="2" stroke-dasharray="5 4" stroke-linecap="round"/>`;
+    }
+    svg.innerHTML = out;
+  }
+}
+
+/* Visual Editor for aurora-aeronode-analytics-card */
+class AuroraAeronodeAnalyticsCardEditor extends HTMLElement {
+  setConfig(config) {
+    this._config = { ...config };
+    this._render();
+  }
+
+  _render() {
+    this.innerHTML = `
+      <div style="display:grid;gap:10px;padding:8px 0;">
+        <label style="display:grid;gap:4px;font-size:12px;">
+          <span>Tytuł karty</span>
+          <input id="title" type="text" value="${this._config.title || "Statystyki Jakości Powietrza (AeroNode S3)"}" style="padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);" />
+        </label>
+        <label style="display:grid;gap:4px;font-size:12px;">
+          <span>Prefix encji AeroNode S3</span>
+          <input id="entity_prefix" type="text" value="${this._config.entity_prefix || "aeronode_s3_"}" style="padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);font-family:monospace;" />
+        </label>
+        <label style="display:grid;gap:4px;font-size:12px;">
+          <span>Prefix encji Stiebel LWZ</span>
+          <input id="lwz_prefix" type="text" value="${this._config.lwz_prefix || "kotlownia_stiebel_eltron_lwz_x04_sol_"}" style="padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);font-family:monospace;" />
+        </label>
+        <label style="display:grid;gap:4px;font-size:12px;">
+          <span>Domyślny okres</span>
+          <select id="default_period" style="padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);">
+            <option value="day" ${this._config.default_period === "day" ? "selected" : ""}>Dzień (24h)</option>
+            <option value="week" ${(!this._config.default_period || this._config.default_period === "week") ? "selected" : ""}>Tydzień (7d)</option>
+            <option value="month" ${this._config.default_period === "month" ? "selected" : ""}>Miesiąc (30d)</option>
+            <option value="year" ${this._config.default_period === "year" ? "selected" : ""}>Rok (12m)</option>
+          </select>
+        </label>
+      </div>
+    `;
+    ["title", "entity_prefix", "lwz_prefix", "default_period"].forEach((key) => {
+      this.querySelector(`#${key}`).addEventListener("change", (ev) => {
+        this._config = { ...this._config, [key]: ev.target.value };
+        this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: this._config }, bubbles: true, composed: true }));
+      });
+    });
+  }
+}
+
+/* ============================================================================
  * REGISTER CUSTOM ELEMENTS & HOME ASSISTANT CARD PICKER
  * ============================================================================ */
 if (!customElements.get("aurora-lwz-hub-card")) {
@@ -12127,6 +13374,18 @@ if (!customElements.get("aurora-home-hub-card")) {
 if (!customElements.get("aurora-home-hub-card-editor")) {
   customElements.define("aurora-home-hub-card-editor", AuroraHomeHubCardEditor);
 }
+if (!customElements.get("aurora-aeronode-hub-card")) {
+  customElements.define("aurora-aeronode-hub-card", AuroraAeronodeHubCard);
+}
+if (!customElements.get("aurora-aeronode-hub-card-editor")) {
+  customElements.define("aurora-aeronode-hub-card-editor", AuroraAeronodeHubCardEditor);
+}
+if (!customElements.get("aurora-aeronode-analytics-card")) {
+  customElements.define("aurora-aeronode-analytics-card", AuroraAeronodeAnalyticsCard);
+}
+if (!customElements.get("aurora-aeronode-analytics-card-editor")) {
+  customElements.define("aurora-aeronode-analytics-card-editor", AuroraAeronodeAnalyticsCardEditor);
+}
 
 window.customCards = window.customCards || [];
 window.customCards.push(
@@ -12140,6 +13399,18 @@ window.customCards.push(
     type: "aurora-lwz-analytics-card",
     name: "Aurora LWZ Analytics (COP / SCOP)",
     description: "Statystyki wielookresowe (dzień/tydzień/miesiąc/rok) i sprawność COP wg temperatur zewnętrznych.",
+    preview: true,
+  },
+  {
+    type: "aurora-aeronode-hub-card",
+    name: "Aurora AeroNode S3 Hub (CO₂ / IAQ + LWZ)",
+    description: "Mobilny czujnik jakości powietrza SCD41 + BME688 BSEC2 bez OLED: pierścienie CO₂/IAQ, 2.5D mostek rekuperacji Stiebel LWZ 8 CS Premium i akcje 1-klik.",
+    preview: true,
+  },
+  {
+    type: "aurora-aeronode-analytics-card",
+    name: "Aurora AeroNode S3 Analytics (Statystyki)",
+    description: "Wielookresowe statystyki CO₂, IAQ, stref komfortu, punktu rosy i ciśnienia (24h/7d/30d/12m) z Recordera HA.",
     preview: true,
   },
   {

@@ -1,0 +1,1072 @@
+views:
+  # ============================================================================
+  # ZAKŁADKA 1: AERONODE S3 — HUB 2.5D + TRENDY 24H + POP-UP REKUPERACJI LWZ
+  # ============================================================================
+  - title: AeroNode S3
+    path: aeronode-s3
+    icon: aurora:aeronode
+    type: sections
+    max_columns: 3
+    sections:
+      - type: grid
+        column_span: 3
+        cards:
+          - type: custom:aurora-aeronode-hub-card
+            title: "AeroNode S3 · Jakość Powietrza"
+            entity_prefix: aeronode_s3_
+            lwz_prefix: kotlownia_stiebel_eltron_lwz_x04_sol_
+            popup_hash: "#aeronode-rekuperacja"
+            stats_path: aeronode-statystyki
+            diag_path: aeronode-diagnostyka
+            show_header: true
+            show_lwz_bridge: true
+            grid_options:
+              columns: full
+
+      - type: grid
+        column_span: 3
+        cards:
+          - type: custom:mushroom-chips-card
+            alignment: center
+            grid_options:
+              columns: full
+            chips:
+              - type: template
+                icon: mdi:map-marker-radius-outline
+                icon_color: >-
+                  {{ 'amber' if states('input_select.aeronode_s3_miejsce_postoju') == 'Na zewnątrz (kalibracja)' else 'cyan' }}
+                content: >-
+                  {{ states('input_select.aeronode_s3_miejsce_postoju') if has_value('input_select.aeronode_s3_miejsce_postoju') else 'Czujnik mobilny' }}
+                tap_action:
+                  action: navigate
+                  navigation_path: "#aeronode-rekuperacja"
+              - type: template
+                icon: mdi:trending-up
+                icon_color: >-
+                  {% set r = states('sensor.aeronode_s3_tempo_co2') | float(0) %}
+                  {{ 'red' if r >= 200 else ('amber' if r >= 100 else ('green' if r <= -50 else 'grey')) }}
+                content: >-
+                  {% if has_value('sensor.aeronode_s3_tempo_co2') %}
+                    ΔCO₂: {{ '%+.0f' | format(states('sensor.aeronode_s3_tempo_co2') | float(0)) }} ppm/h
+                  {% else %}
+                    ΔCO₂: —
+                  {% endif %}
+                tap_action:
+                  action: more-info
+                  entity: sensor.aeronode_s3_tempo_co2
+              - type: template
+                icon: mdi:thermometer-water
+                icon_color: light-blue
+                content: >-
+                  {% if has_value('sensor.aeronode_s3_punkt_rosy') %}
+                    Punkt rosy: {{ states('sensor.aeronode_s3_punkt_rosy') | float(0) | round(1) }} °C
+                  {% else %}
+                    Punkt rosy: —
+                  {% endif %}
+                tap_action:
+                  action: more-info
+                  entity: sensor.aeronode_s3_punkt_rosy
+              - type: template
+                icon: mdi:home-thermometer-outline
+                icon_color: >-
+                  {% set k = states('sensor.aeronode_s3_komfort_cieplny') %}
+                  {{ 'green' if k == 'Optymalnie' else ('amber' if k in ['Zbyt sucho', 'Zbyt wilgotno', 'Chłodno', 'Ciepło'] else ('red' if k == 'Ryzyko kondensacji' else 'grey')) }}
+                content: >-
+                  {{ states('sensor.aeronode_s3_komfort_cieplny') if has_value('sensor.aeronode_s3_komfort_cieplny') else 'Komfort: —' }}
+              - type: template
+                icon: aurora:recuperator
+                icon_color: >-
+                  {{ 'amber' if is_state('input_boolean.aeronode_lwz_boost_aktywny', 'on') else ('teal' if is_state('input_boolean.aeronode_lwz_auto_wietrzenie', 'on') else 'blue-grey') }}
+                content: >-
+                  LWZ D/N: {{ states('number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_day') | int(0) if has_value('number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_day') else '—' }}/{{ states('number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_night') | int(0) if has_value('number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_night') else '—' }}
+                tap_action:
+                  action: navigate
+                  navigation_path: "#aeronode-rekuperacja"
+              - type: template
+                icon: mdi:check-decagram-outline
+                icon_color: >-
+                  {% set s = states('sensor.aeronode_s3_dokladnosc_kalibracji_iaq') | lower %}
+                  {{ 'green' if s == 'calibrated' else ('cyan' if s == 'calibrating' else ('amber' if s == 'uncertain' else 'grey')) }}
+                content: >-
+                  BSEC2: {{ states('sensor.aeronode_s3_dokladnosc_kalibracji_iaq') if has_value('sensor.aeronode_s3_dokladnosc_kalibracji_iaq') else '—' }}
+                tap_action:
+                  action: navigate
+                  navigation_path: aeronode-diagnostyka
+
+      - type: grid
+        column_span: 2
+        cards:
+          - type: custom:apexcharts-card
+            graph_span: 24h
+            experimental:
+              color_threshold: true
+            header:
+              show: true
+              title: "Stężenie CO₂ — SCD41 (24h)"
+              show_states: true
+              colorize_states: true
+            all_series_config:
+              stroke_width: 2.5
+              curve: smooth
+              fill_raw: last
+            yaxis:
+              - min: 400
+                max: ~1600
+                decimals: 0
+                apex_config:
+                  tickAmount: 4
+            series:
+              - entity: sensor.aeronode_s3_stezenie_co2
+                name: CO₂
+                type: area
+                opacity: 0.24
+                float_precision: 0
+                group_by:
+                  func: avg
+                  duration: 5min
+                color_threshold:
+                  - value: 400
+                    color: "#34d399"
+                  - value: 1000
+                    color: "#fbbf24"
+                  - value: 1400
+                    color: "#f87171"
+            apex_config:
+              chart:
+                height: 255
+                background: transparent
+                toolbar:
+                  show: false
+              grid:
+                borderColor: "rgba(255, 255, 255, 0.06)"
+                strokeDashArray: 3
+              legend:
+                show: false
+              annotations:
+                yaxis:
+                  - y: 1000
+                    borderColor: "#fbbf24"
+                    strokeDashArray: 4
+                    label:
+                      borderColor: "#fbbf24"
+                      text: "1000 ppm"
+                      style:
+                        color: "#0f172a"
+                        background: "#fbbf24"
+                        fontSize: "10px"
+                  - y: 1400
+                    borderColor: "#f87171"
+                    strokeDashArray: 4
+                    label:
+                      borderColor: "#f87171"
+                      text: "1400 ppm"
+                      style:
+                        color: "#0f172a"
+                        background: "#f87171"
+                        fontSize: "10px"
+            grid_options:
+              columns: full
+            card_mod:
+              style: |
+                ha-card {
+                  background: rgba(15, 23, 42, 0.62) !important;
+                  backdrop-filter: blur(14px);
+                  border: 1px solid rgba(52, 211, 153, 0.22) !important;
+                  border-radius: 20px !important;
+                }
+
+      - type: grid
+        column_span: 1
+        cards:
+          - type: custom:apexcharts-card
+            graph_span: 24h
+            header:
+              show: true
+              title: "Ciśnienie — BME688 (24h)"
+              show_states: true
+              colorize_states: true
+            all_series_config:
+              stroke_width: 2.5
+              curve: smooth
+              fill_raw: last
+            series:
+              - entity: sensor.aeronode_s3_cisnienie_atmosferyczne
+                name: Ciśnienie
+                type: area
+                color: "#818cf8"
+                opacity: 0.22
+                float_precision: 1
+                group_by:
+                  func: avg
+                  duration: 15min
+            apex_config:
+              chart:
+                height: 255
+                background: transparent
+                toolbar:
+                  show: false
+              grid:
+                borderColor: "rgba(255, 255, 255, 0.06)"
+                strokeDashArray: 3
+              legend:
+                show: false
+              yaxis:
+                forceNiceScale: true
+                labels:
+                  formatter: |
+                    EVAL:function(val) { return val.toFixed(0); }
+            grid_options:
+              columns: full
+            card_mod:
+              style: |
+                ha-card {
+                  background: rgba(15, 23, 42, 0.62) !important;
+                  backdrop-filter: blur(14px);
+                  border: 1px solid rgba(129, 140, 248, 0.24) !important;
+                  border-radius: 20px !important;
+                }
+
+      - type: grid
+        column_span: 2
+        cards:
+          - type: custom:apexcharts-card
+            graph_span: 24h
+            experimental:
+              color_threshold: true
+            header:
+              show: true
+              title: "Indeks IAQ — BME688 BSEC2 (24h)"
+              show_states: true
+              colorize_states: true
+            all_series_config:
+              stroke_width: 2.5
+              curve: smooth
+              fill_raw: last
+            yaxis:
+              - min: 0
+                max: ~200
+                decimals: 0
+                apex_config:
+                  tickAmount: 4
+            series:
+              - entity: sensor.aeronode_s3_indeks_iaq_voc
+                name: IAQ
+                type: area
+                opacity: 0.24
+                float_precision: 0
+                group_by:
+                  func: avg
+                  duration: 5min
+                color_threshold:
+                  - value: 0
+                    color: "#34d399"
+                  - value: 51
+                    color: "#2dd4bf"
+                  - value: 101
+                    color: "#fbbf24"
+                  - value: 151
+                    color: "#f87171"
+            apex_config:
+              chart:
+                height: 245
+                background: transparent
+                toolbar:
+                  show: false
+              grid:
+                borderColor: "rgba(255, 255, 255, 0.06)"
+                strokeDashArray: 3
+              legend:
+                show: false
+              annotations:
+                yaxis:
+                  - y: 50
+                    borderColor: "#2dd4bf"
+                    strokeDashArray: 4
+                    label:
+                      borderColor: "#2dd4bf"
+                      text: "50"
+                      style:
+                        color: "#0f172a"
+                        background: "#2dd4bf"
+                        fontSize: "10px"
+                  - y: 100
+                    borderColor: "#fbbf24"
+                    strokeDashArray: 4
+                    label:
+                      borderColor: "#fbbf24"
+                      text: "100"
+                      style:
+                        color: "#0f172a"
+                        background: "#fbbf24"
+                        fontSize: "10px"
+                  - y: 150
+                    borderColor: "#f87171"
+                    strokeDashArray: 4
+                    label:
+                      borderColor: "#f87171"
+                      text: "150"
+                      style:
+                        color: "#0f172a"
+                        background: "#f87171"
+                        fontSize: "10px"
+            grid_options:
+              columns: full
+            card_mod:
+              style: |
+                ha-card {
+                  background: rgba(15, 23, 42, 0.62) !important;
+                  backdrop-filter: blur(14px);
+                  border: 1px solid rgba(45, 212, 191, 0.22) !important;
+                  border-radius: 20px !important;
+                }
+
+      - type: grid
+        column_span: 1
+        cards:
+          - type: custom:apexcharts-card
+            graph_span: 24h
+            header:
+              show: true
+              title: "Ekwiwalent bVOC (24h)"
+              show_states: true
+              colorize_states: true
+            all_series_config:
+              stroke_width: 2.5
+              curve: smooth
+              fill_raw: last
+            series:
+              - entity: sensor.aeronode_s3_ekwiwalent_bvoc
+                name: bVOC
+                type: area
+                color: "#2dd4bf"
+                opacity: 0.22
+                float_precision: 2
+                group_by:
+                  func: avg
+                  duration: 10min
+            apex_config:
+              chart:
+                height: 245
+                background: transparent
+                toolbar:
+                  show: false
+              grid:
+                borderColor: "rgba(255, 255, 255, 0.06)"
+                strokeDashArray: 3
+              legend:
+                show: false
+            grid_options:
+              columns: full
+            card_mod:
+              style: |
+                ha-card {
+                  background: rgba(15, 23, 42, 0.62) !important;
+                  backdrop-filter: blur(14px);
+                  border: 1px solid rgba(45, 212, 191, 0.20) !important;
+                  border-radius: 20px !important;
+                }
+
+      # ========================================================================
+      # POP-UP STEROWANIA REKUPERACJĄ STIEBEL ELTRON LWZ 8 CS PREMIUM
+      # ========================================================================
+      - type: grid
+        cards:
+          - type: custom:bubble-card
+            card_type: pop-up
+            hash: "#aeronode-rekuperacja"
+            name: "AeroNode S3 · Rekuperacja LWZ 8 CS"
+            icon: aurora:recuperator
+            bg_opacity: 88
+            cards:
+              - type: custom:bubble-card
+                card_type: select
+                entity: input_select.aeronode_s3_miejsce_postoju
+                name: Miejsce postoju czujnika
+                icon: mdi:map-marker-radius-outline
+              - type: custom:bubble-card
+                card_type: button
+                button_type: switch
+                entity: input_boolean.aeronode_lwz_auto_wietrzenie
+                name: Auto-Wietrzenie (CO₂ / IAQ)
+                icon: mdi:fan-auto
+              - type: custom:bubble-card
+                card_type: button
+                button_type: state
+                entity: timer.aeronode_lwz_boost_timer
+                name: Ręczny Boost LWZ (uruchom timer)
+                icon: mdi:fan-clock
+                show_state: true
+                tap_action:
+                  action: perform-action
+                  perform_action: script.aeronode_lwz_boost_30min
+              - type: custom:bubble-card
+                card_type: button
+                button_type: state
+                entity: input_boolean.aeronode_lwz_boost_aktywny
+                name: Zatrzymaj Boost i przywróć bieg
+                icon: mdi:fan-minus
+                show_state: true
+                tap_action:
+                  action: perform-action
+                  perform_action: script.aeronode_lwz_przywracanie_biegu
+              - type: custom:bubble-card
+                card_type: separator
+                name: Sterowanie bezpośrednie Stiebel LWZ 8 CS
+                icon: aurora:lwz-unit
+              - type: custom:bubble-card
+                card_type: button
+                button_type: slider
+                entity: number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_day
+                name: Bieg wentylacji — Dzień
+                icon: aurora:recuperator
+                show_state: true
+              - type: custom:bubble-card
+                card_type: button
+                button_type: slider
+                entity: number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_night
+                name: Bieg wentylacji — Noc
+                icon: mdi:weather-night
+                show_state: true
+              - type: custom:bubble-card
+                card_type: select
+                entity: select.kotlownia_stiebel_eltron_lwz_x04_sol_operation_mode
+                name: Tryb pracy centrali LWZ
+              - type: custom:bubble-card
+                card_type: separator
+                name: Progi automatyki i cisza nocna
+                icon: mdi:tune
+              - type: custom:bubble-card
+                card_type: button
+                button_type: slider
+                entity: input_number.aeronode_lwz_co2_start
+                name: Start Boost — CO₂ (ppm)
+                show_state: true
+              - type: custom:bubble-card
+                card_type: button
+                button_type: slider
+                entity: input_number.aeronode_lwz_co2_stop
+                name: Stop Boost — CO₂ (ppm)
+                show_state: true
+              - type: custom:bubble-card
+                card_type: button
+                button_type: slider
+                entity: input_number.aeronode_lwz_iaq_start
+                name: Start Boost — IAQ
+                show_state: true
+              - type: custom:bubble-card
+                card_type: button
+                button_type: slider
+                entity: input_number.aeronode_lwz_iaq_stop
+                name: Stop Boost — IAQ
+                show_state: true
+              - type: custom:bubble-card
+                card_type: button
+                button_type: slider
+                entity: input_number.aeronode_lwz_boost_bieg_dzien
+                name: Docelowy bieg Boost — Dzień
+                show_state: true
+              - type: custom:bubble-card
+                card_type: button
+                button_type: slider
+                entity: input_number.aeronode_lwz_boost_bieg_noc
+                name: Docelowy bieg Boost — Noc
+                show_state: true
+              - type: custom:bubble-card
+                card_type: button
+                button_type: switch
+                entity: input_boolean.aeronode_lwz_cisza_nocna
+                name: Ograniczaj bieg w nocy (opcjonalnie)
+                icon: mdi:weather-night
+              - type: custom:bubble-card
+                card_type: button
+                button_type: slider
+                entity: input_number.aeronode_lwz_boost_czas_min
+                name: Czas ręcznego Boostu (min)
+                show_state: true
+
+  # ============================================================================
+  # ZAKŁADKA 2: STATYSTYKI WIELOOKRESOWE (24H / 7D / 30D / 12M) + TRENDY 7 DNI
+  # ============================================================================
+  - title: Statystyki
+    path: aeronode-statystyki
+    icon: mdi:chart-areaspline
+    type: sections
+    max_columns: 3
+    sections:
+      - type: grid
+        column_span: 3
+        cards:
+          - type: custom:aurora-aeronode-analytics-card
+            title: "Statystyki Jakości Powietrza (AeroNode S3)"
+            entity_prefix: aeronode_s3_
+            lwz_prefix: kotlownia_stiebel_eltron_lwz_x04_sol_
+            default_period: week
+            grid_options:
+              columns: full
+
+      - type: grid
+        column_span: 2
+        cards:
+          - type: custom:apexcharts-card
+            graph_span: 7d
+            experimental:
+              color_threshold: true
+            header:
+              show: true
+              title: "CO₂ (SCD41) — Ostatnie 7 dni (śr. godzinowa)"
+              show_states: true
+              colorize_states: true
+            all_series_config:
+              stroke_width: 2.2
+              curve: smooth
+              fill_raw: last
+            yaxis:
+              - min: 400
+                max: ~1600
+                decimals: 0
+            series:
+              - entity: sensor.aeronode_s3_stezenie_co2
+                name: CO₂
+                type: area
+                opacity: 0.22
+                float_precision: 0
+                group_by:
+                  func: avg
+                  duration: 1h
+                color_threshold:
+                  - value: 400
+                    color: "#34d399"
+                  - value: 1000
+                    color: "#fbbf24"
+                  - value: 1400
+                    color: "#f87171"
+            apex_config:
+              chart:
+                height: 255
+                background: transparent
+                toolbar:
+                  show: false
+              grid:
+                borderColor: "rgba(255, 255, 255, 0.06)"
+                strokeDashArray: 3
+              legend:
+                show: false
+              annotations:
+                yaxis:
+                  - y: 1000
+                    borderColor: "#fbbf24"
+                    strokeDashArray: 4
+                  - y: 1400
+                    borderColor: "#f87171"
+                    strokeDashArray: 4
+            grid_options:
+              columns: full
+            card_mod:
+              style: |
+                ha-card {
+                  background: rgba(15, 23, 42, 0.62) !important;
+                  backdrop-filter: blur(14px);
+                  border: 1px solid rgba(52, 211, 153, 0.20) !important;
+                  border-radius: 20px !important;
+                }
+
+      - type: grid
+        column_span: 1
+        cards:
+          - type: custom:apexcharts-card
+            graph_span: 7d
+            experimental:
+              color_threshold: true
+            header:
+              show: true
+              title: "IAQ (BSEC2) — 7 dni"
+              show_states: true
+              colorize_states: true
+            all_series_config:
+              stroke_width: 2.2
+              curve: smooth
+              fill_raw: last
+            yaxis:
+              - min: 0
+                max: ~200
+                decimals: 0
+            series:
+              - entity: sensor.aeronode_s3_indeks_iaq_voc
+                name: IAQ
+                type: area
+                opacity: 0.22
+                float_precision: 0
+                group_by:
+                  func: avg
+                  duration: 1h
+                color_threshold:
+                  - value: 0
+                    color: "#34d399"
+                  - value: 51
+                    color: "#2dd4bf"
+                  - value: 101
+                    color: "#fbbf24"
+                  - value: 151
+                    color: "#f87171"
+            apex_config:
+              chart:
+                height: 255
+                background: transparent
+                toolbar:
+                  show: false
+              grid:
+                borderColor: "rgba(255, 255, 255, 0.06)"
+                strokeDashArray: 3
+              legend:
+                show: false
+              annotations:
+                yaxis:
+                  - y: 50
+                    borderColor: "#2dd4bf"
+                    strokeDashArray: 4
+                  - y: 100
+                    borderColor: "#fbbf24"
+                    strokeDashArray: 4
+                  - y: 150
+                    borderColor: "#f87171"
+                    strokeDashArray: 4
+            grid_options:
+              columns: full
+            card_mod:
+              style: |
+                ha-card {
+                  background: rgba(15, 23, 42, 0.62) !important;
+                  backdrop-filter: blur(14px);
+                  border: 1px solid rgba(45, 212, 191, 0.20) !important;
+                  border-radius: 20px !important;
+                }
+
+      - type: grid
+        column_span: 2
+        cards:
+          - type: custom:apexcharts-card
+            graph_span: 7d
+            header:
+              show: true
+              title: "Temperatura i Punkt Rosy vs Wywiew LWZ — 7 dni"
+              show_states: true
+              colorize_states: true
+            all_series_config:
+              stroke_width: 2.2
+              curve: smooth
+              fill_raw: last
+              group_by:
+                func: avg
+                duration: 1h
+            series:
+              - entity: sensor.aeronode_s3_temperatura
+                name: Temp. AeroNode (SCD41)
+                color: "#fb923c"
+                float_precision: 1
+              - entity: sensor.kotlownia_stiebel_eltron_lwz_x04_sol_extract_air_temperature
+                name: Wywiew LWZ
+                color: "#a855f7"
+                float_precision: 1
+              - entity: sensor.aeronode_s3_punkt_rosy
+                name: Punkt rosy (SCD41)
+                color: "#38bdf8"
+                float_precision: 1
+            apex_config:
+              chart:
+                height: 245
+                background: transparent
+                toolbar:
+                  show: false
+              grid:
+                borderColor: "rgba(255, 255, 255, 0.06)"
+                strokeDashArray: 3
+            grid_options:
+              columns: full
+            card_mod:
+              style: |
+                ha-card {
+                  background: rgba(15, 23, 42, 0.62) !important;
+                  backdrop-filter: blur(14px);
+                  border: 1px solid rgba(255, 255, 255, 0.09) !important;
+                  border-radius: 20px !important;
+                }
+
+      - type: grid
+        column_span: 1
+        cards:
+          - type: custom:apexcharts-card
+            graph_span: 7d
+            header:
+              show: true
+              title: "Wilgotność vs Wywiew LWZ — 7 dni"
+              show_states: true
+              colorize_states: true
+            all_series_config:
+              stroke_width: 2.2
+              curve: smooth
+              fill_raw: last
+              group_by:
+                func: avg
+                duration: 1h
+            series:
+              - entity: sensor.aeronode_s3_wilgotnosc
+                name: RH AeroNode
+                color: "#38bdf8"
+                float_precision: 1
+              - entity: sensor.kotlownia_stiebel_eltron_lwz_x04_sol_extract_air_humidity
+                name: RH Wywiew LWZ
+                color: "#818cf8"
+                float_precision: 1
+            apex_config:
+              chart:
+                height: 245
+                background: transparent
+                toolbar:
+                  show: false
+              grid:
+                borderColor: "rgba(255, 255, 255, 0.06)"
+                strokeDashArray: 3
+            grid_options:
+              columns: full
+            card_mod:
+              style: |
+                ha-card {
+                  background: rgba(15, 23, 42, 0.62) !important;
+                  backdrop-filter: blur(14px);
+                  border: 1px solid rgba(56, 189, 248, 0.22) !important;
+                  border-radius: 20px !important;
+                }
+
+  # ============================================================================
+  # ZAKŁADKA 3: DIAGNOSTYKA, PORÓWNANIE CZUJNIKÓW I SERWIS ESP32-S3
+  # ============================================================================
+  - title: Diagnostyka
+    path: aeronode-diagnostyka
+    icon: mdi:stethoscope
+    type: sections
+    max_columns: 3
+    sections:
+      - type: grid
+        column_span: 2
+        cards:
+          - type: markdown
+            title: "Porównanie SCD41 vs BME688 vs Wywiew LWZ 8 CS Premium"
+            content: |-
+              {% set t_scd = states('sensor.aeronode_s3_temperatura') | float(none) %}
+              {% set t_bme = states('sensor.aeronode_s3_temperatura_bme688') | float(none) %}
+              {% set t_lwz = states('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_extract_air_temperature') | float(none) %}
+              {% set h_scd = states('sensor.aeronode_s3_wilgotnosc') | float(none) %}
+              {% set h_bme = states('sensor.aeronode_s3_wilgotnosc_bme688') | float(none) %}
+              {% set h_lwz = states('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_extract_air_humidity') | float(none) %}
+              {% set co2 = states('sensor.aeronode_s3_stezenie_co2') | float(none) %}
+              {% set eco2 = states('sensor.aeronode_s3_szacowane_eco2_bme688') | float(none) %}
+              | Parametr | SCD41 (główny) | BME688 (pomocniczy) | Wywiew LWZ | Δ (BME − SCD) |
+              | :--- | :---: | :---: | :---: | :---: |
+              | **Temperatura** | {{ (t_scd | round(1) ~ ' °C') if t_scd is not none else '—' }} | {{ (t_bme | round(1) ~ ' °C') if t_bme is not none else '—' }} | {{ (t_lwz | round(1) ~ ' °C') if t_lwz is not none else '—' }} | {{ ('%+.1f °C' | format(t_bme - t_scd)) if (t_scd is not none and t_bme is not none) else '—' }} |
+              | **Wilgotność** | {{ (h_scd | round(1) ~ ' %') if h_scd is not none else '—' }} | {{ (h_bme | round(1) ~ ' %') if h_bme is not none else '—' }} | {{ (h_lwz | round(1) ~ ' %') if h_lwz is not none else '—' }} | {{ ('%+.1f pp' | format(h_bme - h_scd)) if (h_scd is not none and h_bme is not none) else '—' }} |
+              | **CO₂ vs eCO₂** | {{ (co2 | round(0) ~ ' ppm') if co2 is not none else '—' }} | {{ (eco2 | round(0) ~ ' ppm') if eco2 is not none else '—' }} | — | {{ ('%+.0f ppm' | format(eco2 - co2)) if (co2 is not none and eco2 is not none) else '—' }} |
+
+              *Temperatura z BME688 jest zawyżana przez wewnętrzną grzałkę MOX (co obniża również jego RH), a eCO₂ to wyłącznie estymacja z lotnych związków VOC — nie mylić z bezpośrednim fotoakustycznym pomiarem NDIR CO₂ z czujnika SCD41.*
+            grid_options:
+              columns: full
+            card_mod:
+              style: |
+                ha-card {
+                  background: rgba(15, 23, 42, 0.62) !important;
+                  backdrop-filter: blur(14px);
+                  border: 1px solid rgba(255, 255, 255, 0.09) !important;
+                  border-radius: 20px !important;
+                }
+
+          - type: custom:apexcharts-card
+            graph_span: 24h
+            header:
+              show: true
+              title: "CO₂ (SCD41) vs szacowane eCO₂ (BME688) — 24h"
+              show_states: true
+              colorize_states: true
+            all_series_config:
+              stroke_width: 2.2
+              curve: smooth
+              fill_raw: last
+              group_by:
+                func: avg
+                duration: 10min
+            series:
+              - entity: sensor.aeronode_s3_stezenie_co2
+                name: CO₂ (SCD41)
+                color: "#34d399"
+                float_precision: 0
+              - entity: sensor.aeronode_s3_szacowane_eco2_bme688
+                name: eCO₂ (BME688)
+                color: "#94a3b8"
+                float_precision: 0
+            apex_config:
+              chart:
+                height: 220
+                background: transparent
+                toolbar:
+                  show: false
+              grid:
+                borderColor: "rgba(255, 255, 255, 0.06)"
+                strokeDashArray: 3
+            grid_options:
+              columns: full
+            card_mod:
+              style: |
+                ha-card {
+                  background: rgba(15, 23, 42, 0.62) !important;
+                  backdrop-filter: blur(14px);
+                  border: 1px solid rgba(255, 255, 255, 0.09) !important;
+                  border-radius: 20px !important;
+                }
+
+          - type: custom:apexcharts-card
+            graph_span: 24h
+            header:
+              show: true
+              title: "Temperatura — SCD41 vs BME688 (grzałka) — 24h"
+              show_states: true
+              colorize_states: true
+            all_series_config:
+              stroke_width: 2.2
+              curve: smooth
+              fill_raw: last
+              group_by:
+                func: avg
+                duration: 10min
+            series:
+              - entity: sensor.aeronode_s3_temperatura
+                name: SCD41
+                color: "#38bdf8"
+                float_precision: 1
+              - entity: sensor.aeronode_s3_temperatura_bme688
+                name: BME688 (grzałka)
+                color: "#fb923c"
+                float_precision: 1
+            apex_config:
+              chart:
+                height: 220
+                background: transparent
+                toolbar:
+                  show: false
+              grid:
+                borderColor: "rgba(255, 255, 255, 0.06)"
+                strokeDashArray: 3
+            grid_options:
+              columns: full
+            card_mod:
+              style: |
+                ha-card {
+                  background: rgba(15, 23, 42, 0.62) !important;
+                  backdrop-filter: blur(14px);
+                  border: 1px solid rgba(255, 255, 255, 0.09) !important;
+                  border-radius: 20px !important;
+                }
+
+      - type: grid
+        column_span: 1
+        cards:
+          - type: entities
+            title: "Encje pomocnicze i diagnostyczne"
+            entities:
+              - entity: sensor.aeronode_s3_jakosc_powietrza
+                name: Ocena CO₂ (SCD41)
+              - entity: sensor.aeronode_s3_ocena_voc_bme688
+                name: Ocena VOC (BME688)
+              - entity: sensor.aeronode_s3_dokladnosc_kalibracji_iaq
+                name: Status BSEC2
+              - entity: sensor.aeronode_s3_rezystancja_gazu_voc
+                name: Rezystancja gazu VOC (Ω)
+              - entity: sensor.aeronode_s3_szacowane_eco2_bme688
+                name: Szacowane eCO₂ (BME688)
+              - entity: sensor.aeronode_s3_temperatura_bme688
+                name: Temp. BME688 (grzałka)
+              - entity: sensor.aeronode_s3_wilgotnosc_bme688
+                name: Wilg. BME688
+              - entity: sensor.aeronode_s3_sygnal_wi_fi
+                name: Sygnał Wi-Fi (RSSI)
+            grid_options:
+              columns: full
+            card_mod:
+              style: |
+                ha-card {
+                  background: rgba(15, 23, 42, 0.62) !important;
+                  backdrop-filter: blur(14px);
+                  border: 1px solid rgba(255, 255, 255, 0.09) !important;
+                  border-radius: 20px !important;
+                }
+
+          - type: custom:apexcharts-card
+            graph_span: 24h
+            header:
+              show: true
+              title: "Rezystancja gazu VOC (Ω) — 24h"
+              show_states: true
+              colorize_states: true
+            all_series_config:
+              stroke_width: 2
+              curve: smooth
+              fill_raw: last
+            series:
+              - entity: sensor.aeronode_s3_rezystancja_gazu_voc
+                name: VOC (Ω)
+                type: area
+                color: "#c084fc"
+                opacity: 0.2
+                float_precision: 0
+                group_by:
+                  func: avg
+                  duration: 10min
+            apex_config:
+              chart:
+                height: 170
+                background: transparent
+                toolbar:
+                  show: false
+              grid:
+                borderColor: "rgba(255, 255, 255, 0.06)"
+                strokeDashArray: 3
+              legend:
+                show: false
+            grid_options:
+              columns: full
+            card_mod:
+              style: |
+                ha-card {
+                  background: rgba(15, 23, 42, 0.62) !important;
+                  backdrop-filter: blur(14px);
+                  border: 1px solid rgba(192, 132, 252, 0.22) !important;
+                  border-radius: 20px !important;
+                }
+
+          - type: custom:apexcharts-card
+            graph_span: 24h
+            header:
+              show: true
+              title: "Sygnał Wi-Fi RSSI (dBm) — 24h"
+              show_states: true
+              colorize_states: true
+            all_series_config:
+              stroke_width: 2
+              curve: smooth
+              fill_raw: last
+            series:
+              - entity: sensor.aeronode_s3_sygnal_wi_fi
+                name: Wi-Fi
+                color: "#60a5fa"
+                float_precision: 0
+                group_by:
+                  func: avg
+                  duration: 15min
+            apex_config:
+              chart:
+                height: 155
+                background: transparent
+                toolbar:
+                  show: false
+              grid:
+                borderColor: "rgba(255, 255, 255, 0.06)"
+                strokeDashArray: 3
+              legend:
+                show: false
+            grid_options:
+              columns: full
+            card_mod:
+              style: |
+                ha-card {
+                  background: rgba(15, 23, 42, 0.62) !important;
+                  backdrop-filter: blur(14px);
+                  border: 1px solid rgba(96, 165, 250, 0.22) !important;
+                  border-radius: 20px !important;
+                }
+
+          - type: markdown
+            content: |-
+              **Stany kalibracji Bosch BSEC2:**
+              - `Stabilizing` — wygrzewanie sensora po starcie
+              - `Uncertain` — tło VOC jeszcze nieustalone
+              - `Calibrating` — zbieranie punktów odniesienia
+              - `Calibrated` — pełna dokładność IAQ / bVOC
+            grid_options:
+              columns: full
+            card_mod:
+              style: |
+                ha-card {
+                  background: rgba(15, 23, 42, 0.62) !important;
+                  backdrop-filter: blur(14px);
+                  border: 1px solid rgba(255, 255, 255, 0.09) !important;
+                  border-radius: 20px !important;
+                }
+
+      - type: grid
+        column_span: 3
+        cards:
+          - type: heading
+            heading: "Serwis ESP32-S3 (z potwierdzeniem)"
+            heading_style: title
+            icon: mdi:chip
+
+          - type: custom:mushroom-template-card
+            entity: button.aeronode_s3_kalibracja_wymuszona_co2_420_ppm
+            primary: "Kalibracja wymuszona SCD41 (FRC 420 ppm)"
+            secondary: "Uruchamiać wyłącznie na świeżym powietrzu (min. 3–5 min stabilizacji). Wyłącz najpierw auto-wietrzenie lub ustaw miejsce postoju na „Na zewnątrz (kalibracja)”."
+            icon: mdi:tune-vertical
+            color: amber
+            multiline_secondary: true
+            tap_action:
+              action: perform-action
+              perform_action: button.press
+              target:
+                entity_id: button.aeronode_s3_kalibracja_wymuszona_co2_420_ppm
+              confirmation:
+                text: "Czy AeroNode S3 stoi na świeżym powietrzu (~420 ppm) od min. 3–5 minut? Wykonać kalibrację wymuszoną FRC 420 ppm?"
+            icon_tap_action:
+              action: perform-action
+              perform_action: button.press
+              target:
+                entity_id: button.aeronode_s3_kalibracja_wymuszona_co2_420_ppm
+              confirmation:
+                text: "Czy AeroNode S3 stoi na świeżym powietrzu (~420 ppm) od min. 3–5 minut? Wykonać kalibrację wymuszoną FRC 420 ppm?"
+            grid_options:
+              columns: 6
+            card_mod:
+              style: |
+                ha-card {
+                  background: rgba(15, 23, 42, 0.68) !important;
+                  backdrop-filter: blur(14px);
+                  border: 1px solid rgba(251, 191, 36, 0.28) !important;
+                  border-radius: 20px !important;
+                }
+
+          - type: custom:mushroom-template-card
+            entity: button.aeronode_s3_restart_czujnika
+            primary: "Restart ESP32-S3"
+            secondary: "Ponowne uruchomienie płytki YD-ESP32-23 i czujników I2C (SCD41 + BME688). Po restarcie BSEC2 może wymagać ponownej stabilizacji."
+            icon: mdi:restart-alert
+            color: red
+            multiline_secondary: true
+            tap_action:
+              action: perform-action
+              perform_action: button.press
+              target:
+                entity_id: button.aeronode_s3_restart_czujnika
+              confirmation:
+                text: "Czy na pewno zrestartować czujnik AeroNode S3?"
+            icon_tap_action:
+              action: perform-action
+              perform_action: button.press
+              target:
+                entity_id: button.aeronode_s3_restart_czujnika
+              confirmation:
+                text: "Czy na pewno zrestartować czujnik AeroNode S3?"
+            grid_options:
+              columns: 6
+            card_mod:
+              style: |
+                ha-card {
+                  background: rgba(15, 23, 42, 0.68) !important;
+                  backdrop-filter: blur(14px);
+                  border: 1px solid rgba(248, 113, 113, 0.28) !important;
+                  border-radius: 20px !important;
+                }
