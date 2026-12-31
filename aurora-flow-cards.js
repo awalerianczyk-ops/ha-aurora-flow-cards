@@ -69,6 +69,61 @@ window.customIcons.aurora = {
   getIconList: async () => Object.keys(AURORA_ICONS).map((name) => ({ name })),
 };
 
+function refreshAuroraIcons() {
+  if (typeof document === "undefined") return;
+  let visited = 0;
+  const maxNodes = 4000;
+  const stack = [document];
+  while (stack.length && visited < maxNodes) {
+    const root = stack.pop();
+    if (!root) continue;
+    let nodes = [];
+    try {
+      nodes = root.querySelectorAll ? root.querySelectorAll("*") : [];
+    } catch (_err) {
+      continue;
+    }
+    for (let i = 0; i < nodes.length && visited < maxNodes; i++) {
+      visited++;
+      const el = nodes[i];
+      if (!el) continue;
+      try {
+        if (
+          el.localName === "ha-icon" &&
+          typeof el.icon === "string" &&
+          el.icon.startsWith("aurora:") &&
+          (el._legacy || !el._path)
+        ) {
+          const ic = el.icon;
+          el._legacy = false;
+          el.icon = "";
+          const restore = () => {
+            try {
+              el._legacy = false;
+              el.icon = ic;
+            } catch (_e) {}
+          };
+          if (el.updateComplete && typeof el.updateComplete.then === "function") {
+            el.updateComplete.then(restore).catch(() => setTimeout(restore, 0));
+          } else {
+            setTimeout(restore, 0);
+          }
+        }
+        if (el.shadowRoot) {
+          stack.push(el.shadowRoot);
+        }
+      } catch (_err) {
+        // Ignore inaccessible elements/shadow roots
+      }
+    }
+  }
+}
+
+if (typeof document !== "undefined") {
+  refreshAuroraIcons();
+  [120, 500, 1500].forEach((ms) => setTimeout(refreshAuroraIcons, ms));
+}
+
 /* ============================================================================
  * SHARED HELPERS
  * ============================================================================ */

@@ -4,7 +4,7 @@ views:
   # ============================================================================
   - title: AeroNode S3
     path: aeronode-s3
-    icon: aurora:aeronode
+    icon: mdi:molecule-co2
     type: sections
     max_columns: 3
     sections:
