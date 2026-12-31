@@ -41,6 +41,7 @@ views:
                   action: navigate
                   navigation_path: "#aeronode-rekuperacja"
               - type: template
+                entity: sensor.aeronode_s3_tempo_co2
                 icon: mdi:trending-up
                 icon_color: >-
                   {% set r = states('sensor.aeronode_s3_tempo_co2') | float(0) %}
@@ -53,26 +54,74 @@ views:
                   {% endif %}
                 tap_action:
                   action: more-info
-                  entity: sensor.aeronode_s3_tempo_co2
               - type: template
+                entity: sensor.aeronode_s3_punkt_rosy
                 icon: mdi:thermometer-water
-                icon_color: light-blue
+                icon_color: >-
+                  {% if has_value('sensor.aeronode_s3_punkt_rosy') and has_value('sensor.aeronode_s3_temperatura') %}
+                    {% set t = states('sensor.aeronode_s3_temperatura') | float(20) %}
+                    {% set dew = states('sensor.aeronode_s3_punkt_rosy') | float(t - 10) %}
+                    {{ 'red' if (t - dew) <= 2.0 else 'light-blue' }}
+                  {% elif has_value('sensor.aeronode_s3_temperatura') and has_value('sensor.aeronode_s3_wilgotnosc') %}
+                    {% set t = states('sensor.aeronode_s3_temperatura') | float(20) %}
+                    {% set rh = [[states('sensor.aeronode_s3_wilgotnosc') | float(50), 1] | max, 100] | min %}
+                    {% set a = 17.625 %}
+                    {% set b = 243.04 %}
+                    {% set alpha = log(rh / 100.0) + ((a * t) / (b + t)) %}
+                    {% set dew = (b * alpha) / (a - alpha) %}
+                    {{ 'red' if (t - dew) <= 2.0 else 'light-blue' }}
+                  {% else %}
+                    light-blue
+                  {% endif %}
                 content: >-
                   {% if has_value('sensor.aeronode_s3_punkt_rosy') %}
                     Punkt rosy: {{ states('sensor.aeronode_s3_punkt_rosy') | float(0) | round(1) }} °C
+                  {% elif has_value('sensor.aeronode_s3_temperatura') and has_value('sensor.aeronode_s3_wilgotnosc') %}
+                    {% set t = states('sensor.aeronode_s3_temperatura') | float(20) %}
+                    {% set rh = [[states('sensor.aeronode_s3_wilgotnosc') | float(50), 1] | max, 100] | min %}
+                    {% set a = 17.625 %}
+                    {% set b = 243.04 %}
+                    {% set alpha = log(rh / 100.0) + ((a * t) / (b + t)) %}
+                    Punkt rosy: {{ ((b * alpha) / (a - alpha)) | round(1) }} °C
                   {% else %}
                     Punkt rosy: —
                   {% endif %}
                 tap_action:
                   action: more-info
-                  entity: sensor.aeronode_s3_punkt_rosy
               - type: template
+                entity: sensor.aeronode_s3_komfort_cieplny
                 icon: mdi:home-thermometer-outline
                 icon_color: >-
-                  {% set k = states('sensor.aeronode_s3_komfort_cieplny') %}
+                  {% if has_value('sensor.aeronode_s3_komfort_cieplny') %}
+                    {% set k = states('sensor.aeronode_s3_komfort_cieplny') %}
+                  {% elif has_value('sensor.aeronode_s3_temperatura') and has_value('sensor.aeronode_s3_wilgotnosc') %}
+                    {% set t = states('sensor.aeronode_s3_temperatura') | float(20) %}
+                    {% set rh = [[states('sensor.aeronode_s3_wilgotnosc') | float(50), 1] | max, 100] | min %}
+                    {% set a = 17.625 %}
+                    {% set b = 243.04 %}
+                    {% set alpha = log(rh / 100.0) + ((a * t) / (b + t)) %}
+                    {% set dew = (b * alpha) / (a - alpha) %}
+                    {% set k = 'Ryzyko kondensacji' if (t - dew) <= 2.0 else ('Zbyt sucho' if rh < 35 else ('Zbyt wilgotno' if rh > 65 else ('Chłodno' if t < 19 else ('Ciepło' if t > 25 else 'Optymalnie')))) %}
+                  {% else %}
+                    {% set k = '' %}
+                  {% endif %}
                   {{ 'green' if k == 'Optymalnie' else ('amber' if k in ['Zbyt sucho', 'Zbyt wilgotno', 'Chłodno', 'Ciepło'] else ('red' if k == 'Ryzyko kondensacji' else 'grey')) }}
                 content: >-
-                  {{ states('sensor.aeronode_s3_komfort_cieplny') if has_value('sensor.aeronode_s3_komfort_cieplny') else 'Komfort: —' }}
+                  {% if has_value('sensor.aeronode_s3_komfort_cieplny') %}
+                    {{ states('sensor.aeronode_s3_komfort_cieplny') }}
+                  {% elif has_value('sensor.aeronode_s3_temperatura') and has_value('sensor.aeronode_s3_wilgotnosc') %}
+                    {% set t = states('sensor.aeronode_s3_temperatura') | float(20) %}
+                    {% set rh = [[states('sensor.aeronode_s3_wilgotnosc') | float(50), 1] | max, 100] | min %}
+                    {% set a = 17.625 %}
+                    {% set b = 243.04 %}
+                    {% set alpha = log(rh / 100.0) + ((a * t) / (b + t)) %}
+                    {% set dew = (b * alpha) / (a - alpha) %}
+                    {{ 'Ryzyko kondensacji' if (t - dew) <= 2.0 else ('Zbyt sucho' if rh < 35 else ('Zbyt wilgotno' if rh > 65 else ('Chłodno' if t < 19 else ('Ciepło' if t > 25 else 'Optymalnie')))) }}
+                  {% else %}
+                    Komfort: —
+                  {% endif %}
+                tap_action:
+                  action: more-info
               - type: template
                 icon: aurora:recuperator
                 icon_color: >-
@@ -667,6 +716,7 @@ views:
                 name: Wywiew LWZ
                 color: "#a855f7"
                 float_precision: 1
+              # Wymaga pakietu /config/packages/aurora_aeronode_s3.yaml (historia z Recordera)
               - entity: sensor.aeronode_s3_punkt_rosy
                 name: Punkt rosy (SCD41)
                 color: "#38bdf8"

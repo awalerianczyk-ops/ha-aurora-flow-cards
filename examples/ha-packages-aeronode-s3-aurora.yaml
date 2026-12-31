@@ -14,6 +14,10 @@
 #    i przywraca bazowy bieg wentylacji.
 # 4. Domyślnie bez limitu ciszy nocnej (maks. bieg 3 przez całą dobę). Opcję
 #    ograniczenia nocnego można włączyć w każdej chwili z poziomu pop-upu.
+# 5. Wymagany wpis w /config/configuration.yaml:
+#      homeassistant:
+#        packages: !include_dir_named packages
+#    Po wgraniu pliku do /config/packages/aurora_aeronode_s3.yaml zrestartuj HA.
 # ==============================================================================
 
 input_select:
@@ -164,8 +168,8 @@ template:
              and has_value('sensor.aeronode_s3_wilgotnosc')
              and (states('sensor.aeronode_s3_wilgotnosc') | float(0)) > 0 }}
         state: >-
-          {% set t = states('sensor.aeronode_s3_temperatura') | float %}
-          {% set rh = states('sensor.aeronode_s3_wilgotnosc') | float %}
+          {% set t = states('sensor.aeronode_s3_temperatura') | float(20) %}
+          {% set rh = [[states('sensor.aeronode_s3_wilgotnosc') | float(50), 1] | max, 100] | min %}
           {% set a = 17.625 %}
           {% set b = 243.04 %}
           {% set alpha = log(rh / 100.0) + ((a * t) / (b + t)) %}
@@ -178,9 +182,11 @@ template:
           {{ has_value('sensor.aeronode_s3_temperatura')
              and has_value('sensor.aeronode_s3_wilgotnosc') }}
         state: >-
-          {% set t = states('sensor.aeronode_s3_temperatura') | float %}
-          {% set rh = states('sensor.aeronode_s3_wilgotnosc') | float %}
-          {% set dew = states('sensor.aeronode_s3_punkt_rosy') | float(t - 10) %}
+          {% set t = states('sensor.aeronode_s3_temperatura') | float(20) %}
+          {% set rh = [[states('sensor.aeronode_s3_wilgotnosc') | float(50), 1] | max, 100] | min %}
+          {% set alpha = log(rh / 100.0) + ((17.625 * t) / (243.04 + t)) %}
+          {% set dew_calc = (243.04 * alpha) / (17.625 - alpha) %}
+          {% set dew = states('sensor.aeronode_s3_punkt_rosy') | float(dew_calc) %}
           {% if (t - dew) <= 2.0 %}
             Ryzyko kondensacji
           {% elif rh < 35 %}
@@ -195,12 +201,20 @@ template:
             Optymalnie
           {% endif %}
         attributes:
-          temperatura_c: "{{ states('sensor.aeronode_s3_temperatura') | float(0) | round(1) }}"
-          wilgotnosc_pct: "{{ states('sensor.aeronode_s3_wilgotnosc') | float(0) | round(1) }}"
-          punkt_rosy_c: "{{ states('sensor.aeronode_s3_punkt_rosy') | float(0) | round(1) }}"
+          temperatura_c: "{{ states('sensor.aeronode_s3_temperatura') | float(20) | round(1) }}"
+          wilgotnosc_pct: "{{ [[states('sensor.aeronode_s3_wilgotnosc') | float(50), 1] | max, 100] | min | round(1) }}"
+          punkt_rosy_c: >-
+            {% set t = states('sensor.aeronode_s3_temperatura') | float(20) %}
+            {% set rh = [[states('sensor.aeronode_s3_wilgotnosc') | float(50), 1] | max, 100] | min %}
+            {% set alpha = log(rh / 100.0) + ((17.625 * t) / (243.04 + t)) %}
+            {% set dew_calc = (243.04 * alpha) / (17.625 - alpha) %}
+            {{ states('sensor.aeronode_s3_punkt_rosy') | float(dew_calc) | round(1) }}
           zapas_do_punktu_rosy_k: >-
-            {% set t = states('sensor.aeronode_s3_temperatura') | float(0) %}
-            {% set dew = states('sensor.aeronode_s3_punkt_rosy') | float(0) %}
+            {% set t = states('sensor.aeronode_s3_temperatura') | float(20) %}
+            {% set rh = [[states('sensor.aeronode_s3_wilgotnosc') | float(50), 1] | max, 100] | min %}
+            {% set alpha = log(rh / 100.0) + ((17.625 * t) / (243.04 + t)) %}
+            {% set dew_calc = (243.04 * alpha) / (17.625 - alpha) %}
+            {% set dew = states('sensor.aeronode_s3_punkt_rosy') | float(dew_calc) %}
             {{ (t - dew) | round(1) }}
 
 script:
