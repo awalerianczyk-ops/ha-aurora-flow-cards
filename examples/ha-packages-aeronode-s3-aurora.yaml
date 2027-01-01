@@ -1,6 +1,6 @@
 # ==============================================================================
 # AURORA AERONODE S3 — Pakiet Pomocników, Master AQ, Analityki i Integracji
-#                      Stiebel Eltron LWZ 8 CS Premium (v2.5.0)
+#                      Stiebel Eltron LWZ 8 CS Premium (v2.5.1)
 # Umieść w: /config/packages/aurora_aeronode_s3.yaml
 #
 # KLUCZOWE ZASADY BEZPIECZEŃSTWA (Stiebel Eltron LWZ 8 CS Premium / stiebel_eltron_isg):
@@ -13,6 +13,10 @@
 #    podbija `fan_level_day` (ST.WENT.POW) oraz opcjonalnie `fan_level_night`
 #    (z pominięciem zapisu gdy bieg już jest docelowy i pauzą 800 ms między
 #    zapisami na magistrali CAN ISG), a na koniec przywraca zapisane biegi.
+#    Dodatkowe bezpieczniki EEPROM (v2.5.1): cooldown po zakończeniu Boostu
+#    (`timer.aeronode_lwz_boost_cooldown`), dobowy limit auto-cykli
+#    (`input_number.aeronode_lwz_boost_max_cykli_dzien`) oraz strażnik histerezy
+#    (min. 100 ppm dla CO₂ i 20 pkt dla IAQ). Ręczny Boost omija limity.
 # 3. Czujnik AeroNode S3 jest mobilny: brak na sztywno wpisanych nazw pokoi.
 #    Wybór pozycji "Na zewnątrz (kalibracja)" wyklucza go z `Master AQ`
 #    (gdy jest jedynym czujnikiem w strefie — wstrzymuje auto-Boost i przywraca
@@ -146,6 +150,22 @@ input_number:
     step: 5
     unit_of_measurement: "min"
     initial: 30
+  aeronode_lwz_boost_cooldown_min:
+    name: "Ochrona EEPROM — Cooldown po Booscie"
+    icon: mdi:timer-sand
+    min: 0
+    max: 120
+    step: 5
+    unit_of_measurement: "min"
+    initial: 25
+  aeronode_lwz_boost_max_cykli_dzien:
+    name: "Ochrona EEPROM — Maks. auto-cykli Boost / dobę"
+    icon: mdi:shield-lock-outline
+    min: 1
+    max: 24
+    step: 1
+    unit_of_measurement: "cykli"
+    initial: 8
   aeronode_lwz_saved_fan_day:
     name: "Zapamiętany bieg bazowy LWZ — Dzień"
     icon: mdi:content-save-outline
@@ -203,6 +223,11 @@ timer:
     name: "AeroNode → LWZ Timer Boostu"
     icon: mdi:fan-clock
     duration: "00:30:00"
+    restore: true
+  aeronode_lwz_boost_cooldown:
+    name: "AeroNode → LWZ Cooldown EEPROM"
+    icon: mdi:timer-sand
+    duration: "00:25:00"
     restore: true
 
 sensor:
@@ -1209,6 +1234,14 @@ script:
               entity_id: "{{ climate_entity }}"
             data:
               fan_mode: "{{ target_fan_mode }}"
+      - if:
+          - condition: state
+            entity_id: timer.aeronode_lwz_boost_cooldown
+            state: "active"
+        then:
+          - action: timer.cancel
+            target:
+              entity_id: timer.aeronode_lwz_boost_cooldown
       - action: input_boolean.turn_on
         target:
           entity_id: input_boolean.aeronode_lwz_boost_aktywny
@@ -1360,6 +1393,17 @@ script:
           - action: input_boolean.turn_off
             target:
               entity_id: input_boolean.aeronode_lwz_boost_aktywny
+          - if:
+              - condition: template
+                value_template: "{{ (states('input_number.aeronode_lwz_boost_cooldown_min') | int(25)) > 0 }}"
+            then:
+              - action: timer.start
+                target:
+                  entity_id: timer.aeronode_lwz_boost_cooldown
+                data:
+                  duration: >-
+                    {% set mins = states('input_number.aeronode_lwz_boost_cooldown_min') | int(25) %}
+                    {{ '%02d:%02d:00' | format(mins // 60, mins % 60) }}
           - action: logbook.log
             data:
               name: "AeroNode → LWZ Boost"
@@ -1413,9 +1457,11 @@ automation:
           minutes: 5
       - trigger: template
         value_template: >-
+          {% set co2_stop = states('input_number.aeronode_lwz_co2_stop') | float(850) %}
+          {% set pred_floor = [950, co2_stop + 100] | max %}
           {{ has_value('sensor.aeronode_master_co2')
              and has_value('sensor.aeronode_master_tempo_co2')
-             and (states('sensor.aeronode_master_co2') | float(0)) >= 950
+             and (states('sensor.aeronode_master_co2') | float(0)) >= pred_floor
              and (states('sensor.aeronode_master_tempo_co2') | float(0))
                  >= (states('input_number.aeronode_lwz_co2_tempo_start') | float(150)) }}
         for:
@@ -1428,6 +1474,13 @@ automation:
         from: "Na zewnątrz (kalibracja)"
       - trigger: state
         entity_id: input_select.aeronode_lwz_tryb_strefowy
+      - trigger: event
+        event_type: timer.finished
+        event_data:
+          entity_id: timer.aeronode_lwz_boost_cooldown
+      - trigger: state
+        entity_id: sensor.aeronode_lwz_boost_cykle_dzis
+        to: "0"
     conditions:
       - condition: state
         entity_id: input_boolean.aeronode_lwz_auto_wietrzenie
@@ -1435,6 +1488,21 @@ automation:
       - condition: state
         entity_id: input_boolean.aeronode_lwz_boost_aktywny
         state: "off"
+      - condition: state
+        entity_id: timer.aeronode_lwz_boost_cooldown
+        state: "idle"
+      - condition: template
+        value_template: >-
+          {% set max_c = states('input_number.aeronode_lwz_boost_max_cykli_dzien') | int(8) %}
+          {% set cur_c = states('sensor.aeronode_lwz_boost_cykle_dzis') | int(0) %}
+          {{ cur_c < max_c }}
+      - condition: template
+        value_template: >-
+          {% set co2_gap = (states('input_number.aeronode_lwz_co2_start') | float(1100))
+                           - (states('input_number.aeronode_lwz_co2_stop') | float(850)) %}
+          {% set iaq_gap = (states('input_number.aeronode_lwz_iaq_start') | float(120))
+                           - (states('input_number.aeronode_lwz_iaq_stop') | float(80)) %}
+          {{ co2_gap >= 100 and iaq_gap >= 20 }}
       - condition: template
         value_template: "{{ has_value('sensor.aeronode_master_co2') }}"
       - condition: template
@@ -1445,12 +1513,14 @@ automation:
         value_template: >-
           {% set co2 = states('sensor.aeronode_master_co2') | float(0) %}
           {% set co2_start = states('input_number.aeronode_lwz_co2_start') | float(1100) %}
+          {% set co2_stop = states('input_number.aeronode_lwz_co2_stop') | float(850) %}
+          {% set pred_floor = [950, co2_stop + 100] | max %}
           {% set iaq_ok = has_value('sensor.aeronode_master_iaq') %}
           {% set iaq = states('sensor.aeronode_master_iaq') | float(0) %}
           {% set iaq_start = states('input_number.aeronode_lwz_iaq_start') | float(120) %}
           {% set rate = states('sensor.aeronode_master_tempo_co2') | float(0) %}
           {% set rate_start = states('input_number.aeronode_lwz_co2_tempo_start') | float(150) %}
-          {{ co2 >= co2_start or (iaq_ok and iaq >= iaq_start) or (co2 >= 950 and rate >= rate_start) }}
+          {{ co2 >= co2_start or (iaq_ok and iaq >= iaq_start) or (co2 >= pred_floor and rate >= rate_start) }}
     actions:
       - action: script.aeronode_lwz_uruchom_boost
 
@@ -1536,6 +1606,44 @@ automation:
              or (state_attr('sensor.aeronode_master_co2', 'liczba_czujnikow') | int(0)) == 0 }}
     actions:
       - action: script.aeronode_lwz_przywracanie_biegu
+
+  - id: aeronode_lwz_alert_limit_eeprom
+    alias: "AeroNode → LWZ: Powiadomienie o limicie dobowym EEPROM"
+    mode: single
+    triggers:
+      - id: cap_hit
+        trigger: template
+        value_template: >-
+          {{ is_state('input_boolean.aeronode_lwz_auto_wietrzenie', 'on')
+             and has_value('sensor.aeronode_lwz_boost_cykle_dzis')
+             and (states('sensor.aeronode_lwz_boost_cykle_dzis') | int(0))
+                 >= (states('input_number.aeronode_lwz_boost_max_cykli_dzien') | int(8)) }}
+      - id: cap_reset
+        trigger: state
+        entity_id: sensor.aeronode_lwz_boost_cykle_dzis
+        to: "0"
+    actions:
+      - choose:
+          - conditions:
+              - condition: trigger
+                id: cap_hit
+            sequence:
+              - action: persistent_notification.create
+                data:
+                  notification_id: aeronode_lwz_eeprom_cap
+                  title: "AeroNode → LWZ: osiągnięto dzienny limit Auto-Boost (EEPROM)"
+                  message: >-
+                    Wykonano {{ states('sensor.aeronode_lwz_boost_cykle_dzis') | int(0) }} /
+                    {{ states('input_number.aeronode_lwz_boost_max_cykli_dzien') | int(8) }}
+                    cykli Boost dziś. Automatyczny Boost został wstrzymany do północy,
+                    aby chronić pamięć EEPROM centrali LWZ. Ręczny Boost nadal pozostaje dostępny.
+          - conditions:
+              - condition: trigger
+                id: cap_reset
+            sequence:
+              - action: persistent_notification.dismiss
+                data:
+                  notification_id: aeronode_lwz_eeprom_cap
 
   - id: aeronode_s3_zapisz_date_frc
     alias: "AeroNode S3 → Zapisz datę ręcznej kalibracji CO2 (FRC)"
