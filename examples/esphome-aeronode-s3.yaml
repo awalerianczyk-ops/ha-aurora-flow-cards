@@ -1,0 +1,226 @@
+# ==============================================================================
+# ESPHome — AeroNode S3 (mobilny czujnik jakości powietrza, bez ekranu)
+# Sprzęt:
+#   - YD-ESP32-23 V1.3 (klon ESP32-S3-DevKitC-1 N16R8, 16 MB Flash, 8 MB Octal PSRAM)
+#   - Hailege SCD41 (I2C 0x62, GPIO8 SDA / GPIO9 SCL) — CO2, T, RH
+#   - Soldered BME688 333203 (I2C 0x76, Bosch BSEC2) — hPa, VOC, IAQ, bVOC
+#
+# ZASADY BEZPIECZEŃSTWA (zero haseł w repozytorium):
+#   - Zdefiniuj sekrety w lokalnym `secrets.yaml` w ESPHome:
+#       wifi_ssid, wifi_password, aeronode_s3_api_key, aeronode_s3_ap_password
+#   - Aby nie parować urządzenia od nowa w HA, wklej swój dotychczasowy klucz
+#     `api.encryption.key` do `secrets.yaml` jako `aeronode_s3_api_key`.
+#   - Zostawiono `framework: arduino`, aby aktualizacja weszła przez OTA bez USB.
+# ==============================================================================
+
+esphome:
+  name: aeronode-s3
+  friendly_name: aeronode-s3
+  platformio_options:
+    board_build.arduino.memory_type: qio_opi
+    board_build.flash_mode: qio
+
+esp32:
+  board: esp32-s3-devkitc-1
+  variant: esp32s3
+  flash_size: 16MB
+  framework:
+    type: arduino
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+logger:
+
+api:
+  encryption:
+    # Wstaw swój obecny klucz szyfrowania z ESPHome do secrets.yaml
+    key: !secret aeronode_s3_api_key
+
+ota:
+  - platform: esphome
+    # Opcjonalnie ustaw hasło OTA w secrets.yaml:
+    # password: !secret aeronode_s3_ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "aeronode-s3 Fallback Hotspot"
+    password: !secret aeronode_s3_ap_password
+
+captive_portal:
+
+# Bluetooth Proxy dla Home Assistant (wykorzystuje 2 rdzenie i 8 MB PSRAM w ESP32-S3)
+esp32_ble_tracker:
+  scan_parameters:
+    active: true
+
+bluetooth_proxy:
+  active: true
+
+# Współdzielona magistrala I2C (3.3 V)
+i2c:
+  id: bus_i2c
+  sda: GPIO8
+  scl: GPIO9
+  frequency: 100kHz
+  scan: true
+
+# Soldered BME688 (333203) — algorytm Bosch BSEC2
+bme68x_bsec2_i2c:
+  id: bme688_hub
+  i2c_id: bus_i2c
+  address: 0x76
+  model: bme688
+  # 4d przyspiesza adaptację tła VOC dla czujnika przenoszonego między strefami
+  operating_age: 4d
+  sample_rate: LP
+  supply_voltage: 3.3V
+  # Punkt startowy kompensacji grzałki MOX — dostrój do SCD41 po ok. 1 h stabilizacji
+  temperature_offset: 2.5
+
+sensor:
+  # Hailege SCD41 — główny pomiar CO2 oraz temperatury i wilgotności
+  - platform: scd4x
+    id: scd41_sensor
+    i2c_id: bus_i2c
+    address: 0x62
+    update_interval: 30s
+    # low_power_periodic (co 30 s) ogranicza samonagrzewanie i poprawia T/RH
+    measurement_mode: low_power_periodic
+    # Wyłączone ASC — zapobiega zaniżaniu CO2, gdy w domu nie ma ~420 ppm
+    automatic_self_calibration: false
+    # Punkt startowy — dostrój względem termometru referencyjnego po 1 h pracy
+    temperature_offset: 1.8
+    # Dynamiczna kompensacja ciśnienia absolutnego (stacyjnego hPa) z BME688
+    ambient_pressure_compensation_source: bme688_pressure
+    co2:
+      id: scd41_co2
+      name: "Stężenie CO2"
+      accuracy_decimals: 0
+      filters:
+        - sliding_window_moving_average:
+            window_size: 3
+            send_every: 1
+    temperature:
+      id: scd41_temp
+      name: "Temperatura"
+      accuracy_decimals: 1
+    humidity:
+      id: scd41_hum
+      name: "Wilgotność"
+      accuracy_decimals: 1
+
+  - platform: bme68x_bsec2
+    bme68x_bsec2_id: bme688_hub
+    pressure:
+      id: bme688_pressure
+      name: "Ciśnienie atmosferyczne"
+      accuracy_decimals: 1
+    gas_resistance:
+      id: bme688_gas
+      name: "Rezystancja gazu VOC"
+      accuracy_decimals: 0
+    iaq:
+      id: bme688_iaq
+      name: "Indeks IAQ (VOC)"
+      accuracy_decimals: 0
+    breath_voc_equivalent:
+      name: "Ekwiwalent bVOC"
+      accuracy_decimals: 2
+    co2_equivalent:
+      name: "Szacowane eCO2 (BME688)"
+      entity_category: diagnostic
+    temperature:
+      name: "Temperatura (BME688)"
+      entity_category: diagnostic
+      accuracy_decimals: 1
+    humidity:
+      name: "Wilgotność (BME688)"
+      entity_category: diagnostic
+      accuracy_decimals: 1
+
+  - platform: wifi_signal
+    name: "Sygnał Wi-Fi"
+    update_interval: 60s
+    entity_category: diagnostic
+
+text_sensor:
+  - platform: template
+    name: "Jakość powietrza"
+    icon: "mdi:air-filter"
+    update_interval: 30s
+    lambda: |-
+      if (!id(scd41_co2).has_state()) {
+        return {"Inicjalizacja"};
+      }
+      float co2 = id(scd41_co2).state;
+      if (co2 < 1000.0f) {
+        return {"Świeże powietrze"};
+      } else if (co2 < 1400.0f) {
+        return {"Umiarkowane"};
+      }
+      return {"Wysokie — przewietrz"};
+
+  - platform: bme68x_bsec2
+    bme68x_bsec2_id: bme688_hub
+    iaq_accuracy:
+      id: bme688_iaq_accuracy
+      name: "Dokładność kalibracji IAQ"
+      entity_category: diagnostic
+
+  - platform: template
+    name: "Ocena VOC (BME688)"
+    icon: "mdi:chemical-weapon"
+    update_interval: 30s
+    lambda: |-
+      if (!id(bme688_iaq).has_state()) {
+        return {"Kalibracja"};
+      }
+      if (id(bme688_iaq_accuracy).has_state() && id(bme688_iaq_accuracy).state == "Stabilizing") {
+        return {"Stabilizacja"};
+      }
+      float iaq = id(bme688_iaq).state;
+      if (iaq <= 50.0f) return {"Doskonałe"};
+      if (iaq <= 100.0f) return {"Dobre"};
+      if (iaq <= 150.0f) return {"Lekko zanieczyszczone"};
+      if (iaq <= 200.0f) return {"Umiarkowanie zanieczyszczone"};
+      return {"Silnie zanieczyszczone"};
+
+button:
+  # Zachowana nazwa (420 ppm) utrzymuje zgodność entity_id w HA i dashboardzie;
+  # cel FRC ustawiono na 425 ppm (bliżej realnego tła zewnętrznego 2026/2027).
+  - platform: template
+    name: "Kalibracja wymuszona CO2 (420 ppm)"
+    id: aeronode_s3_frc_button
+    icon: "mdi:target-variant"
+    entity_category: config
+    on_press:
+      then:
+        - logger.log: "Uruchamianie ręcznej kalibracji wymuszonej SCD41 (FRC 425 ppm)..."
+        - scd4x.perform_forced_calibration:
+            id: scd41_sensor
+            value: 425
+
+  # Jednorazowe czyszczenie przesunięcia ASC z EEPROM SCD41 (przywraca kalibrację
+  # fabryczną Sensiriona). W ESPHome scd4x.factory_reset nie wznawia pomiarów,
+  # dlatego po 1.5 s automatycznie uruchamiany jest restart płytki.
+  - platform: template
+    name: "Reset fabryczny SCD41"
+    id: aeronode_s3_scd41_factory_reset
+    icon: "mdi:restore-alert"
+    entity_category: config
+    on_press:
+      then:
+        - logger.log: "Reset fabryczny SCD41 — czyszczenie korekty EEPROM..."
+        - scd4x.factory_reset:
+            id: scd41_sensor
+        - delay: 1500ms
+        - button.press: aeronode_s3_restart_button
+
+  - platform: restart
+    id: aeronode_s3_restart_button
+    name: "Restart czujnika"
+    entity_category: diagnostic

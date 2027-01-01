@@ -41,7 +41,6 @@ input_boolean:
   aeronode_lwz_auto_wietrzenie:
     name: "AeroNode → LWZ Auto-Wietrzenie (CO2 / IAQ)"
     icon: mdi:fan-auto
-    initial: false
   aeronode_lwz_boost_aktywny:
     name: "AeroNode → LWZ Boost aktywny (wewnętrzna flaga)"
     icon: mdi:fan-speed-3
@@ -137,6 +136,11 @@ input_datetime:
     has_date: false
     has_time: true
     initial: "07:00:00"
+  aeronode_s3_ostatnia_kalibracja_frc:
+    name: "AeroNode S3 — Ostatnia kalibracja CO2 (FRC)"
+    icon: mdi:calendar-check-outline
+    has_date: true
+    has_time: true
 
 timer:
   aeronode_lwz_boost_timer:
@@ -610,3 +614,56 @@ automation:
              or is_state('timer.aeronode_lwz_boost_timer', 'idle') }}
     actions:
       - action: script.aeronode_lwz_przywracanie_biegu
+
+  - id: aeronode_s3_zapisz_date_frc
+    alias: "AeroNode S3 → Zapisz datę ręcznej kalibracji CO2 (FRC)"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: button.aeronode_s3_kalibracja_wymuszona_co2_420_ppm
+    conditions:
+      - condition: template
+        value_template: >-
+          {{ trigger.to_state is not none
+             and trigger.to_state.state not in ['unknown', 'unavailable']
+             and trigger.from_state is not none
+             and trigger.from_state.state not in ['unknown', 'unavailable'] }}
+    actions:
+      - action: input_datetime.set_datetime
+        target:
+          entity_id: input_datetime.aeronode_s3_ostatnia_kalibracja_frc
+        data:
+          datetime: "{{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
+      - action: persistent_notification.dismiss
+        data:
+          notification_id: aeronode_s3_frc_reminder
+      - action: logbook.log
+        data:
+          name: "AeroNode S3 FRC"
+          entity_id: input_datetime.aeronode_s3_ostatnia_kalibracja_frc
+          message: "Zapisano datę ręcznej kalibracji CO₂ (FRC)."
+
+  - id: aeronode_s3_przypomnienie_frc_14d
+    alias: "AeroNode S3 → Przypomnienie o kalibracji CO2 (co 14 dni)"
+    mode: single
+    triggers:
+      - trigger: time
+        at: "10:00:00"
+    conditions:
+      - condition: template
+        value_template: >-
+          {% set ts = state_attr('input_datetime.aeronode_s3_ostatnia_kalibracja_frc', 'timestamp') | float(0) %}
+          {{ ts <= 0 or (as_timestamp(now()) - ts) >= (14 * 86400) }}
+    actions:
+      - action: persistent_notification.create
+        data:
+          notification_id: aeronode_s3_frc_reminder
+          title: "AeroNode S3: przypomnienie o kalibracji CO₂ (co 14 dni)"
+          message: >-
+            {% set ts = state_attr('input_datetime.aeronode_s3_ostatnia_kalibracja_frc', 'timestamp') | float(0) %}
+            {% if ts > 0 %}
+              Minęło {{ ((as_timestamp(now()) - ts) / 86400) | int(0) }} dni od ostatniej ręcznej kalibracji CO₂ (FRC).
+            {% else %}
+              Nie zapisano jeszcze daty ręcznej kalibracji CO₂ (FRC).
+            {% endif %}
+            Wystaw AeroNode S3 na świeże powietrze na 5–10 min, ustaw miejsce postoju na „Na zewnątrz (kalibracja)” i naciśnij przycisk FRC w zakładce Diagnostyka (autokalibracja ASC jest wyłączona).

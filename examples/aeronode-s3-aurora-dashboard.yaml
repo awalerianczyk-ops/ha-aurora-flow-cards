@@ -203,7 +203,7 @@ views:
                 show: false
               annotations:
                 yaxis:
-                  - y: 1000
+                  - "y": 1000
                     borderColor: "#fbbf24"
                     strokeDashArray: 4
                     label:
@@ -213,7 +213,7 @@ views:
                         color: "#0f172a"
                         background: "#fbbf24"
                         fontSize: "10px"
-                  - y: 1400
+                  - "y": 1400
                     borderColor: "#f87171"
                     strokeDashArray: 4
                     label:
@@ -338,7 +338,7 @@ views:
                 show: false
               annotations:
                 yaxis:
-                  - y: 50
+                  - "y": 50
                     borderColor: "#2dd4bf"
                     strokeDashArray: 4
                     label:
@@ -348,7 +348,7 @@ views:
                         color: "#0f172a"
                         background: "#2dd4bf"
                         fontSize: "10px"
-                  - y: 100
+                  - "y": 100
                     borderColor: "#fbbf24"
                     strokeDashArray: 4
                     label:
@@ -358,7 +358,7 @@ views:
                         color: "#0f172a"
                         background: "#fbbf24"
                         fontSize: "10px"
-                  - y: 150
+                  - "y": 150
                     borderColor: "#f87171"
                     strokeDashArray: 4
                     label:
@@ -620,10 +620,10 @@ views:
                 show: false
               annotations:
                 yaxis:
-                  - y: 1000
+                  - "y": 1000
                     borderColor: "#fbbf24"
                     strokeDashArray: 4
-                  - y: 1400
+                  - "y": 1400
                     borderColor: "#f87171"
                     strokeDashArray: 4
             grid_options:
@@ -688,13 +688,13 @@ views:
                 show: false
               annotations:
                 yaxis:
-                  - y: 50
+                  - "y": 50
                     borderColor: "#2dd4bf"
                     strokeDashArray: 4
-                  - y: 100
+                  - "y": 100
                     borderColor: "#fbbf24"
                     strokeDashArray: 4
-                  - y: 150
+                  - "y": 150
                     borderColor: "#f87171"
                     strokeDashArray: 4
             grid_options:
@@ -1078,7 +1078,9 @@ views:
           - type: custom:mushroom-template-card
             entity: button.aeronode_s3_kalibracja_wymuszona_co2_420_ppm
             primary: "Kalibracja wymuszona SCD41 (FRC 420 ppm)"
-            secondary: "Uruchamiać wyłącznie na świeżym powietrzu (min. 3–5 min stabilizacji). Wyłącz najpierw auto-wietrzenie lub ustaw miejsce postoju na „Na zewnątrz (kalibracja)”."
+            secondary: >-
+              Uruchamiać wyłącznie na świeżym powietrzu (min. 5–10 min stabilizacji). Wyłącz najpierw auto-wietrzenie lub ustaw miejsce postoju na „Na zewnątrz (kalibracja)”.
+              {%- if has_value('input_datetime.aeronode_s3_ostatnia_kalibracja_frc') %} Ostatnia FRC: {{ states('input_datetime.aeronode_s3_ostatnia_kalibracja_frc')[:10] }}.{% endif %}
             icon: mdi:tune-vertical
             color: amber
             multiline_secondary: true
@@ -1088,22 +1090,54 @@ views:
               target:
                 entity_id: button.aeronode_s3_kalibracja_wymuszona_co2_420_ppm
               confirmation:
-                text: "Czy AeroNode S3 stoi na świeżym powietrzu (~420 ppm) od min. 3–5 minut? Wykonać kalibrację wymuszoną FRC 420 ppm?"
+                text: "Czy AeroNode S3 stoi na świeżym powietrzu (~425 ppm) od min. 5–10 minut? Wykonać kalibrację wymuszoną FRC?"
             icon_tap_action:
               action: perform-action
               perform_action: button.press
               target:
                 entity_id: button.aeronode_s3_kalibracja_wymuszona_co2_420_ppm
               confirmation:
-                text: "Czy AeroNode S3 stoi na świeżym powietrzu (~420 ppm) od min. 3–5 minut? Wykonać kalibrację wymuszoną FRC 420 ppm?"
+                text: "Czy AeroNode S3 stoi na świeżym powietrzu (~425 ppm) od min. 5–10 minut? Wykonać kalibrację wymuszoną FRC?"
             grid_options:
-              columns: 6
+              columns: 4
             card_mod:
               style: |
                 ha-card {
                   background: rgba(15, 23, 42, 0.68) !important;
                   backdrop-filter: blur(14px);
                   border: 1px solid rgba(251, 191, 36, 0.28) !important;
+                  border-radius: 20px !important;
+                }
+
+          - type: custom:mushroom-template-card
+            entity: button.aeronode_s3_reset_fabryczny_scd41
+            primary: "Reset fabryczny SCD41"
+            secondary: "Jednorazowo kasuje przesunięcie ASC z EEPROM czujnika SCD41 i automatycznie restartuje płytkę po 1,5 s (wymaga wgrania nowego YAML ESPHome)."
+            icon: mdi:restore-alert
+            color: orange
+            multiline_secondary: true
+            tap_action:
+              action: perform-action
+              perform_action: button.press
+              target:
+                entity_id: button.aeronode_s3_reset_fabryczny_scd41
+              confirmation:
+                text: "Czy wykonać reset fabryczny SCD41? Wykasuje korektę ASC z EEPROM i zrestartuje czujnik AeroNode S3."
+            icon_tap_action:
+              action: perform-action
+              perform_action: button.press
+              target:
+                entity_id: button.aeronode_s3_reset_fabryczny_scd41
+              confirmation:
+                text: "Czy wykonać reset fabryczny SCD41? Wykasuje korektę ASC z EEPROM i zrestartuje czujnik AeroNode S3."
+            grid_options:
+              columns: 4
+            card_mod:
+              style: |
+                ha-card {
+                  background: rgba(15, 23, 42, 0.68) !important;
+                  backdrop-filter: blur(14px);
+                  border: 1px solid rgba(251, 146, 60, 0.28) !important;
                   border-radius: 20px !important;
                 }
 
@@ -1129,7 +1163,7 @@ views:
               confirmation:
                 text: "Czy na pewno zrestartować czujnik AeroNode S3?"
             grid_options:
-              columns: 6
+              columns: 4
             card_mod:
               style: |
                 ha-card {
