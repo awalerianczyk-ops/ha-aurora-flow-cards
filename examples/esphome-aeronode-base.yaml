@@ -1,0 +1,373 @@
+# ==============================================================================
+# ESPHome — Wspólny szablon bazowy AeroNode (SCD41 + BME688 BSEC2, bez ekranu)
+# Dołączany z pliku konkretnego węzła przez:
+#   packages:
+#     base: !include esphome-aeronode-base.yaml
+#
+# Sprzęt referencyjny:
+#   - YD-ESP32-23 V1.3 (klon ESP32-S3-DevKitC-1 N16R8, 16 MB Flash, 8 MB Octal PSRAM)
+#   - Hailege SCD41 (I2C 0x62) — CO2 (NDIR), temperatura, wilgotność
+#   - Soldered BME688 333203 (I2C 0x76, Bosch BSEC2) — hPa, VOC, IAQ, bVOC
+#
+# KOREKTY DWUKIERUNKOWE (-10.0 ... +10.0 °C, intuicyjny znak):
+#   - Wartość UJEMNA (np. -0.2 lub -1.5) OBNIŻA odczyt temperatury:
+#       przekazywana jest jako dodatni offset sprzętowy chipa (-korekta >= 0),
+#       bezpieczny dla uint16_t SCD41 i BSEC_INPUT_HEATSOURCE BME688.
+#       Chip sam koryguje T i RH sprzętowo.
+#   - Wartość DODATNIA (np. +0.4) PODNOSI odczyt temperatury:
+#       offset sprzętowy ustawiany jest na 0.0, temperatura dostaje +korekta
+#       programowo, a wilgotność względna przeliczana jest fizycznym wzorem
+#       Magnusa na podstawie surowej temperatury zapisanej w `globals:`.
+#   - Brak zapisów do EEPROM SCD41 (re-init wyłącznie w RAM przy zmianie).
+#
+# Sekcje `api:` i `wifi:` definiuje wyłącznie plik konkretnego węzła (secrets.yaml).
+# ==============================================================================
+
+substitutions:
+  node_name: aeronode-s3
+  friendly_name: aeronode-s3
+  i2c_sda: GPIO8
+  i2c_scl: GPIO9
+  bsec_operating_age: 4d
+  # Intuicyjna korekta domyślna: ujemna obniża odczyt, dodatnia podnosi
+  scd41_temp_corr_default: "-0.2"
+  scd41_hum_corr_default: "0.0"
+  bme688_temp_corr_default: "0.0"
+  # Sprzętowy offset startowy (>= 0.0), spójny z korektą domyślną
+  scd41_hw_offset_default: "0.2"
+  bme688_hw_offset_default: "0.0"
+
+esphome:
+  name: ${node_name}
+  friendly_name: ${friendly_name}
+  platformio_options:
+    board_build.arduino.memory_type: qio_opi
+    board_build.flash_mode: qio
+  # priority 700: po odtworzeniu number z flash (800), przed startem SCD41/BME688 (600)
+  on_boot:
+    priority: 700
+    then:
+      - lambda: |-
+          float scd_c = std::isnan(id(scd41_temp_corr).state) ? static_cast<float>(${scd41_temp_corr_default}) : id(scd41_temp_corr).state;
+          id(scd41_sensor).set_temperature_offset(scd_c < 0.0f ? -scd_c : 0.0f);
+          float bme_c = std::isnan(id(bme688_temp_corr).state) ? static_cast<float>(${bme688_temp_corr_default}) : id(bme688_temp_corr).state;
+          id(bme688_hub).set_temperature_offset(bme_c < 0.0f ? -bme_c : 0.0f);
+
+esp32:
+  board: esp32-s3-devkitc-1
+  variant: esp32s3
+  flash_size: 16MB
+  framework:
+    type: arduino
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+logger:
+
+ota:
+  - platform: esphome
+
+captive_portal:
+
+# Bluetooth Proxy dla Home Assistant (wykorzystuje 2 rdzenie i 8 MB PSRAM w ESP32-S3)
+esp32_ble_tracker:
+  scan_parameters:
+    active: true
+
+bluetooth_proxy:
+  active: true
+
+# Współdzielona magistrala I2C (3.3 V)
+i2c:
+  id: bus_i2c
+  sda: ${i2c_sda}
+  scl: ${i2c_scl}
+  frequency: 100kHz
+  scan: true
+
+# Pamięć surowej temperatury przed korektą programową (do fizycznego przeliczenia RH Magnusem)
+globals:
+  - id: scd41_raw_temp
+    type: float
+    restore_value: no
+    initial_value: 'NAN'
+  - id: bme688_raw_temp
+    type: float
+    restore_value: no
+    initial_value: 'NAN'
+
+# Soldered BME688 (333203) — algorytm Bosch BSEC2
+bme68x_bsec2_i2c:
+  id: bme688_hub
+  i2c_id: bus_i2c
+  address: 0x76
+  model: bme688
+  # 4d przyspiesza adaptację tła VOC dla czujnika przenoszonego między strefami
+  operating_age: ${bsec_operating_age}
+  sample_rate: LP
+  supply_voltage: 3.3V
+  temperature_offset: ${bme688_hw_offset_default}
+
+sensor:
+  # Hailege SCD41 — główny pomiar CO2 oraz temperatury i wilgotności
+  - platform: scd4x
+    id: scd41_sensor
+    i2c_id: bus_i2c
+    address: 0x62
+    update_interval: 30s
+    # low_power_periodic (co 30 s) ogranicza samonagrzewanie i poprawia T/RH
+    measurement_mode: low_power_periodic
+    # Wyłączone ASC — zapobiega zaniżaniu CO2, gdy w domu nie ma ~420 ppm
+    automatic_self_calibration: false
+    temperature_offset: ${scd41_hw_offset_default}
+    # Dynamiczna kompensacja ciśnienia absolutnego (stacyjnego hPa) z BME688
+    ambient_pressure_compensation_source: bme688_pressure
+    co2:
+      id: scd41_co2
+      name: "Stężenie CO2"
+      accuracy_decimals: 0
+      filters:
+        - sliding_window_moving_average:
+            window_size: 3
+            send_every: 1
+    temperature:
+      id: scd41_temp
+      name: "Temperatura"
+      accuracy_decimals: 1
+      filters:
+        - lambda: |-
+            if (std::isnan(x)) return x;
+            id(scd41_raw_temp) = x;
+            float c = std::isnan(id(scd41_temp_corr).state) ? static_cast<float>(${scd41_temp_corr_default}) : id(scd41_temp_corr).state;
+            return c > 0.0f ? (x + c) : x;
+    humidity:
+      id: scd41_hum
+      name: "Wilgotność"
+      accuracy_decimals: 1
+      filters:
+        - lambda: |-
+            if (std::isnan(x)) return x;
+            float rh = x;
+            float c = std::isnan(id(scd41_temp_corr).state) ? static_cast<float>(${scd41_temp_corr_default}) : id(scd41_temp_corr).state;
+            float t_raw = id(scd41_raw_temp);
+            if (c > 0.0f && !std::isnan(t_raw)) {
+              float t_corr = t_raw + c;
+              float es_raw = std::exp((17.625f * t_raw) / (243.04f + t_raw));
+              float es_corr = std::exp((17.625f * t_corr) / (243.04f + t_corr));
+              rh = rh * (es_raw / es_corr);
+            }
+            float h_corr = std::isnan(id(scd41_hum_corr).state) ? static_cast<float>(${scd41_hum_corr_default}) : id(scd41_hum_corr).state;
+            float v = rh + h_corr;
+            return v < 0.0f ? 0.0f : (v > 100.0f ? 100.0f : v);
+
+  # Wariant 1: BSEC2 nadal próbkuje wewnętrznie co 3 s (LP), ale do HA trafiają
+  # uśrednione wartości co 30 s (główne) / 60 s (diagnostyczne) — ~10–20× mniej zapisów.
+  - platform: bme68x_bsec2
+    bme68x_bsec2_id: bme688_hub
+    pressure:
+      id: bme688_pressure
+      name: "Ciśnienie atmosferyczne"
+      accuracy_decimals: 1
+      filters:
+        - throttle_average: 30s
+    gas_resistance:
+      id: bme688_gas
+      name: "Rezystancja gazu VOC"
+      accuracy_decimals: 0
+      filters:
+        - throttle_average: 60s
+    iaq:
+      id: bme688_iaq
+      name: "Indeks IAQ (VOC)"
+      accuracy_decimals: 0
+      filters:
+        - throttle_average: 30s
+    breath_voc_equivalent:
+      name: "Ekwiwalent bVOC"
+      accuracy_decimals: 2
+      filters:
+        - throttle_average: 30s
+    co2_equivalent:
+      name: "Szacowane eCO2 (BME688)"
+      entity_category: diagnostic
+      filters:
+        - throttle_average: 60s
+    temperature:
+      name: "Temperatura (BME688)"
+      entity_category: diagnostic
+      accuracy_decimals: 1
+      filters:
+        - lambda: |-
+            if (std::isnan(x)) return x;
+            id(bme688_raw_temp) = x;
+            float c = std::isnan(id(bme688_temp_corr).state) ? static_cast<float>(${bme688_temp_corr_default}) : id(bme688_temp_corr).state;
+            return c > 0.0f ? (x + c) : x;
+        - throttle_average: 60s
+    humidity:
+      name: "Wilgotność (BME688)"
+      entity_category: diagnostic
+      accuracy_decimals: 1
+      filters:
+        - lambda: |-
+            if (std::isnan(x)) return x;
+            float rh = x;
+            float c = std::isnan(id(bme688_temp_corr).state) ? static_cast<float>(${bme688_temp_corr_default}) : id(bme688_temp_corr).state;
+            float t_raw = id(bme688_raw_temp);
+            if (c > 0.0f && !std::isnan(t_raw)) {
+              float t_corr = t_raw + c;
+              float es_raw = std::exp((17.625f * t_raw) / (243.04f + t_raw));
+              float es_corr = std::exp((17.625f * t_corr) / (243.04f + t_corr));
+              rh = rh * (es_raw / es_corr);
+            }
+            return rh < 0.0f ? 0.0f : (rh > 100.0f ? 100.0f : rh);
+        - throttle_average: 60s
+
+  - platform: wifi_signal
+    name: "Sygnał Wi-Fi"
+    update_interval: 60s
+    entity_category: diagnostic
+
+text_sensor:
+  - platform: template
+    name: "Jakość powietrza"
+    icon: "mdi:air-filter"
+    update_interval: 30s
+    lambda: |-
+      if (!id(scd41_co2).has_state()) {
+        return {"Inicjalizacja"};
+      }
+      float co2 = id(scd41_co2).state;
+      if (co2 < 1000.0f) {
+        return {"Świeże powietrze"};
+      } else if (co2 < 1400.0f) {
+        return {"Umiarkowane"};
+      }
+      return {"Wysokie — przewietrz"};
+
+  - platform: bme68x_bsec2
+    bme68x_bsec2_id: bme688_hub
+    iaq_accuracy:
+      id: bme688_iaq_accuracy
+      name: "Dokładność kalibracji IAQ"
+      entity_category: diagnostic
+
+  - platform: template
+    name: "Ocena VOC (BME688)"
+    icon: "mdi:chemical-weapon"
+    update_interval: 30s
+    lambda: |-
+      if (!id(bme688_iaq).has_state()) {
+        return {"Kalibracja"};
+      }
+      if (id(bme688_iaq_accuracy).has_state() && id(bme688_iaq_accuracy).state == "Stabilizing") {
+        return {"Stabilizacja"};
+      }
+      float iaq = id(bme688_iaq).state;
+      if (iaq <= 50.0f) return {"Doskonałe"};
+      if (iaq <= 100.0f) return {"Dobre"};
+      if (iaq <= 150.0f) return {"Lekko zanieczyszczone"};
+      if (iaq <= 200.0f) return {"Umiarkowanie zanieczyszczone"};
+      return {"Silnie zanieczyszczone"};
+
+button:
+  # Zachowana nazwa (420 ppm) utrzymuje zgodność entity_id w HA i dashboardzie;
+  # cel FRC ustawiono na 425 ppm (bliżej realnego tła zewnętrznego 2026/2027).
+  - platform: template
+    name: "Kalibracja wymuszona CO2 (420 ppm)"
+    id: aeronode_s3_frc_button
+    icon: "mdi:target-variant"
+    entity_category: config
+    on_press:
+      then:
+        - logger.log: "Uruchamianie ręcznej kalibracji wymuszonej SCD41 (FRC 425 ppm)..."
+        - scd4x.perform_forced_calibration:
+            id: scd41_sensor
+            value: 425
+
+  # Jednorazowe czyszczenie przesunięcia ASC z EEPROM SCD41 (przywraca kalibrację
+  # fabryczną Sensiriona). W ESPHome scd4x.factory_reset nie wznawia pomiarów,
+  # dlatego po 1.5 s automatycznie uruchamiany jest restart płytki.
+  - platform: template
+    name: "Reset fabryczny SCD41"
+    id: aeronode_s3_scd41_factory_reset
+    icon: "mdi:restore-alert"
+    entity_category: config
+    on_press:
+      then:
+        - logger.log: "Reset fabryczny SCD41 — czyszczenie korekty EEPROM..."
+        - scd4x.factory_reset:
+            id: scd41_sensor
+        - delay: 1500ms
+        - button.press: aeronode_s3_restart_button
+
+  - platform: restart
+    id: aeronode_s3_restart_button
+    name: "Restart czujnika"
+    entity_category: diagnostic
+
+# Dwukierunkowe korekty T / RH wpisywane na żywo w Home Assistant (zapis w flash ESP32, bez OTA).
+# Intuicyjny znak: -1.5 OBNIŻA odczyt, +0.4 PODNOSI odczyt.
+# Zmiana ID względem starszej wersji (temp_offset -> temp_corr) celowo resetuje
+# poprzednią wartość flash z odwróconym znakiem po aktualizacji OTA.
+number:
+  - platform: template
+    id: scd41_temp_corr
+    name: "Korekta temperatury SCD41"
+    icon: "mdi:thermometer-lines"
+    unit_of_measurement: "°C"
+    entity_category: config
+    mode: box
+    min_value: -10.0
+    max_value: 10.0
+    step: 0.1
+    initial_value: ${scd41_temp_corr_default}
+    optimistic: true
+    restore_value: true
+    update_interval: never
+    set_action:
+      - lambda: |-
+          float hw = x < 0.0f ? -x : 0.0f;
+          ESP_LOGI("aeronode", "Korekta temperatury SCD41: %.1f °C (offset sprzętowy RAM: %.1f °C)", x, hw);
+          id(scd41_sensor).set_temperature_offset(hw);
+          id(scd41_sensor).setup();
+
+  - platform: template
+    id: scd41_hum_corr
+    name: "Korekta wilgotności SCD41"
+    icon: "mdi:water-percent"
+    unit_of_measurement: "%"
+    entity_category: config
+    mode: box
+    min_value: -15.0
+    max_value: 15.0
+    step: 0.5
+    initial_value: ${scd41_hum_corr_default}
+    optimistic: true
+    restore_value: true
+    update_interval: never
+    set_action:
+      - logger.log:
+          format: "Zmiana korekty wilgotności SCD41 na %.1f %%"
+          args: [x]
+
+  - platform: template
+    id: bme688_temp_corr
+    name: "Korekta temperatury BME688"
+    icon: "mdi:thermometer-lines"
+    unit_of_measurement: "°C"
+    entity_category: config
+    mode: box
+    min_value: -10.0
+    max_value: 10.0
+    step: 0.1
+    initial_value: ${bme688_temp_corr_default}
+    optimistic: true
+    restore_value: true
+    update_interval: never
+    set_action:
+      - lambda: |-
+          float hw = x < 0.0f ? -x : 0.0f;
+          ESP_LOGI("aeronode", "Korekta temperatury BME688 (BSEC2): %.1f °C (HEATSOURCE: %.1f °C)", x, hw);
+          id(bme688_hub).set_temperature_offset(hw);

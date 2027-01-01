@@ -151,6 +151,50 @@ views:
                 tap_action:
                   action: navigate
                   navigation_path: aeronode-diagnostyka
+              - type: template
+                entity: sensor.aeronode_master_co2
+                icon: mdi:home-group
+                icon_color: >-
+                  {% set m = states('sensor.aeronode_master_co2') | float(-1) %}
+                  {{ 'red' if m >= 1400 else ('amber' if m >= 1000 else ('green' if m >= 0 else 'grey')) }}
+                content: >-
+                  {% if has_value('sensor.aeronode_master_co2') %}
+                    {% set z = state_attr('sensor.aeronode_master_co2', 'aktywna_strefa') | default('Cały dom', true) %}
+                    Master: {{ z | replace(' (fallback)', '') }} · {{ states('sensor.aeronode_master_co2') | int(0) }} ppm
+                  {% else %}
+                    Master AQ: —
+                  {% endif %}
+                tap_action:
+                  action: navigate
+                  navigation_path: "#aeronode-rekuperacja"
+              - type: template
+                entity: sensor.aeronode_s3_zrodlo_jakosci_powietrza
+                icon: mdi:air-purifier
+                icon_color: >-
+                  {% set s = states('sensor.aeronode_s3_zrodlo_jakosci_powietrza') | lower %}
+                  {{ 'red' if 'pełne' in s else ('purple' if 'voc (' in s else ('amber' if 'obecność' in s else ('green' if 'czyste' in s else 'cyan'))) }}
+                content: >-
+                  {% if has_value('sensor.aeronode_s3_zrodlo_jakosci_powietrza') %}
+                    {{ states('sensor.aeronode_s3_zrodlo_jakosci_powietrza') }}
+                  {% else %}
+                    Źródło: —
+                  {% endif %}
+                tap_action:
+                  action: more-info
+              - type: template
+                entity: sensor.aeronode_s3_trend_cisnienia_3h
+                icon: mdi:gauge
+                icon_color: >-
+                  {% set d = states('sensor.aeronode_s3_trend_cisnienia_3h') | float(0) %}
+                  {{ 'red' if d <= -3 else ('amber' if d <= -1 else ('green' if d >= 3 else ('light-blue' if d >= 1 else 'grey'))) }}
+                content: >-
+                  {% if has_value('sensor.aeronode_s3_trend_cisnienia_3h') %}
+                    ΔP 3h: {{ '%+.1f' | format(states('sensor.aeronode_s3_trend_cisnienia_3h') | float(0)) }} hPa
+                  {% else %}
+                    ΔP 3h: —
+                  {% endif %}
+                tap_action:
+                  action: more-info
 
       - type: grid
         column_span: 2
@@ -500,8 +544,41 @@ views:
                 name: Tryb pracy centrali LWZ
               - type: custom:bubble-card
                 card_type: separator
-                name: Progi automatyki i cisza nocna
+                name: Strefy i Master AQ (wieloczujnikowe)
+                icon: mdi:home-group
+              - type: custom:bubble-card
+                card_type: select
+                entity: input_select.aeronode_lwz_tryb_strefowy
+                name: Tryb wyboru strefy LWZ
+                icon: mdi:home-switch-outline
+              - type: custom:bubble-card
+                card_type: select
+                entity: input_select.aeronode_lwz_strategia_agregacji
+                name: Strategia agregacji strefy
+                icon: mdi:tune-variant
+              - type: custom:bubble-card
+                card_type: button
+                button_type: state
+                entity: sensor.aeronode_master_co2
+                name: Master AQ — aktywna strefa
+                icon: mdi:molecule-co2
+                show_state: true
+                show_attribute: true
+                attribute: aktywna_strefa
+              - type: entities
+                entities:
+                  - entity: input_text.aeronode_lwz_czujnik_nadrzedny
+                    name: "Czujnik nadrzędny (puste = AeroNode S3)"
+              - type: custom:bubble-card
+                card_type: separator
+                name: Okno nocne, progi automatyki i cisza nocna
                 icon: mdi:tune
+              - type: entities
+                entities:
+                  - entity: input_datetime.aeronode_lwz_noc_start
+                    name: "Okno nocne — Początek"
+                  - entity: input_datetime.aeronode_lwz_noc_koniec
+                    name: "Okno nocne — Koniec"
               - type: custom:bubble-card
                 card_type: button
                 button_type: slider
@@ -550,6 +627,18 @@ views:
                 entity: input_number.aeronode_lwz_boost_czas_min
                 name: Czas ręcznego Boostu (min)
                 show_state: true
+              - type: custom:bubble-card
+                card_type: separator
+                name: Skuteczność i higiena Boost LWZ (dziś)
+                icon: mdi:clipboard-pulse-outline
+              - type: entities
+                entities:
+                  - entity: sensor.aeronode_lwz_boost_cykle_dzis
+                    name: "Liczba cykli Boost dziś"
+                  - entity: sensor.aeronode_lwz_boost_czas_dzis
+                    name: "Czas pracy Boost dziś (h)"
+                  - entity: input_text.aeronode_lwz_ostatni_boost_raport
+                    name: "Ostatni raport Boost"
 
   # ============================================================================
   # ZAKŁADKA 2: STATYSTYKI WIELOOKRESOWE (24H / 7D / 30D / 12M) + TRENDY 7 DNI
@@ -567,9 +656,31 @@ views:
             title: "Statystyki Jakości Powietrza (AeroNode S3)"
             entity_prefix: aeronode_s3_
             lwz_prefix: kotlownia_stiebel_eltron_lwz_x04_sol_
+            popup_hash: "#aeronode-rekuperacja"
             default_period: week
             grid_options:
               columns: full
+
+      - type: grid
+        column_span: 3
+        cards:
+          - type: entities
+            title: "Okno nocne (Night Score · Auto Dzień/Noc · Cisza nocna)"
+            entities:
+              - entity: input_datetime.aeronode_lwz_noc_start
+                name: "Początek okna nocnego"
+              - entity: input_datetime.aeronode_lwz_noc_koniec
+                name: "Koniec okna nocnego"
+            grid_options:
+              columns: full
+            card_mod:
+              style: |
+                ha-card {
+                  background: rgba(15, 23, 42, 0.62) !important;
+                  backdrop-filter: blur(14px);
+                  border: 1px solid rgba(129, 140, 248, 0.24) !important;
+                  border-radius: 20px !important;
+                }
 
       - type: grid
         column_span: 2
@@ -828,11 +939,17 @@ views:
               {% set h_lwz = states('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_extract_air_humidity') | float(none) %}
               {% set co2 = states('sensor.aeronode_s3_stezenie_co2') | float(none) %}
               {% set eco2 = states('sensor.aeronode_s3_szacowane_eco2_bme688') | float(none) %}
+              {% set ah_scd = (6.112 * (2.718281828459045 ** ((17.67 * t_scd) / (t_scd + 243.5))) * h_scd * 2.1674 / (273.15 + t_scd)) if (t_scd is not none and h_scd is not none) else none %}
+              {% set ah_bme = (6.112 * (2.718281828459045 ** ((17.67 * t_bme) / (t_bme + 243.5))) * h_bme * 2.1674 / (273.15 + t_bme)) if (t_bme is not none and h_bme is not none) else none %}
+              {% set ah_lwz = (6.112 * (2.718281828459045 ** ((17.67 * t_lwz) / (t_lwz + 243.5))) * h_lwz * 2.1674 / (273.15 + t_lwz)) if (t_lwz is not none and h_lwz is not none) else none %}
               | Parametr | SCD41 (główny) | BME688 (pomocniczy) | Wywiew LWZ | Δ (BME − SCD) |
               | :--- | :---: | :---: | :---: | :---: |
               | **Temperatura** | {{ (t_scd | round(1) ~ ' °C') if t_scd is not none else '—' }} | {{ (t_bme | round(1) ~ ' °C') if t_bme is not none else '—' }} | {{ (t_lwz | round(1) ~ ' °C') if t_lwz is not none else '—' }} | {{ ('%+.1f °C' | format(t_bme - t_scd)) if (t_scd is not none and t_bme is not none) else '—' }} |
-              | **Wilgotność** | {{ (h_scd | round(1) ~ ' %') if h_scd is not none else '—' }} | {{ (h_bme | round(1) ~ ' %') if h_bme is not none else '—' }} | {{ (h_lwz | round(1) ~ ' %') if h_lwz is not none else '—' }} | {{ ('%+.1f pp' | format(h_bme - h_scd)) if (h_scd is not none and h_bme is not none) else '—' }} |
+              | **Wilgotność RH** | {{ (h_scd | round(1) ~ ' %') if h_scd is not none else '—' }} | {{ (h_bme | round(1) ~ ' %') if h_bme is not none else '—' }} | {{ (h_lwz | round(1) ~ ' %') if h_lwz is not none else '—' }} | {{ ('%+.1f pp' | format(h_bme - h_scd)) if (h_scd is not none and h_bme is not none) else '—' }} |
+              | **Wilg. bezwzględna** | {{ (ah_scd | round(1) ~ ' g/m³') if ah_scd is not none else '—' }} | {{ (ah_bme | round(1) ~ ' g/m³') if ah_bme is not none else '—' }} | {{ (ah_lwz | round(1) ~ ' g/m³') if ah_lwz is not none else '—' }} | {{ ('ΔLWZ %+.1f g/m³' | format(ah_scd - ah_lwz)) if (ah_scd is not none and ah_lwz is not none) else '—' }} |
               | **CO₂ vs eCO₂** | {{ (co2 | round(0) ~ ' ppm') if co2 is not none else '—' }} | {{ (eco2 | round(0) ~ ' ppm') if eco2 is not none else '—' }} | — | {{ ('%+.0f ppm' | format(eco2 - co2)) if (co2 is not none and eco2 is not none) else '—' }} |
+
+              **Master AQ:** {{ (states('sensor.aeronode_master_co2') ~ ' ppm') if has_value('sensor.aeronode_master_co2') else '—' }} · Strefa: **{{ state_attr('sensor.aeronode_master_co2', 'aktywna_strefa') | default('—', true) }}** · Źródło: *{{ state_attr('sensor.aeronode_master_co2', 'zrodlo_nazwa') | default('—', true) }}*
 
               *Temperatura z BME688 jest zawyżana przez wewnętrzną grzałkę MOX (co obniża również jego RH), a eCO₂ to wyłącznie estymacja z lotnych związków VOC — nie mylić z bezpośrednim fotoakustycznym pomiarem NDIR CO₂ z czujnika SCD41.*
             grid_options:
@@ -1071,14 +1188,14 @@ views:
         column_span: 3
         cards:
           - type: entities
-            title: "Kalibracja offsetów T / RH (na żywo — bez OTA)"
+            title: "Korekty T / RH (dwukierunkowe -10…+10 °C — bez OTA)"
             entities:
-              - entity: number.aeronode_s3_offset_temperatury_scd41
-                name: "Offset temp. SCD41 (odejmowany)"
+              - entity: number.aeronode_s3_korekta_temperatury_scd41
+                name: "Korekta temp. SCD41 (- obniża, + podnosi)"
               - entity: number.aeronode_s3_korekta_wilgotnosci_scd41
                 name: "Korekta wilgotności SCD41 (opcjonalna)"
-              - entity: number.aeronode_s3_offset_temperatury_bme688
-                name: "Offset temp. BME688 (odejmowany)"
+              - entity: number.aeronode_s3_korekta_temperatury_bme688
+                name: "Korekta temp. BME688 (- obniża, + podnosi)"
             grid_options:
               columns: full
             card_mod:
