@@ -19,6 +19,17 @@ esphome:
   platformio_options:
     board_build.arduino.memory_type: qio_opi
     board_build.flash_mode: qio
+  # priority 700: po odtworzeniu number z flash (800), przed startem SCD41/BME688 (600)
+  on_boot:
+    priority: 700
+    then:
+      - lambda: |-
+          if (!std::isnan(id(scd41_temp_offset).state)) {
+            id(scd41_sensor).set_temperature_offset(id(scd41_temp_offset).state);
+          }
+          if (!std::isnan(id(bme688_temp_offset).state)) {
+            id(bme688_hub).set_temperature_offset(id(bme688_temp_offset).state);
+          }
 
 esp32:
   board: esp32-s3-devkitc-1
@@ -116,6 +127,11 @@ sensor:
       id: scd41_hum
       name: "Wilgotność"
       accuracy_decimals: 1
+      filters:
+        - lambda: |-
+            if (std::isnan(x) || std::isnan(id(scd41_hum_offset).state)) return x;
+            float v = x + id(scd41_hum_offset).state;
+            return v < 0.0f ? 0.0f : (v > 100.0f ? 100.0f : v);
 
   # Wariant 1: BSEC2 nadal próbkuje wewnętrznie co 3 s (LP), ale do HA trafiają
   # uśrednione wartości co 30 s (główne) / 60 s (diagnostyczne) — ~10–20× mniej zapisów.
@@ -244,3 +260,68 @@ button:
     id: aeronode_s3_restart_button
     name: "Restart czujnika"
     entity_category: diagnostic
+
+# Pola wpisywane na żywo w Home Assistant (zapis w flash ESP32, bez OTA).
+# Dodatni offset temperatury ODEJMUJE ciepło własne czujnika.
+number:
+  - platform: template
+    id: scd41_temp_offset
+    name: "Offset temperatury SCD41"
+    icon: "mdi:thermometer-lines"
+    unit_of_measurement: "°C"
+    entity_category: config
+    mode: box
+    min_value: 0.0
+    max_value: 10.0
+    step: 0.1
+    initial_value: 0.2
+    optimistic: true
+    restore_value: true
+    update_interval: never
+    set_action:
+      - logger.log:
+          format: "Zmiana offsetu temperatury SCD41 na %.1f °C (re-init RAM, bez zapisu EEPROM)"
+          args: [x]
+      - lambda: |-
+          id(scd41_sensor).set_temperature_offset(x);
+          id(scd41_sensor).setup();
+
+  - platform: template
+    id: scd41_hum_offset
+    name: "Korekta wilgotności SCD41"
+    icon: "mdi:water-percent"
+    unit_of_measurement: "%"
+    entity_category: config
+    mode: box
+    min_value: -15.0
+    max_value: 15.0
+    step: 0.5
+    initial_value: 0.0
+    optimistic: true
+    restore_value: true
+    update_interval: never
+    set_action:
+      - logger.log:
+          format: "Zmiana korekty wilgotności SCD41 na %.1f %%"
+          args: [x]
+
+  - platform: template
+    id: bme688_temp_offset
+    name: "Offset temperatury BME688"
+    icon: "mdi:thermometer-lines"
+    unit_of_measurement: "°C"
+    entity_category: config
+    mode: box
+    min_value: 0.0
+    max_value: 10.0
+    step: 0.1
+    initial_value: 0.0
+    optimistic: true
+    restore_value: true
+    update_interval: never
+    set_action:
+      - logger.log:
+          format: "Zmiana offsetu temperatury BME688 (BSEC2) na %.1f °C"
+          args: [x]
+      - lambda: |-
+          id(bme688_hub).set_temperature_offset(x);
