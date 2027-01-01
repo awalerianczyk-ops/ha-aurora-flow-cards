@@ -628,6 +628,20 @@ views:
                 name: Czas ręcznego Boostu (min)
                 show_state: true
               - type: custom:bubble-card
+                card_type: button
+                button_type: slider
+                entity: input_number.aeronode_lwz_boost_cooldown_min
+                name: Ochrona EEPROM — Cooldown po Booscie (min)
+                icon: mdi:timer-sand
+                show_state: true
+              - type: custom:bubble-card
+                card_type: button
+                button_type: slider
+                entity: input_number.aeronode_lwz_boost_max_cykli_dzien
+                name: Ochrona EEPROM — Maks. auto-cykli / dobę
+                icon: mdi:shield-lock-outline
+                show_state: true
+              - type: custom:bubble-card
                 card_type: separator
                 name: Skuteczność i higiena Boost LWZ (dziś)
                 icon: mdi:clipboard-pulse-outline
@@ -637,6 +651,8 @@ views:
                     name: "Liczba cykli Boost dziś"
                   - entity: sensor.aeronode_lwz_boost_czas_dzis
                     name: "Czas pracy Boost dziś (h)"
+                  - entity: timer.aeronode_lwz_boost_cooldown
+                    name: "Cooldown EEPROM (przerwa między cyklami)"
                   - entity: input_text.aeronode_lwz_ostatni_boost_raport
                     name: "Ostatni raport Boost"
 

@@ -19,7 +19,7 @@
  *  - window.customIcons.aurora            (Custom SVG icon pack: aurora:lwz-unit, aurora:aeronode, aurora:solax-pv, aurora:blinds, aurora:lights, aurora:miele, aurora:vacuum, etc.)
  */
 
-const CARD_VERSION = "2.5.0";
+const CARD_VERSION = "2.5.1";
 console.info(
   `%c AURORA-FLOW-CARDS %c v${CARD_VERSION} `,
   "color:#fff;background:#f97316;font-weight:700;padding:2px 6px;border-radius:4px 0 0 4px;",
@@ -12174,6 +12174,9 @@ function defaultAeronodeEntities(prefix = "aeronode_s3_") {
     boost_cycles_today: "sensor.aeronode_lwz_boost_cykle_dzis",
     boost_last_report: "input_text.aeronode_lwz_ostatni_boost_raport",
     boost_last_eff: "input_number.aeronode_lwz_ostatni_boost_skutecznosc",
+    boost_cooldown_timer: "timer.aeronode_lwz_boost_cooldown",
+    boost_cooldown_min: "input_number.aeronode_lwz_boost_cooldown_min",
+    boost_max_cycles: "input_number.aeronode_lwz_boost_max_cykli_dzien",
     co2_start_thr: "input_number.aeronode_lwz_co2_start",
     co2_stop_thr: "input_number.aeronode_lwz_co2_stop",
   };
@@ -13119,12 +13122,17 @@ class AuroraAeronodeHubCard extends HTMLElement {
     if ($("val-chip-boost-today")) {
       const cycles = numState(h, e.boost_cycles_today);
       const hours = numState(h, e.boost_time_today);
+      const maxCycles = numState(h, e.boost_max_cycles);
+      const cooldownOn = h.states[e.boost_cooldown_timer]?.state === "active";
       if (cycles !== null || hours !== null) {
         const mins = hours !== null ? Math.round(hours * 60) : 0;
-        const cTxt = cycles !== null ? `${Math.round(cycles)}×` : "0×";
+        const cNum = cycles !== null ? Math.round(cycles) : 0;
+        const cTxt = maxCycles !== null ? `${cNum}/${Math.round(maxCycles)}×` : `${cNum}×`;
         const tTxt = mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins} min`;
-        $("val-chip-boost-today").textContent = `${cTxt} · ${tTxt} na biegu 3`;
-        $("val-chip-boost-today").style.color = cycles > 0 ? "#fde68a" : "#94a3b8";
+        const capHit = cycles !== null && maxCycles !== null && cycles >= maxCycles;
+        const tail = capHit ? " · Limit EEPROM" : cooldownOn ? " · Cooldown" : " na biegu 3";
+        $("val-chip-boost-today").textContent = `${cTxt} · ${tTxt}${tail}`;
+        $("val-chip-boost-today").style.color = capHit ? "#fb923c" : cooldownOn ? "#7dd3fc" : cNum > 0 ? "#fde68a" : "#94a3b8";
       } else {
         $("val-chip-boost-today").textContent = "Brak danych (history_stats)";
         $("val-chip-boost-today").style.color = "#94a3b8";
@@ -13533,17 +13541,22 @@ class AuroraAeronodeAnalyticsCard extends HTMLElement {
     // Boost today & last report
     const cycles = numState(h, e.boost_cycles_today);
     const hours = numState(h, e.boost_time_today);
+    const maxCycles = numState(h, e.boost_max_cycles);
+    const cooldownOn = h.states[e.boost_cooldown_timer]?.state === "active";
     const report = strState(h, e.boost_last_report, "");
     const eff = numState(h, e.boost_last_eff);
     if (cycles !== null || hours !== null || (report && report !== "—")) {
       const mins = hours !== null ? Math.round(hours * 60) : 0;
       const tTxt = mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins} min`;
-      const cTxt = cycles !== null ? `${Math.round(cycles)}×` : "0×";
+      const cNum = cycles !== null ? Math.round(cycles) : 0;
+      const cTxt = maxCycles !== null ? `${cNum}/${Math.round(maxCycles)}×` : `${cNum}×`;
+      const capHit = cycles !== null && maxCycles !== null && cycles >= maxCycles;
+      const guardTxt = capHit ? " · Limit EEPROM" : cooldownOn ? " · Cooldown" : "";
       const tail = report && report !== "—" ? ` · ${report}` : eff !== null ? ` · ${eff.toFixed(1)} ppm/min` : "";
-      $("ins-boost").textContent = `Dziś: ${cTxt} / ${tTxt}${tail}`;
-      $("ins-boost").style.color = cycles > 0 ? "#fde68a" : "#7dd3fc";
+      $("ins-boost").textContent = `Dziś: ${cTxt} / ${tTxt}${guardTxt}${tail}`;
+      $("ins-boost").style.color = capHit ? "#fb923c" : cooldownOn ? "#7dd3fc" : cNum > 0 ? "#fde68a" : "#7dd3fc";
     } else {
-      $("ins-boost").textContent = "Wgraj pakiet HA v2.5.0 (history_stats)";
+      $("ins-boost").textContent = "Wgraj pakiet HA v2.5.1 (history_stats)";
       $("ins-boost").style.color = "#94a3b8";
     }
 
