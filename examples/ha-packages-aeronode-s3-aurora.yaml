@@ -3,12 +3,15 @@
 # Umieść w: /config/packages/aurora_aeronode_s3.yaml
 #
 # KLUCZOWE ZASADY BEZPIECZEŃSTWA (Stiebel Eltron LWZ 8 CS Premium / stiebel_eltron_isg):
-# 1. Integracja `stiebel_eltron_isg` na LWZ x04 SOL wystawia 4 encje biegów (0-3):
-#    fan_level_day, fan_level_night, fan_level_party, fan_level_manual.
-# 2. Zmiana `select.*_operation_mode` (np. na Party/Manual) mogłaby zakłócić
-#    pracę CO i CWU. Dlatego Boost zapisuje i tymczasowo podbija OBIE encje
-#    `fan_level_day` oraz `fan_level_night`, a po zakończeniu lub w trybie
-#    fail-safe dokładnie przywraca zapamiętane wartości.
+# 1. Integracja `stiebel_eltron_isg` (Modbus TCP przez Twoją obecną bramkę ISG)
+#    wystawia na LWZ x04 SOL encje biegów (0-3): fan_level_day (odpowiednik
+#    kafelka ST.WENT.POW na stronie głównej SERVICEWELT), fan_level_night,
+#    fan_level_party, fan_level_manual.
+# 2. NIE zmieniamy przepływów m³/h ani `select.*_operation_mode` (brak ingerencji
+#    w pracę CO/CWU i brak zbędnego zużycia pamięci EEPROM). Boost tymczasowo
+#    podbija `fan_level_day` (ST.WENT.POW) oraz opcjonalnie `fan_level_night`
+#    (z pominięciem zapisu gdy bieg już jest docelowy i pauzą 800 ms między
+#    zapisami na magistrali CAN ISG), a na koniec przywraca zapisane biegi.
 # 3. Czujnik AeroNode S3 jest mobilny: brak na sztywno wpisanych nazw pokoi.
 #    Wybór pozycji "Na zewnątrz (kalibracja)" automatycznie wstrzymuje auto-Boost
 #    i przywraca bazowy bieg wentylacji.
@@ -42,7 +45,6 @@ input_boolean:
   aeronode_lwz_boost_aktywny:
     name: "AeroNode → LWZ Boost aktywny (wewnętrzna flaga)"
     icon: mdi:fan-speed-3
-    initial: false
   aeronode_lwz_cisza_nocna:
     name: "AeroNode → LWZ Ograniczenie biegu nocnego"
     icon: mdi:weather-night
@@ -117,14 +119,12 @@ input_number:
     min: 0
     max: 3
     step: 1
-    initial: 1
   aeronode_lwz_saved_fan_night:
     name: "Zapamiętany bieg bazowy LWZ — Noc"
     icon: mdi:content-save-outline
     min: 0
     max: 3
     step: 1
-    initial: 1
 
 input_datetime:
   aeronode_lwz_noc_start:
@@ -223,64 +223,131 @@ script:
     icon: mdi:fan-speed-3
     mode: single
     sequence:
+      - variables:
+          day_entity: >-
+            {% set cands = [
+              'number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_day',
+              'number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_comfort',
+              'number.kotlownia_stiebel_eltron_lwz_x04_sol_ventilation_stage_comfort'
+            ] %}
+            {{ cands | select('has_value') | list | first | default('', true) }}
+          night_entity: >-
+            {% set cands = [
+              'number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_night',
+              'number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_eco',
+              'number.kotlownia_stiebel_eltron_lwz_x04_sol_ventilation_stage_eco'
+            ] %}
+            {{ cands | select('has_value') | list | first | default('', true) }}
+          climate_entity: >-
+            {% set cid = 'climate.kotlownia_stiebel_eltron_lwz_x04_sol_heat_circuit_1' %}
+            {{ cid if (has_value(cid) and (state_attr(cid, 'fan_modes') or []) | length > 0) else '' }}
+      - if:
+          - condition: template
+            value_template: "{{ day_entity == '' and night_entity == '' and climate_entity == '' }}"
+        then:
+          - action: persistent_notification.create
+            data:
+              notification_id: aeronode_lwz_boost_error
+              title: "AeroNode → LWZ: brak dostępnej encji wentylacji"
+              message: >-
+                Nie można uruchomić Boostu LWZ — żadna z oczekiwanych encji integracji
+                `stiebel_eltron_isg` nie jest dostępna:
+                `number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_day`,
+                `number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_night`
+                (ani fallbacki `fan_level_comfort` / `fan_level_eco` /
+                `climate.kotlownia_stiebel_eltron_lwz_x04_sol_heat_circuit_1`).
+                Sprawdź połączenie z bramką ISG w Narzędziach deweloperskich → Stany.
+          - stop: "Brak dostępnej encji sterowania wentylacją LWZ"
       - if:
           - condition: state
             entity_id: input_boolean.aeronode_lwz_boost_aktywny
             state: "off"
         then:
-          - if:
-              - condition: template
-                value_template: "{{ has_value('number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_day') }}"
-            then:
-              - action: input_number.set_value
-                target:
-                  entity_id: input_number.aeronode_lwz_saved_fan_day
-                data:
-                  value: "{{ states('number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_day') | int(1) }}"
-          - if:
-              - condition: template
-                value_template: "{{ has_value('number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_night') }}"
-            then:
-              - action: input_number.set_value
-                target:
-                  entity_id: input_number.aeronode_lwz_saved_fan_night
-                data:
-                  value: "{{ states('number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_night') | int(1) }}"
+          - action: input_number.set_value
+            target:
+              entity_id: input_number.aeronode_lwz_saved_fan_day
+            data:
+              value: >-
+                {% set mode_map = {'off': 0, 'low': 1, 'medium': 2, 'high': 3} %}
+                {% if day_entity != '' %}
+                  {{ [[states(day_entity) | int(2), 0] | max, 3] | min }}
+                {% elif climate_entity != '' %}
+                  {{ mode_map.get(state_attr(climate_entity, 'fan_mode') | string | lower, 2) }}
+                {% else %}
+                  2
+                {% endif %}
+          - action: input_number.set_value
+            target:
+              entity_id: input_number.aeronode_lwz_saved_fan_night
+            data:
+              value: >-
+                {% set mode_map = {'off': 0, 'low': 1, 'medium': 2, 'high': 3} %}
+                {% if night_entity != '' %}
+                  {{ [[states(night_entity) | int(2), 0] | max, 3] | min }}
+                {% elif day_entity != '' %}
+                  {{ [[states(day_entity) | int(2), 0] | max, 3] | min }}
+                {% elif climate_entity != '' %}
+                  {{ mode_map.get(state_attr(climate_entity, 'fan_mode') | string | lower, 2) }}
+                {% else %}
+                  2
+                {% endif %}
       - variables:
           quiet_on: "{{ is_state('input_boolean.aeronode_lwz_cisza_nocna', 'on') }}"
           now_hm: "{{ now().strftime('%H:%M:%S') }}"
           n_start: "{{ states('input_datetime.aeronode_lwz_noc_start') }}"
           n_end: "{{ states('input_datetime.aeronode_lwz_noc_koniec') }}"
-          in_night: >-
-            {% if n_start <= n_end %}
-              {{ n_start <= now_hm < n_end }}
-            {% else %}
-              {{ now_hm >= n_start or now_hm < n_end }}
-            {% endif %}
+          in_night: "{{ (n_start <= now_hm < n_end) if (n_start <= n_end) else (now_hm >= n_start or now_hm < n_end) }}"
           day_target: "{{ states('input_number.aeronode_lwz_boost_bieg_dzien') | int(3) }}"
           night_target: "{{ states('input_number.aeronode_lwz_boost_bieg_noc') | int(3) }}"
-          target_stage: "{{ [night_target, 3] | min if (quiet_on and in_night) else [day_target, 3] | min }}"
+          target_stage: "{{ [night_target | int(3), 3] | min if (quiet_on and in_night) else [day_target | int(3), 3] | min }}"
+          day_needs_write: "{{ day_entity != '' and (states(day_entity) | int(-1)) != (target_stage | int(3)) }}"
+          night_needs_write: "{{ night_entity != '' and (states(night_entity) | int(-1)) != (target_stage | int(3)) }}"
+          target_fan_mode: "{{ {0: 'off', 1: 'low', 2: 'medium', 3: 'high'}.get(target_stage | int(3), 'high') }}"
+          climate_needs_write: "{{ day_entity == '' and night_entity == '' and climate_entity != '' and (state_attr(climate_entity, 'fan_mode') | string | lower) != target_fan_mode }}"
       - if:
           - condition: template
-            value_template: "{{ has_value('number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_day') }}"
+            value_template: "{{ day_needs_write }}"
         then:
           - action: number.set_value
             target:
-              entity_id: number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_day
+              entity_id: "{{ day_entity }}"
             data:
               value: "{{ target_stage | int(3) }}"
       - if:
           - condition: template
-            value_template: "{{ has_value('number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_night') }}"
+            value_template: "{{ night_needs_write }}"
         then:
+          - if:
+              - condition: template
+                value_template: "{{ day_needs_write }}"
+            then:
+              - delay:
+                  milliseconds: 800
           - action: number.set_value
             target:
-              entity_id: number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_night
+              entity_id: "{{ night_entity }}"
             data:
               value: "{{ target_stage | int(3) }}"
+      - if:
+          - condition: template
+            value_template: "{{ climate_needs_write }}"
+        then:
+          - action: climate.set_fan_mode
+            target:
+              entity_id: "{{ climate_entity }}"
+            data:
+              fan_mode: "{{ target_fan_mode }}"
       - action: input_boolean.turn_on
         target:
           entity_id: input_boolean.aeronode_lwz_boost_aktywny
+      - action: logbook.log
+        data:
+          name: "AeroNode → LWZ Boost"
+          entity_id: input_boolean.aeronode_lwz_boost_aktywny
+          message: >-
+            Uruchomiono Boost: bieg {{ target_stage | int(3) }}
+            (zapisano:
+            {% if day_needs_write %}{{ day_entity }}{% endif %}{% if day_needs_write and night_needs_write %}, {% endif %}{% if night_needs_write %}{{ night_entity }}{% endif %}{% if climate_needs_write %}{{ climate_entity }} [{{ target_fan_mode }}]{% endif %}{% if not day_needs_write and not night_needs_write and not climate_needs_write %}brak — już ustawiony{% endif %})
 
   aeronode_lwz_boost_30min:
     alias: "AeroNode → LWZ: Ręczny Boost z timerem"
@@ -288,13 +355,18 @@ script:
     mode: restart
     sequence:
       - action: script.aeronode_lwz_uruchom_boost
-      - action: timer.start
-        target:
-          entity_id: timer.aeronode_lwz_boost_timer
-        data:
-          duration: >-
-            {% set mins = states('input_number.aeronode_lwz_boost_czas_min') | int(30) %}
-            {{ '%02d:%02d:00' | format(mins // 60, mins % 60) }}
+      - if:
+          - condition: state
+            entity_id: input_boolean.aeronode_lwz_boost_aktywny
+            state: "on"
+        then:
+          - action: timer.start
+            target:
+              entity_id: timer.aeronode_lwz_boost_timer
+            data:
+              duration: >-
+                {% set mins = states('input_number.aeronode_lwz_boost_czas_min') | int(30) %}
+                {{ '%02d:%02d:00' | format(mins // 60, mins % 60) }}
 
   aeronode_lwz_przywracanie_biegu:
     alias: "AeroNode → LWZ: Przywróć bieg bazowy"
@@ -314,27 +386,86 @@ script:
             entity_id: input_boolean.aeronode_lwz_boost_aktywny
             state: "on"
         then:
+          - variables:
+              day_entity: >-
+                {% set cands = [
+                  'number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_day',
+                  'number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_comfort',
+                  'number.kotlownia_stiebel_eltron_lwz_x04_sol_ventilation_stage_comfort'
+                ] %}
+                {{ cands | select('has_value') | list | first | default('', true) }}
+              night_entity: >-
+                {% set cands = [
+                  'number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_night',
+                  'number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_eco',
+                  'number.kotlownia_stiebel_eltron_lwz_x04_sol_ventilation_stage_eco'
+                ] %}
+                {{ cands | select('has_value') | list | first | default('', true) }}
+              climate_entity: >-
+                {% set cid = 'climate.kotlownia_stiebel_eltron_lwz_x04_sol_heat_circuit_1' %}
+                {{ cid if (has_value(cid) and (state_attr(cid, 'fan_modes') or []) | length > 0) else '' }}
+              restore_day: "{{ [[states('input_number.aeronode_lwz_saved_fan_day') | int(2), 0] | max, 3] | min }}"
+              restore_night: "{{ [[states('input_number.aeronode_lwz_saved_fan_night') | int(2), 0] | max, 3] | min }}"
+              day_needs_write: "{{ day_entity != '' and (states(day_entity) | int(-1)) != (restore_day | int(2)) }}"
+              night_needs_write: "{{ night_entity != '' and (states(night_entity) | int(-1)) != (restore_night | int(2)) }}"
+              restore_fan_mode: "{{ {0: 'off', 1: 'low', 2: 'medium', 3: 'high'}.get(restore_day | int(2), 'medium') }}"
+              climate_needs_write: "{{ day_entity == '' and night_entity == '' and climate_entity != '' and (state_attr(climate_entity, 'fan_mode') | string | lower) != restore_fan_mode }}"
           - if:
               - condition: template
-                value_template: "{{ has_value('number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_day') }}"
+                value_template: "{{ day_entity == '' and night_entity == '' and climate_entity == '' }}"
+            then:
+              - action: persistent_notification.create
+                data:
+                  notification_id: aeronode_lwz_boost_error
+                  title: "AeroNode → LWZ: nie udało się przywrócić biegu"
+                  message: >-
+                    Boost został zakończony, ale żadna encja wentylacji LWZ nie była
+                    dostępna, aby przywrócić bieg bazowy (Dzień: {{ restore_day }},
+                    Noc: {{ restore_night }}). Sprawdź `ST.WENT.POW` w SERVICEWELT.
+          - if:
+              - condition: template
+                value_template: "{{ day_needs_write }}"
             then:
               - action: number.set_value
                 target:
-                  entity_id: number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_day
+                  entity_id: "{{ day_entity }}"
                 data:
-                  value: "{{ [[states('input_number.aeronode_lwz_saved_fan_day') | int(1), 0] | max, 3] | min }}"
+                  value: "{{ restore_day | int(2) }}"
           - if:
               - condition: template
-                value_template: "{{ has_value('number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_night') }}"
+                value_template: "{{ night_needs_write }}"
             then:
+              - if:
+                  - condition: template
+                    value_template: "{{ day_needs_write }}"
+                then:
+                  - delay:
+                      milliseconds: 800
               - action: number.set_value
                 target:
-                  entity_id: number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_night
+                  entity_id: "{{ night_entity }}"
                 data:
-                  value: "{{ [[states('input_number.aeronode_lwz_saved_fan_night') | int(1), 0] | max, 3] | min }}"
+                  value: "{{ restore_night | int(2) }}"
+          - if:
+              - condition: template
+                value_template: "{{ climate_needs_write }}"
+            then:
+              - action: climate.set_fan_mode
+                target:
+                  entity_id: "{{ climate_entity }}"
+                data:
+                  fan_mode: "{{ restore_fan_mode }}"
           - action: input_boolean.turn_off
             target:
               entity_id: input_boolean.aeronode_lwz_boost_aktywny
+          - action: logbook.log
+            data:
+              name: "AeroNode → LWZ Boost"
+              entity_id: input_boolean.aeronode_lwz_boost_aktywny
+              message: >-
+                Przywrócono bieg bazowy: Dzień {{ restore_day | int(2) }} / Noc {{ restore_night | int(2) }}
+                (zapisano:
+                {% if day_needs_write %}{{ day_entity }}{% endif %}{% if day_needs_write and night_needs_write %}, {% endif %}{% if night_needs_write %}{{ night_entity }}{% endif %}{% if climate_needs_write %}{{ climate_entity }} [{{ restore_fan_mode }}]{% endif %}{% if not day_needs_write and not night_needs_write and not climate_needs_write %}brak zmian{% endif %})
 
 automation:
   - id: aeronode_lwz_auto_boost_start

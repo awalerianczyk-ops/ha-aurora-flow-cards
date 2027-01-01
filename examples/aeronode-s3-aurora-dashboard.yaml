@@ -127,7 +127,17 @@ views:
                 icon_color: >-
                   {{ 'amber' if is_state('input_boolean.aeronode_lwz_boost_aktywny', 'on') else ('teal' if is_state('input_boolean.aeronode_lwz_auto_wietrzenie', 'on') else 'blue-grey') }}
                 content: >-
-                  LWZ D/N: {{ states('number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_day') | int(0) if has_value('number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_day') else '—' }}/{{ states('number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_night') | int(0) if has_value('number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_night') else '—' }}
+                  {% set d_id = 'number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_day' if has_value('number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_day') else ('number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_comfort' if has_value('number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_comfort') else '') %}
+                  {% set n_id = 'number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_night' if has_value('number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_night') else ('number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_eco' if has_value('number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_eco') else '') %}
+                  {% if d_id != '' and n_id != '' and (states(d_id) | int(-1)) != (states(n_id) | int(-1)) %}
+                    LWZ D/N: {{ states(d_id) | int(0) }}/{{ states(n_id) | int(0) }}
+                  {% elif d_id != '' %}
+                    LWZ: bieg {{ states(d_id) | int(0) }}
+                  {% elif n_id != '' %}
+                    LWZ: bieg {{ states(n_id) | int(0) }}
+                  {% else %}
+                    LWZ: —
+                  {% endif %}
                 tap_action:
                   action: navigate
                   navigation_path: "#aeronode-rekuperacja"
@@ -445,6 +455,10 @@ views:
                 name: Ręczny Boost LWZ (uruchom timer)
                 icon: mdi:fan-clock
                 show_state: true
+                button_action:
+                  tap_action:
+                    action: perform-action
+                    perform_action: script.aeronode_lwz_boost_30min
                 tap_action:
                   action: perform-action
                   perform_action: script.aeronode_lwz_boost_30min
@@ -455,6 +469,10 @@ views:
                 name: Zatrzymaj Boost i przywróć bieg
                 icon: mdi:fan-minus
                 show_state: true
+                button_action:
+                  tap_action:
+                    action: perform-action
+                    perform_action: script.aeronode_lwz_przywracanie_biegu
                 tap_action:
                   action: perform-action
                   perform_action: script.aeronode_lwz_przywracanie_biegu
@@ -466,14 +484,14 @@ views:
                 card_type: button
                 button_type: slider
                 entity: number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_day
-                name: Bieg wentylacji — Dzień
+                name: Stopień wentylacji (ST.WENT.POW)
                 icon: aurora:recuperator
                 show_state: true
               - type: custom:bubble-card
                 card_type: button
                 button_type: slider
                 entity: number.kotlownia_stiebel_eltron_lwz_x04_sol_fan_level_night
-                name: Bieg wentylacji — Noc
+                name: Stopień wentylacji — Noc (harmonogram)
                 icon: mdi:weather-night
                 show_state: true
               - type: custom:bubble-card

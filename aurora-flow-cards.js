@@ -1,5 +1,5 @@
 /**
- * Aurora Flow Cards for Home Assistant (v2.4.1)
+ * Aurora Flow Cards for Home Assistant (v2.4.2)
  * Modular Spatial Obsidian + Multi-Layer Aurora Ribbons cards & custom icons
  * Designed for Stiebel Eltron LWZ, AeroNode S3 (SCD41 + BME688 BSEC2), Sencor SWS 12500 (Next-Gen Canvas Sky + Orion), SolaX X3 + TP30 PV, Somfy Blinds, Hue/Govee/Twinkly Lights, Miele AGD, Dreame S10 & Home Command Center.
  *
@@ -19,7 +19,7 @@
  *  - window.customIcons.aurora            (Custom SVG icon pack: aurora:lwz-unit, aurora:aeronode, aurora:solax-pv, aurora:blinds, aurora:lights, aurora:miele, aurora:vacuum, etc.)
  */
 
-const CARD_VERSION = "2.4.1";
+const CARD_VERSION = "2.4.2";
 console.info(
   `%c AURORA-FLOW-CARDS %c v${CARD_VERSION} `,
   "color:#fff;background:#f97316;font-weight:700;padding:2px 6px;border-radius:4px 0 0 4px;",
@@ -12724,7 +12724,15 @@ class AuroraAeronodeHubCard extends HTMLElement {
       rotor.style.setProperty("--spin", spin);
     }
     if ($("svg-lwz-stage")) {
-      $("svg-lwz-stage").textContent = `Bieg D/N: ${fanDay !== null ? Math.round(fanDay) : "—"}/${fanNight !== null ? Math.round(fanNight) : "—"}`;
+      const stageLabel =
+        fanDay !== null && (fanNight === null || Math.round(fanDay) === Math.round(fanNight))
+          ? `Bieg: ${Math.round(fanDay)}`
+          : fanDay === null && fanNight !== null
+            ? `Bieg: ${Math.round(fanNight)}`
+            : fanDay !== null && fanNight !== null
+              ? `Bieg D/N: ${Math.round(fanDay)}/${Math.round(fanNight)}`
+              : "Bieg: —";
+      $("svg-lwz-stage").textContent = stageLabel;
     }
     if ($("lwz-flow-txt")) {
       const flowTxt =
