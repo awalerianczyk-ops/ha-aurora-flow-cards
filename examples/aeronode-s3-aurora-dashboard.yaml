@@ -1070,6 +1070,26 @@ views:
       - type: grid
         column_span: 3
         cards:
+          - type: entities
+            title: "Kalibracja offsetów T / RH (na żywo — bez OTA)"
+            entities:
+              - entity: number.aeronode_s3_offset_temperatury_scd41
+                name: "Offset temp. SCD41 (odejmowany)"
+              - entity: number.aeronode_s3_korekta_wilgotnosci_scd41
+                name: "Korekta wilgotności SCD41 (opcjonalna)"
+              - entity: number.aeronode_s3_offset_temperatury_bme688
+                name: "Offset temp. BME688 (odejmowany)"
+            grid_options:
+              columns: full
+            card_mod:
+              style: |
+                ha-card {
+                  background: rgba(15, 23, 42, 0.62) !important;
+                  backdrop-filter: blur(14px);
+                  border: 1px solid rgba(56, 189, 248, 0.22) !important;
+                  border-radius: 20px !important;
+                }
+
           - type: heading
             heading: "Serwis ESP32-S3 (z potwierdzeniem)"
             heading_style: title
