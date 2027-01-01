@@ -78,8 +78,10 @@ bme68x_bsec2_i2c:
   operating_age: 4d
   sample_rate: LP
   supply_voltage: 3.3V
-  # Punkt startowy kompensacji grzałki MOX — dostrój do SCD41 po ok. 1 h stabilizacji
-  temperature_offset: 2.5
+  # Skalibrowane pod otwartą płytkę z Govee (22.0 °C / 44% RH): BSEC2 samo
+  # kompensuje grzałkę MOX, bez ujemnego HEATSOURCE. Po włożeniu do obudowy
+  # lekko podnieś wartość po ok. 1 h stabilizacji.
+  temperature_offset: 0.0
 
 sensor:
   # Hailege SCD41 — główny pomiar CO2 oraz temperatury i wilgotności
@@ -92,8 +94,10 @@ sensor:
     measurement_mode: low_power_periodic
     # Wyłączone ASC — zapobiega zaniżaniu CO2, gdy w domu nie ma ~420 ppm
     automatic_self_calibration: false
-    # Punkt startowy — dostrój względem termometru referencyjnego po 1 h pracy
-    temperature_offset: 1.8
+    # Skalibrowane pod otwartą płytkę z Govee (20.4 - 22.0 + 1.8 = 0.2 °C);
+    # przesuwa RH z ~48.8% na ~44.1% (Govee: 44%). Po włożeniu do obudowy
+    # sprawdź ponownie i w razie potrzeby podnieś offset.
+    temperature_offset: 0.2
     # Dynamiczna kompensacja ciśnienia absolutnego (stacyjnego hPa) z BME688
     ambient_pressure_compensation_source: bme688_pressure
     co2:
@@ -113,34 +117,50 @@ sensor:
       name: "Wilgotność"
       accuracy_decimals: 1
 
+  # Wariant 1: BSEC2 nadal próbkuje wewnętrznie co 3 s (LP), ale do HA trafiają
+  # uśrednione wartości co 30 s (główne) / 60 s (diagnostyczne) — ~10–20× mniej zapisów.
   - platform: bme68x_bsec2
     bme68x_bsec2_id: bme688_hub
     pressure:
       id: bme688_pressure
       name: "Ciśnienie atmosferyczne"
       accuracy_decimals: 1
+      filters:
+        - throttle_average: 30s
     gas_resistance:
       id: bme688_gas
       name: "Rezystancja gazu VOC"
       accuracy_decimals: 0
+      filters:
+        - throttle_average: 60s
     iaq:
       id: bme688_iaq
       name: "Indeks IAQ (VOC)"
       accuracy_decimals: 0
+      filters:
+        - throttle_average: 30s
     breath_voc_equivalent:
       name: "Ekwiwalent bVOC"
       accuracy_decimals: 2
+      filters:
+        - throttle_average: 30s
     co2_equivalent:
       name: "Szacowane eCO2 (BME688)"
       entity_category: diagnostic
+      filters:
+        - throttle_average: 60s
     temperature:
       name: "Temperatura (BME688)"
       entity_category: diagnostic
       accuracy_decimals: 1
+      filters:
+        - throttle_average: 60s
     humidity:
       name: "Wilgotność (BME688)"
       entity_category: diagnostic
       accuracy_decimals: 1
+      filters:
+        - throttle_average: 60s
 
   - platform: wifi_signal
     name: "Sygnał Wi-Fi"
