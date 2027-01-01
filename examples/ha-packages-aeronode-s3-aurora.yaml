@@ -1,5 +1,6 @@
 # ==============================================================================
-# AURORA AERONODE S3 — Pakiet Pomocników, Sensorów i Integracji Stiebel LWZ 8 CS Premium
+# AURORA AERONODE S3 — Pakiet Pomocników, Master AQ, Analityki i Integracji
+#                      Stiebel Eltron LWZ 8 CS Premium (v2.5.0)
 # Umieść w: /config/packages/aurora_aeronode_s3.yaml
 #
 # KLUCZOWE ZASADY BEZPIECZEŃSTWA (Stiebel Eltron LWZ 8 CS Premium / stiebel_eltron_isg):
@@ -13,11 +14,17 @@
 #    (z pominięciem zapisu gdy bieg już jest docelowy i pauzą 800 ms między
 #    zapisami na magistrali CAN ISG), a na koniec przywraca zapisane biegi.
 # 3. Czujnik AeroNode S3 jest mobilny: brak na sztywno wpisanych nazw pokoi.
-#    Wybór pozycji "Na zewnątrz (kalibracja)" automatycznie wstrzymuje auto-Boost
-#    i przywraca bazowy bieg wentylacji.
-# 4. Domyślnie bez limitu ciszy nocnej (maks. bieg 3 przez całą dobę). Opcję
-#    ograniczenia nocnego można włączyć w każdej chwili z poziomu pop-upu.
-# 5. Wymagany wpis w /config/configuration.yaml:
+#    Wybór pozycji "Na zewnątrz (kalibracja)" wyklucza go z `Master AQ`
+#    (gdy jest jedynym czujnikiem w strefie — wstrzymuje auto-Boost i przywraca
+#    bazowy bieg wentylacji; gdy działają inne stacjonarne czujniki, ochrona
+#    domu pozostaje aktywna).
+# 4. Etykiety (Labels) HA do rozbudowy o kolejne czujniki (bez edycji YAML):
+#      - `aq_strefa_dzienna`
+#      - `aq_strefa_pracy`
+#      - `aq_strefa_snu`
+# 5. Okno nocne (`input_datetime.aeronode_lwz_noc_start` / `koniec`) jest
+#    konfigurowalne na żywo i trwałe po restarcie HA (bez `initial:`).
+# 6. Wymagany wpis w /config/configuration.yaml:
 #      homeassistant:
 #        packages: !include_dir_named packages
 #    Po wgraniu pliku do /config/packages/aurora_aeronode_s3.yaml zrestartuj HA.
@@ -35,7 +42,35 @@ input_select:
       - "Piętro"
       - "Inna lokalizacja"
       - "Na zewnątrz (kalibracja)"
-    initial: "Strefa dzienna"
+
+  aeronode_lwz_tryb_strefowy:
+    name: "Master AQ — Tryb wyboru strefy LWZ"
+    icon: mdi:home-group
+    options:
+      - "Auto Dzień/Noc"
+      - "Cały dom"
+      - "Strefa dzienna"
+      - "Strefa pracy"
+      - "Strefa snu"
+      - "Wybrany czujnik nadrzędny"
+
+  aeronode_lwz_strategia_agregacji:
+    name: "Master AQ — Strategia agregacji strefy"
+    icon: mdi:tune-variant
+    options:
+      - "Najgorszy wynik (MAX)"
+      - "Średnia strefy (AVG)"
+
+input_text:
+  aeronode_lwz_czujnik_nadrzedny:
+    name: "Czujnik nadrzędny CO2 (entity_id lub prefix; puste = AeroNode S3)"
+    icon: mdi:target
+    max: 120
+
+  aeronode_lwz_ostatni_boost_raport:
+    name: "AeroNode → LWZ Raport ostatniego Boostu"
+    icon: mdi:clipboard-pulse-outline
+    max: 255
 
 input_boolean:
   aeronode_lwz_auto_wietrzenie:
@@ -47,7 +82,6 @@ input_boolean:
   aeronode_lwz_cisza_nocna:
     name: "AeroNode → LWZ Ograniczenie biegu nocnego"
     icon: mdi:weather-night
-    initial: false
 
 input_number:
   aeronode_lwz_co2_start:
@@ -124,18 +158,40 @@ input_number:
     min: 0
     max: 3
     step: 1
+  aeronode_lwz_boost_co2_start_val:
+    name: "AeroNode → LWZ CO2 na starcie Boostu"
+    icon: mdi:molecule-co2
+    min: 0
+    max: 5000
+    step: 1
+    unit_of_measurement: "ppm"
+  aeronode_lwz_ostatni_boost_skutecznosc:
+    name: "AeroNode → LWZ Skuteczność ostatniego Boostu"
+    icon: mdi:speedometer
+    min: -200
+    max: 200
+    step: 0.1
+    unit_of_measurement: "ppm/min"
 
 input_datetime:
+  # Bez `initial:` — godziny ustawione w UI przetrwają restart HA.
+  # Na świeżej instalacji automatyzacja `aeronode_lwz_inicjalizuj_okno_nocne`
+  # ustawia jednorazowo 22:00:00 – 07:00:00.
   aeronode_lwz_noc_start:
-    name: "Cisza nocna — Początek"
+    name: "Okno nocne — Początek"
+    icon: mdi:weather-night
     has_date: false
     has_time: true
-    initial: "22:00:00"
   aeronode_lwz_noc_koniec:
-    name: "Cisza nocna — Koniec"
+    name: "Okno nocne — Koniec"
+    icon: mdi:weather-sunset-up
     has_date: false
     has_time: true
-    initial: "07:00:00"
+  aeronode_lwz_boost_start_ts:
+    name: "AeroNode → LWZ Znacznik startu Boostu"
+    icon: mdi:clock-start
+    has_date: true
+    has_time: true
   aeronode_s3_ostatnia_kalibracja_frc:
     name: "AeroNode S3 — Ostatnia kalibracja CO2 (FRC)"
     icon: mdi:calendar-check-outline
@@ -158,6 +214,43 @@ sensor:
     unit_time: h
     time_window: "00:15:00"
     unit: "ppm/h"
+
+  - platform: derivative
+    source: sensor.aeronode_master_co2
+    name: "AeroNode Master Tempo CO2"
+    unique_id: aeronode_master_tempo_co2
+    round: 0
+    unit_time: h
+    time_window: "00:15:00"
+    unit: "ppm/h"
+
+  - platform: statistics
+    name: "AeroNode S3 Trend ciśnienia 3h"
+    unique_id: aeronode_s3_trend_cisnienia_3h
+    entity_id: sensor.aeronode_s3_cisnienie_atmosferyczne
+    state_characteristic: change
+    max_age:
+      hours: 3
+    sampling_size: 400
+    precision: 1
+
+  - platform: history_stats
+    name: "AeroNode LWZ Boost czas dziś"
+    unique_id: aeronode_lwz_boost_czas_dzis
+    entity_id: input_boolean.aeronode_lwz_boost_aktywny
+    state: "on"
+    type: time
+    start: "{{ today_at('00:00') }}"
+    end: "{{ now() }}"
+
+  - platform: history_stats
+    name: "AeroNode LWZ Boost cykle dziś"
+    unique_id: aeronode_lwz_boost_cykle_dzis
+    entity_id: input_boolean.aeronode_lwz_boost_aktywny
+    state: "on"
+    type: count
+    start: "{{ today_at('00:00') }}"
+    end: "{{ now() }}"
 
 template:
   - sensor:
@@ -221,6 +314,757 @@ template:
             {% set dew = states('sensor.aeronode_s3_punkt_rosy') | float(dew_calc) %}
             {{ (t - dew) | round(1) }}
 
+      - name: "AeroNode S3 Wilgotność bezwzględna"
+        unique_id: aeronode_s3_wilgotnosc_bezwzgledna
+        unit_of_measurement: "g/m³"
+        state_class: measurement
+        icon: mdi:water-opacity
+        availability: >-
+          {{ has_value('sensor.aeronode_s3_temperatura')
+             and has_value('sensor.aeronode_s3_wilgotnosc')
+             and (states('sensor.aeronode_s3_wilgotnosc') | float(0)) > 0 }}
+        state: >-
+          {% set t = states('sensor.aeronode_s3_temperatura') | float(20) %}
+          {% set rh = [[states('sensor.aeronode_s3_wilgotnosc') | float(50), 0] | max, 100] | min %}
+          {% set e_val = 2.718281828459045 ** ((17.67 * t) / (t + 243.5)) %}
+          {{ ((6.112 * e_val * rh * 2.1674) / (273.15 + t)) | round(1) }}
+        attributes:
+          lwz_wywiew_g_m3: >-
+            {% if has_value('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_extract_air_temperature')
+                  and has_value('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_extract_air_humidity') %}
+              {% set t = states('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_extract_air_temperature') | float(20) %}
+              {% set rh = [[states('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_extract_air_humidity') | float(50), 0] | max, 100] | min %}
+              {% set e_val = 2.718281828459045 ** ((17.67 * t) / (t + 243.5)) %}
+              {{ ((6.112 * e_val * rh * 2.1674) / (273.15 + t)) | round(1) }}
+            {% else %}
+              {{ none }}
+            {% endif %}
+          delta_lwz_g_m3: >-
+            {% if has_value('sensor.aeronode_s3_temperatura')
+                  and has_value('sensor.aeronode_s3_wilgotnosc')
+                  and has_value('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_extract_air_temperature')
+                  and has_value('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_extract_air_humidity') %}
+              {% set t1 = states('sensor.aeronode_s3_temperatura') | float(20) %}
+              {% set rh1 = [[states('sensor.aeronode_s3_wilgotnosc') | float(50), 0] | max, 100] | min %}
+              {% set ah1 = (6.112 * (2.718281828459045 ** ((17.67 * t1) / (t1 + 243.5))) * rh1 * 2.1674) / (273.15 + t1) %}
+              {% set t2 = states('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_extract_air_temperature') | float(20) %}
+              {% set rh2 = [[states('sensor.kotlownia_stiebel_eltron_lwz_x04_sol_extract_air_humidity') | float(50), 0] | max, 100] | min %}
+              {% set ah2 = (6.112 * (2.718281828459045 ** ((17.67 * t2) / (t2 + 243.5))) * rh2 * 2.1674) / (273.15 + t2) %}
+              {{ (ah1 - ah2) | round(1) }}
+            {% else %}
+              {{ none }}
+            {% endif %}
+          interpretacja: >-
+            {% set t = states('sensor.aeronode_s3_temperatura') | float(20) %}
+            {% set rh = [[states('sensor.aeronode_s3_wilgotnosc') | float(50), 0] | max, 100] | min %}
+            {% set ah = (6.112 * (2.718281828459045 ** ((17.67 * t) / (t + 243.5))) * rh * 2.1674) / (273.15 + t) %}
+            {% if ah < 6.5 %}
+              Bardzo suche powietrze
+            {% elif ah <= 11.5 %}
+              Optymalna zawartość pary
+            {% elif ah <= 14.5 %}
+              Podwyższona wilgoć
+            {% else %}
+              Wysoka wilgoć bezwzględna
+            {% endif %}
+
+      - name: "AeroNode S3 Źródło jakości powietrza"
+        unique_id: aeronode_s3_zrodlo_jakosci_powietrza
+        icon: mdi:air-purifier
+        availability: >-
+          {{ has_value('sensor.aeronode_s3_stezenie_co2')
+             or has_value('sensor.aeronode_s3_indeks_iaq_voc') }}
+        state: >-
+          {% set co2 = states('sensor.aeronode_s3_stezenie_co2') | float(0) %}
+          {% set iaq = states('sensor.aeronode_s3_indeks_iaq_voc') | float(0) %}
+          {% set bsec_ok = (states('sensor.aeronode_s3_dokladnosc_kalibracji_iaq') | lower) == 'calibrated' %}
+          {% set co2_hi = co2 >= 1000 %}
+          {% set voc_hi = bsec_ok and iaq > 100 %}
+          {% if co2_hi and voc_hi %}
+            Pełne obciążenie (CO₂ + VOC)
+          {% elif co2_hi %}
+            Obecność / brak wymiany (CO₂)
+          {% elif voc_hi %}
+            Źródło VOC (gotowanie / chemia)
+          {% elif not bsec_ok and has_value('sensor.aeronode_s3_stezenie_co2') %}
+            Świeże CO₂ (VOC w kalibracji)
+          {% else %}
+            Czyste powietrze
+          {% endif %}
+        attributes:
+          co2_ppm: "{{ states('sensor.aeronode_s3_stezenie_co2') | float(none) }}"
+          iaq: "{{ states('sensor.aeronode_s3_indeks_iaq_voc') | float(none) }}"
+          bvoc_ppm: "{{ states('sensor.aeronode_s3_ekwiwalent_bvoc') | float(none) }}"
+          bsec_gotowy: "{{ (states('sensor.aeronode_s3_dokladnosc_kalibracji_iaq') | lower) == 'calibrated' }}"
+          wskazowka: >-
+            {% set co2 = states('sensor.aeronode_s3_stezenie_co2') | float(0) %}
+            {% set iaq = states('sensor.aeronode_s3_indeks_iaq_voc') | float(0) %}
+            {% set bsec_ok = (states('sensor.aeronode_s3_dokladnosc_kalibracji_iaq') | lower) == 'calibrated' %}
+            {% if co2 >= 1000 and bsec_ok and iaq > 100 %}
+              Jednoczesny wzrost CO₂ i VOC — zalecane intensywne wietrzenie lub Boost LWZ.
+            {% elif co2 >= 1000 %}
+              Głównie wydychane CO₂ (niedostateczna wymiana powietrza).
+            {% elif bsec_ok and iaq > 100 %}
+              Lotne związki chemiczne (gotowanie, środki czystości, kosmetyki) przy niskim CO₂.
+            {% elif not bsec_ok %}
+              SCD41 w normie; poczekaj na status Calibrated z BSEC2 dla oceny VOC.
+            {% else %}
+              Brak istotnego obciążenia CO₂ ani VOC.
+            {% endif %}
+
+      - name: "AeroNode S3 Tendencja barometryczna"
+        unique_id: aeronode_s3_tendencja_barometryczna
+        icon: mdi:gauge
+        availability: "{{ has_value('sensor.aeronode_s3_trend_cisnienia_3h') }}"
+        state: >-
+          {% set d = states('sensor.aeronode_s3_trend_cisnienia_3h') | float(0) %}
+          {% if d <= -3.0 %}
+            Gwałtowny spadek (front)
+          {% elif d <= -1.0 %}
+            Spadające
+          {% elif d < 1.0 %}
+            Stabilne
+          {% elif d < 3.0 %}
+            Rosnące
+          {% else %}
+            Silny wzrost (wyż)
+          {% endif %}
+        attributes:
+          delta_3h_hpa: "{{ states('sensor.aeronode_s3_trend_cisnienia_3h') | float(none) }}"
+          cisnienie_hpa: "{{ states('sensor.aeronode_s3_cisnienie_atmosferyczne') | float(none) }}"
+
+      - name: "AeroNode Master CO2"
+        unique_id: aeronode_master_co2
+        unit_of_measurement: "ppm"
+        device_class: carbon_dioxide
+        state_class: measurement
+        icon: mdi:molecule-co2
+        availability: >-
+          {% set s_loc = states('input_select.aeronode_s3_miejsce_postoju') %}
+          {% set s_co2 = 'sensor.aeronode_s3_stezenie_co2' %}
+          {% set mode = states('input_select.aeronode_lwz_tryb_strefowy') | default('Auto Dzień/Noc', true) %}
+          {% set raw_ns = states('input_datetime.aeronode_lwz_noc_start') %}
+          {% set raw_ne = states('input_datetime.aeronode_lwz_noc_koniec') %}
+          {% set invalid_win = (raw_ns in ['unknown', 'unavailable', 'none', '']) or (raw_ne in ['unknown', 'unavailable', 'none', '']) or (raw_ns[:8] == raw_ne[:8]) %}
+          {% set n_start = '22:00:00' if invalid_win else raw_ns[:8] %}
+          {% set n_end = '07:00:00' if invalid_win else raw_ne[:8] %}
+          {% set now_hm = now().strftime('%H:%M:%S') %}
+          {% set in_night = (n_start <= now_hm < n_end) if (n_start <= n_end) else (now_hm >= n_start or now_hm < n_end) %}
+          {% set zones = namespace(dz=[], pr=[], sn=[], all=[]) %}
+          {% for lbl, target in [('aq_strefa_dzienna', 'dz'), ('aq_strefa_pracy', 'pr'), ('aq_strefa_snu', 'sn')] %}
+            {% for ent in (label_entities(lbl) or []) %}
+              {% if ent.startswith('sensor.') and ('eco2' not in ent) and ('tempo' not in ent) and ('master' not in ent) and ('bme688' not in ent) %}
+                {% if (state_attr(ent, 'device_class') == 'carbon_dioxide' or 'stezenie_co2' in ent) and has_value(ent) %}
+                  {% if ent == s_co2 and s_loc == 'Na zewnątrz (kalibracja)' %}
+                  {% else %}
+                    {% if target == 'dz' %}{% set zones.dz = zones.dz + [ent] %}
+                    {% elif target == 'pr' %}{% set zones.pr = zones.pr + [ent] %}
+                    {% elif target == 'sn' %}{% set zones.sn = zones.sn + [ent] %}{% endif %}
+                    {% if ent not in zones.all %}{% set zones.all = zones.all + [ent] %}{% endif %}
+                  {% endif %}
+                {% endif %}
+              {% endif %}
+            {% endfor %}
+          {% endfor %}
+          {% if has_value(s_co2) and s_loc != 'Na zewnątrz (kalibracja)' %}
+            {% if s_loc == 'Strefa dzienna' and s_co2 not in zones.dz %}{% set zones.dz = zones.dz + [s_co2] %}{% endif %}
+            {% if s_loc == 'Strefa pracy' and s_co2 not in zones.pr %}{% set zones.pr = zones.pr + [s_co2] %}{% endif %}
+            {% if s_loc == 'Strefa snu' and s_co2 not in zones.sn %}{% set zones.sn = zones.sn + [s_co2] %}{% endif %}
+            {% if s_co2 not in zones.all %}{% set zones.all = zones.all + [s_co2] %}{% endif %}
+          {% endif %}
+          {% if mode == 'Wybrany czujnik nadrzędny' %}
+            {% set ov = (states('input_text.aeronode_lwz_czujnik_nadrzedny') | string | trim) %}
+            {% if ov == '' %}
+              {% set pool = [s_co2] if (has_value(s_co2) and s_loc != 'Na zewnątrz (kalibracja)') else [] %}
+            {% elif ov.startswith('sensor.') %}
+              {% set pool = [ov] if has_value(ov) else [] %}
+            {% else %}
+              {% set pref = ov if ov.endswith('_') else (ov ~ '_') %}
+              {% set cand = 'sensor.' ~ pref ~ 'stezenie_co2' %}
+              {% set pool = [cand] if has_value(cand) else [] %}
+            {% endif %}
+          {% elif mode == 'Strefa dzienna' %}
+            {% set pool = zones.dz %}
+          {% elif mode == 'Strefa pracy' %}
+            {% set pool = zones.pr %}
+          {% elif mode == 'Strefa snu' %}
+            {% set pool = zones.sn %}
+          {% elif mode == 'Auto Dzień/Noc' %}
+            {% set pref_pool = zones.sn if in_night else ((zones.dz + zones.pr) | unique | list) %}
+            {% set pool = pref_pool if (pref_pool | length > 0) else zones.all %}
+          {% else %}
+            {% set pool = zones.all %}
+          {% endif %}
+          {{ pool | length > 0 }}
+        state: >-
+          {% set s_loc = states('input_select.aeronode_s3_miejsce_postoju') %}
+          {% set s_co2 = 'sensor.aeronode_s3_stezenie_co2' %}
+          {% set mode = states('input_select.aeronode_lwz_tryb_strefowy') | default('Auto Dzień/Noc', true) %}
+          {% set agg = states('input_select.aeronode_lwz_strategia_agregacji') | default('Najgorszy wynik (MAX)', true) %}
+          {% set raw_ns = states('input_datetime.aeronode_lwz_noc_start') %}
+          {% set raw_ne = states('input_datetime.aeronode_lwz_noc_koniec') %}
+          {% set invalid_win = (raw_ns in ['unknown', 'unavailable', 'none', '']) or (raw_ne in ['unknown', 'unavailable', 'none', '']) or (raw_ns[:8] == raw_ne[:8]) %}
+          {% set n_start = '22:00:00' if invalid_win else raw_ns[:8] %}
+          {% set n_end = '07:00:00' if invalid_win else raw_ne[:8] %}
+          {% set now_hm = now().strftime('%H:%M:%S') %}
+          {% set in_night = (n_start <= now_hm < n_end) if (n_start <= n_end) else (now_hm >= n_start or now_hm < n_end) %}
+          {% set zones = namespace(dz=[], pr=[], sn=[], all=[]) %}
+          {% for lbl, target in [('aq_strefa_dzienna', 'dz'), ('aq_strefa_pracy', 'pr'), ('aq_strefa_snu', 'sn')] %}
+            {% for ent in (label_entities(lbl) or []) %}
+              {% if ent.startswith('sensor.') and ('eco2' not in ent) and ('tempo' not in ent) and ('master' not in ent) and ('bme688' not in ent) %}
+                {% if (state_attr(ent, 'device_class') == 'carbon_dioxide' or 'stezenie_co2' in ent) and has_value(ent) %}
+                  {% if ent == s_co2 and s_loc == 'Na zewnątrz (kalibracja)' %}
+                  {% else %}
+                    {% if target == 'dz' %}{% set zones.dz = zones.dz + [ent] %}
+                    {% elif target == 'pr' %}{% set zones.pr = zones.pr + [ent] %}
+                    {% elif target == 'sn' %}{% set zones.sn = zones.sn + [ent] %}{% endif %}
+                    {% if ent not in zones.all %}{% set zones.all = zones.all + [ent] %}{% endif %}
+                  {% endif %}
+                {% endif %}
+              {% endif %}
+            {% endfor %}
+          {% endfor %}
+          {% if has_value(s_co2) and s_loc != 'Na zewnątrz (kalibracja)' %}
+            {% if s_loc == 'Strefa dzienna' and s_co2 not in zones.dz %}{% set zones.dz = zones.dz + [s_co2] %}{% endif %}
+            {% if s_loc == 'Strefa pracy' and s_co2 not in zones.pr %}{% set zones.pr = zones.pr + [s_co2] %}{% endif %}
+            {% if s_loc == 'Strefa snu' and s_co2 not in zones.sn %}{% set zones.sn = zones.sn + [s_co2] %}{% endif %}
+            {% if s_co2 not in zones.all %}{% set zones.all = zones.all + [s_co2] %}{% endif %}
+          {% endif %}
+          {% if mode == 'Wybrany czujnik nadrzędny' %}
+            {% set ov = (states('input_text.aeronode_lwz_czujnik_nadrzedny') | string | trim) %}
+            {% if ov == '' %}
+              {% set pool = [s_co2] if (has_value(s_co2) and s_loc != 'Na zewnątrz (kalibracja)') else [] %}
+            {% elif ov.startswith('sensor.') %}
+              {% set pool = [ov] if has_value(ov) else [] %}
+            {% else %}
+              {% set pref = ov if ov.endswith('_') else (ov ~ '_') %}
+              {% set cand = 'sensor.' ~ pref ~ 'stezenie_co2' %}
+              {% set pool = [cand] if has_value(cand) else [] %}
+            {% endif %}
+          {% elif mode == 'Strefa dzienna' %}
+            {% set pool = zones.dz %}
+          {% elif mode == 'Strefa pracy' %}
+            {% set pool = zones.pr %}
+          {% elif mode == 'Strefa snu' %}
+            {% set pool = zones.sn %}
+          {% elif mode == 'Auto Dzień/Noc' %}
+            {% set pref_pool = zones.sn if in_night else ((zones.dz + zones.pr) | unique | list) %}
+            {% set pool = pref_pool if (pref_pool | length > 0) else zones.all %}
+          {% else %}
+            {% set pool = zones.all %}
+          {% endif %}
+          {% set vals = namespace(items=[]) %}
+          {% for ent in pool %}
+            {% set vals.items = vals.items + [states(ent) | float(0)] %}
+          {% endfor %}
+          {% if vals.items | length == 0 %}
+            {{ none }}
+          {% elif 'AVG' in agg %}
+            {{ (vals.items | sum / (vals.items | length)) | round(0) | int }}
+          {% else %}
+            {{ vals.items | max | round(0) | int }}
+          {% endif %}
+        attributes:
+          aktywna_strefa: >-
+            {% set s_loc = states('input_select.aeronode_s3_miejsce_postoju') %}
+            {% set s_co2 = 'sensor.aeronode_s3_stezenie_co2' %}
+            {% set mode = states('input_select.aeronode_lwz_tryb_strefowy') | default('Auto Dzień/Noc', true) %}
+            {% set raw_ns = states('input_datetime.aeronode_lwz_noc_start') %}
+            {% set raw_ne = states('input_datetime.aeronode_lwz_noc_koniec') %}
+            {% set invalid_win = (raw_ns in ['unknown', 'unavailable', 'none', '']) or (raw_ne in ['unknown', 'unavailable', 'none', '']) or (raw_ns[:8] == raw_ne[:8]) %}
+            {% set n_start = '22:00:00' if invalid_win else raw_ns[:8] %}
+            {% set n_end = '07:00:00' if invalid_win else raw_ne[:8] %}
+            {% set now_hm = now().strftime('%H:%M:%S') %}
+            {% set in_night = (n_start <= now_hm < n_end) if (n_start <= n_end) else (now_hm >= n_start or now_hm < n_end) %}
+            {% set chk = namespace(dz=false, pr=false, sn=false) %}
+            {% for lbl, target in [('aq_strefa_dzienna', 'dz'), ('aq_strefa_pracy', 'pr'), ('aq_strefa_snu', 'sn')] %}
+              {% for ent in (label_entities(lbl) or []) %}
+                {% if ent.startswith('sensor.') and ('eco2' not in ent) and ('tempo' not in ent) and ('master' not in ent) and ('bme688' not in ent) %}
+                  {% if (state_attr(ent, 'device_class') == 'carbon_dioxide' or 'stezenie_co2' in ent) and has_value(ent) and not (ent == s_co2 and s_loc == 'Na zewnątrz (kalibracja)') %}
+                    {% if target == 'dz' %}{% set chk.dz = true %}
+                    {% elif target == 'pr' %}{% set chk.pr = true %}
+                    {% else %}{% set chk.sn = true %}{% endif %}
+                  {% endif %}
+                {% endif %}
+              {% endfor %}
+            {% endfor %}
+            {% if has_value(s_co2) and s_loc == 'Strefa dzienna' %}{% set chk.dz = true %}{% endif %}
+            {% if has_value(s_co2) and s_loc == 'Strefa pracy' %}{% set chk.pr = true %}{% endif %}
+            {% if has_value(s_co2) and s_loc == 'Strefa snu' %}{% set chk.sn = true %}{% endif %}
+            {% if mode == 'Auto Dzień/Noc' %}
+              {% if in_night %}
+                {{ 'Strefa snu' if chk.sn else 'Cały dom (fallback)' }}
+              {% elif chk.dz and chk.pr %}
+                Strefa dzienna + pracy
+              {% elif chk.dz %}
+                Strefa dzienna
+              {% elif chk.pr %}
+                Strefa pracy
+              {% else %}
+                Cały dom (fallback)
+              {% endif %}
+            {% else %}
+              {{ mode }}
+            {% endif %}
+          tryb: "{{ states('input_select.aeronode_lwz_tryb_strefowy') | default('Auto Dzień/Noc', true) }}"
+          strategia: "{{ states('input_select.aeronode_lwz_strategia_agregacji') | default('Najgorszy wynik (MAX)', true) }}"
+          okno_nocne: >-
+            {% set raw_ns = states('input_datetime.aeronode_lwz_noc_start') %}
+            {% set raw_ne = states('input_datetime.aeronode_lwz_noc_koniec') %}
+            {% set invalid_win = (raw_ns in ['unknown', 'unavailable', 'none', '']) or (raw_ne in ['unknown', 'unavailable', 'none', '']) or (raw_ns[:8] == raw_ne[:8]) %}
+            {{ '22:00–07:00' if invalid_win else (raw_ns[:5] ~ '–' ~ raw_ne[:5]) }}
+          czy_noc: >-
+            {% set raw_ns = states('input_datetime.aeronode_lwz_noc_start') %}
+            {% set raw_ne = states('input_datetime.aeronode_lwz_noc_koniec') %}
+            {% set invalid_win = (raw_ns in ['unknown', 'unavailable', 'none', '']) or (raw_ne in ['unknown', 'unavailable', 'none', '']) or (raw_ns[:8] == raw_ne[:8]) %}
+            {% set n_start = '22:00:00' if invalid_win else raw_ns[:8] %}
+            {% set n_end = '07:00:00' if invalid_win else raw_ne[:8] %}
+            {% set now_hm = now().strftime('%H:%M:%S') %}
+            {{ (n_start <= now_hm < n_end) if (n_start <= n_end) else (now_hm >= n_start or now_hm < n_end) }}
+          zrodlo_entity: >-
+            {% set s_loc = states('input_select.aeronode_s3_miejsce_postoju') %}
+            {% set s_co2 = 'sensor.aeronode_s3_stezenie_co2' %}
+            {% set mode = states('input_select.aeronode_lwz_tryb_strefowy') | default('Auto Dzień/Noc', true) %}
+            {% set raw_ns = states('input_datetime.aeronode_lwz_noc_start') %}
+            {% set raw_ne = states('input_datetime.aeronode_lwz_noc_koniec') %}
+            {% set invalid_win = (raw_ns in ['unknown', 'unavailable', 'none', '']) or (raw_ne in ['unknown', 'unavailable', 'none', '']) or (raw_ns[:8] == raw_ne[:8]) %}
+            {% set n_start = '22:00:00' if invalid_win else raw_ns[:8] %}
+            {% set n_end = '07:00:00' if invalid_win else raw_ne[:8] %}
+            {% set now_hm = now().strftime('%H:%M:%S') %}
+            {% set in_night = (n_start <= now_hm < n_end) if (n_start <= n_end) else (now_hm >= n_start or now_hm < n_end) %}
+            {% set zones = namespace(dz=[], pr=[], sn=[], all=[]) %}
+            {% for lbl, target in [('aq_strefa_dzienna', 'dz'), ('aq_strefa_pracy', 'pr'), ('aq_strefa_snu', 'sn')] %}
+              {% for ent in (label_entities(lbl) or []) %}
+                {% if ent.startswith('sensor.') and ('eco2' not in ent) and ('tempo' not in ent) and ('master' not in ent) and ('bme688' not in ent) %}
+                  {% if (state_attr(ent, 'device_class') == 'carbon_dioxide' or 'stezenie_co2' in ent) and has_value(ent) %}
+                    {% if ent == s_co2 and s_loc == 'Na zewnątrz (kalibracja)' %}
+                    {% else %}
+                      {% if target == 'dz' %}{% set zones.dz = zones.dz + [ent] %}
+                      {% elif target == 'pr' %}{% set zones.pr = zones.pr + [ent] %}
+                      {% elif target == 'sn' %}{% set zones.sn = zones.sn + [ent] %}{% endif %}
+                      {% if ent not in zones.all %}{% set zones.all = zones.all + [ent] %}{% endif %}
+                    {% endif %}
+                  {% endif %}
+                {% endif %}
+              {% endfor %}
+            {% endfor %}
+            {% if has_value(s_co2) and s_loc != 'Na zewnątrz (kalibracja)' %}
+              {% if s_loc == 'Strefa dzienna' and s_co2 not in zones.dz %}{% set zones.dz = zones.dz + [s_co2] %}{% endif %}
+              {% if s_loc == 'Strefa pracy' and s_co2 not in zones.pr %}{% set zones.pr = zones.pr + [s_co2] %}{% endif %}
+              {% if s_loc == 'Strefa snu' and s_co2 not in zones.sn %}{% set zones.sn = zones.sn + [s_co2] %}{% endif %}
+              {% if s_co2 not in zones.all %}{% set zones.all = zones.all + [s_co2] %}{% endif %}
+            {% endif %}
+            {% if mode == 'Wybrany czujnik nadrzędny' %}
+              {% set ov = (states('input_text.aeronode_lwz_czujnik_nadrzedny') | string | trim) %}
+              {% if ov == '' %}{% set pool = [s_co2] if (has_value(s_co2) and s_loc != 'Na zewnątrz (kalibracja)') else [] %}
+              {% elif ov.startswith('sensor.') %}{% set pool = [ov] if has_value(ov) else [] %}
+              {% else %}{% set pref = ov if ov.endswith('_') else (ov ~ '_') %}{% set cand = 'sensor.' ~ pref ~ 'stezenie_co2' %}{% set pool = [cand] if has_value(cand) else [] %}{% endif %}
+            {% elif mode == 'Strefa dzienna' %}{% set pool = zones.dz %}
+            {% elif mode == 'Strefa pracy' %}{% set pool = zones.pr %}
+            {% elif mode == 'Strefa snu' %}{% set pool = zones.sn %}
+            {% elif mode == 'Auto Dzień/Noc' %}{% set pref_pool = zones.sn if in_night else ((zones.dz + zones.pr) | unique | list) %}{% set pool = pref_pool if (pref_pool | length > 0) else zones.all %}
+            {% else %}{% set pool = zones.all %}{% endif %}
+            {% set best = namespace(ent='', val=-1) %}
+            {% for ent in pool %}
+              {% set v = states(ent) | float(0) %}
+              {% if v > best.val %}{% set best.val = v %}{% set best.ent = ent %}{% endif %}
+            {% endfor %}
+            {{ best.ent }}
+          zrodlo_nazwa: >-
+            {% set s_loc = states('input_select.aeronode_s3_miejsce_postoju') %}
+            {% set s_co2 = 'sensor.aeronode_s3_stezenie_co2' %}
+            {% set mode = states('input_select.aeronode_lwz_tryb_strefowy') | default('Auto Dzień/Noc', true) %}
+            {% set raw_ns = states('input_datetime.aeronode_lwz_noc_start') %}
+            {% set raw_ne = states('input_datetime.aeronode_lwz_noc_koniec') %}
+            {% set invalid_win = (raw_ns in ['unknown', 'unavailable', 'none', '']) or (raw_ne in ['unknown', 'unavailable', 'none', '']) or (raw_ns[:8] == raw_ne[:8]) %}
+            {% set n_start = '22:00:00' if invalid_win else raw_ns[:8] %}
+            {% set n_end = '07:00:00' if invalid_win else raw_ne[:8] %}
+            {% set now_hm = now().strftime('%H:%M:%S') %}
+            {% set in_night = (n_start <= now_hm < n_end) if (n_start <= n_end) else (now_hm >= n_start or now_hm < n_end) %}
+            {% set zones = namespace(dz=[], pr=[], sn=[], all=[]) %}
+            {% for lbl, target in [('aq_strefa_dzienna', 'dz'), ('aq_strefa_pracy', 'pr'), ('aq_strefa_snu', 'sn')] %}
+              {% for ent in (label_entities(lbl) or []) %}
+                {% if ent.startswith('sensor.') and ('eco2' not in ent) and ('tempo' not in ent) and ('master' not in ent) and ('bme688' not in ent) %}
+                  {% if (state_attr(ent, 'device_class') == 'carbon_dioxide' or 'stezenie_co2' in ent) and has_value(ent) %}
+                    {% if ent == s_co2 and s_loc == 'Na zewnątrz (kalibracja)' %}
+                    {% else %}
+                      {% if target == 'dz' %}{% set zones.dz = zones.dz + [ent] %}
+                      {% elif target == 'pr' %}{% set zones.pr = zones.pr + [ent] %}
+                      {% elif target == 'sn' %}{% set zones.sn = zones.sn + [ent] %}{% endif %}
+                      {% if ent not in zones.all %}{% set zones.all = zones.all + [ent] %}{% endif %}
+                    {% endif %}
+                  {% endif %}
+                {% endif %}
+              {% endfor %}
+            {% endfor %}
+            {% if has_value(s_co2) and s_loc != 'Na zewnątrz (kalibracja)' %}
+              {% if s_loc == 'Strefa dzienna' and s_co2 not in zones.dz %}{% set zones.dz = zones.dz + [s_co2] %}{% endif %}
+              {% if s_loc == 'Strefa pracy' and s_co2 not in zones.pr %}{% set zones.pr = zones.pr + [s_co2] %}{% endif %}
+              {% if s_loc == 'Strefa snu' and s_co2 not in zones.sn %}{% set zones.sn = zones.sn + [s_co2] %}{% endif %}
+              {% if s_co2 not in zones.all %}{% set zones.all = zones.all + [s_co2] %}{% endif %}
+            {% endif %}
+            {% if mode == 'Wybrany czujnik nadrzędny' %}
+              {% set ov = (states('input_text.aeronode_lwz_czujnik_nadrzedny') | string | trim) %}
+              {% if ov == '' %}{% set pool = [s_co2] if (has_value(s_co2) and s_loc != 'Na zewnątrz (kalibracja)') else [] %}
+              {% elif ov.startswith('sensor.') %}{% set pool = [ov] if has_value(ov) else [] %}
+              {% else %}{% set pref = ov if ov.endswith('_') else (ov ~ '_') %}{% set cand = 'sensor.' ~ pref ~ 'stezenie_co2' %}{% set pool = [cand] if has_value(cand) else [] %}{% endif %}
+            {% elif mode == 'Strefa dzienna' %}{% set pool = zones.dz %}
+            {% elif mode == 'Strefa pracy' %}{% set pool = zones.pr %}
+            {% elif mode == 'Strefa snu' %}{% set pool = zones.sn %}
+            {% elif mode == 'Auto Dzień/Noc' %}{% set pref_pool = zones.sn if in_night else ((zones.dz + zones.pr) | unique | list) %}{% set pool = pref_pool if (pref_pool | length > 0) else zones.all %}
+            {% else %}{% set pool = zones.all %}{% endif %}
+            {% set best = namespace(ent='', val=-1) %}
+            {% for ent in pool %}
+              {% set v = states(ent) | float(0) %}
+              {% if v > best.val %}{% set best.val = v %}{% set best.ent = ent %}{% endif %}
+            {% endfor %}
+            {% if best.ent != '' %}{{ state_attr(best.ent, 'friendly_name') | default(best.ent, true) }}{% else %}Brak aktywnego czujnika{% endif %}
+          liczba_czujnikow: >-
+            {% set s_loc = states('input_select.aeronode_s3_miejsce_postoju') %}
+            {% set s_co2 = 'sensor.aeronode_s3_stezenie_co2' %}
+            {% set mode = states('input_select.aeronode_lwz_tryb_strefowy') | default('Auto Dzień/Noc', true) %}
+            {% set raw_ns = states('input_datetime.aeronode_lwz_noc_start') %}
+            {% set raw_ne = states('input_datetime.aeronode_lwz_noc_koniec') %}
+            {% set invalid_win = (raw_ns in ['unknown', 'unavailable', 'none', '']) or (raw_ne in ['unknown', 'unavailable', 'none', '']) or (raw_ns[:8] == raw_ne[:8]) %}
+            {% set n_start = '22:00:00' if invalid_win else raw_ns[:8] %}
+            {% set n_end = '07:00:00' if invalid_win else raw_ne[:8] %}
+            {% set now_hm = now().strftime('%H:%M:%S') %}
+            {% set in_night = (n_start <= now_hm < n_end) if (n_start <= n_end) else (now_hm >= n_start or now_hm < n_end) %}
+            {% set zones = namespace(dz=[], pr=[], sn=[], all=[]) %}
+            {% for lbl, target in [('aq_strefa_dzienna', 'dz'), ('aq_strefa_pracy', 'pr'), ('aq_strefa_snu', 'sn')] %}
+              {% for ent in (label_entities(lbl) or []) %}
+                {% if ent.startswith('sensor.') and ('eco2' not in ent) and ('tempo' not in ent) and ('master' not in ent) and ('bme688' not in ent) %}
+                  {% if (state_attr(ent, 'device_class') == 'carbon_dioxide' or 'stezenie_co2' in ent) and has_value(ent) %}
+                    {% if ent == s_co2 and s_loc == 'Na zewnątrz (kalibracja)' %}
+                    {% else %}
+                      {% if target == 'dz' %}{% set zones.dz = zones.dz + [ent] %}
+                      {% elif target == 'pr' %}{% set zones.pr = zones.pr + [ent] %}
+                      {% elif target == 'sn' %}{% set zones.sn = zones.sn + [ent] %}{% endif %}
+                      {% if ent not in zones.all %}{% set zones.all = zones.all + [ent] %}{% endif %}
+                    {% endif %}
+                  {% endif %}
+                {% endif %}
+              {% endfor %}
+            {% endfor %}
+            {% if has_value(s_co2) and s_loc != 'Na zewnątrz (kalibracja)' %}
+              {% if s_loc == 'Strefa dzienna' and s_co2 not in zones.dz %}{% set zones.dz = zones.dz + [s_co2] %}{% endif %}
+              {% if s_loc == 'Strefa pracy' and s_co2 not in zones.pr %}{% set zones.pr = zones.pr + [s_co2] %}{% endif %}
+              {% if s_loc == 'Strefa snu' and s_co2 not in zones.sn %}{% set zones.sn = zones.sn + [s_co2] %}{% endif %}
+              {% if s_co2 not in zones.all %}{% set zones.all = zones.all + [s_co2] %}{% endif %}
+            {% endif %}
+            {% if mode == 'Wybrany czujnik nadrzędny' %}
+              {% set ov = (states('input_text.aeronode_lwz_czujnik_nadrzedny') | string | trim) %}
+              {% if ov == '' %}{% set pool = [s_co2] if (has_value(s_co2) and s_loc != 'Na zewnątrz (kalibracja)') else [] %}
+              {% elif ov.startswith('sensor.') %}{% set pool = [ov] if has_value(ov) else [] %}
+              {% else %}{% set pref = ov if ov.endswith('_') else (ov ~ '_') %}{% set cand = 'sensor.' ~ pref ~ 'stezenie_co2' %}{% set pool = [cand] if has_value(cand) else [] %}{% endif %}
+            {% elif mode == 'Strefa dzienna' %}{% set pool = zones.dz %}
+            {% elif mode == 'Strefa pracy' %}{% set pool = zones.pr %}
+            {% elif mode == 'Strefa snu' %}{% set pool = zones.sn %}
+            {% elif mode == 'Auto Dzień/Noc' %}{% set pref_pool = zones.sn if in_night else ((zones.dz + zones.pr) | unique | list) %}{% set pool = pref_pool if (pref_pool | length > 0) else zones.all %}
+            {% else %}{% set pool = zones.all %}{% endif %}
+            {{ pool | length }}
+          szczegoly_stref: >-
+            {% set s_loc = states('input_select.aeronode_s3_miejsce_postoju') %}
+            {% set s_co2 = 'sensor.aeronode_s3_stezenie_co2' %}
+            {% set z = namespace(dz=[], pr=[], sn=[]) %}
+            {% for lbl, target in [('aq_strefa_dzienna', 'dz'), ('aq_strefa_pracy', 'pr'), ('aq_strefa_snu', 'sn')] %}
+              {% for ent in (label_entities(lbl) or []) %}
+                {% if ent.startswith('sensor.') and ('eco2' not in ent) and ('tempo' not in ent) and ('master' not in ent) and ('bme688' not in ent) %}
+                  {% if (state_attr(ent, 'device_class') == 'carbon_dioxide' or 'stezenie_co2' in ent) and has_value(ent) %}
+                    {% if ent == s_co2 and s_loc == 'Na zewnątrz (kalibracja)' %}
+                    {% else %}
+                      {% if target == 'dz' %}{% set z.dz = z.dz + [ent] %}
+                      {% elif target == 'pr' %}{% set z.pr = z.pr + [ent] %}
+                      {% elif target == 'sn' %}{% set z.sn = z.sn + [ent] %}{% endif %}
+                    {% endif %}
+                  {% endif %}
+                {% endif %}
+              {% endfor %}
+            {% endfor %}
+            {% if has_value(s_co2) and s_loc != 'Na zewnątrz (kalibracja)' %}
+              {% if s_loc == 'Strefa dzienna' and s_co2 not in z.dz %}{% set z.dz = z.dz + [s_co2] %}{% endif %}
+              {% if s_loc == 'Strefa pracy' and s_co2 not in z.pr %}{% set z.pr = z.pr + [s_co2] %}{% endif %}
+              {% if s_loc == 'Strefa snu' and s_co2 not in z.sn %}{% set z.sn = z.sn + [s_co2] %}{% endif %}
+            {% endif %}
+            {% set out = namespace(dz={'count': 0, 'max': none, 'avg': none, 'top_name': ''}, pr={'count': 0, 'max': none, 'avg': none, 'top_name': ''}, sn={'count': 0, 'max': none, 'avg': none, 'top_name': ''}) %}
+            {% for zkey, zlist in [('dz', z.dz), ('pr', z.pr), ('sn', z.sn)] %}
+              {% set ns = namespace(vals=[], top=-1, top_name='') %}
+              {% for ent in zlist %}
+                {% set v = states(ent) | float(0) %}
+                {% set ns.vals = ns.vals + [v] %}
+                {% if v > ns.top %}{% set ns.top = v %}{% set ns.top_name = state_attr(ent, 'friendly_name') | default(ent, true) %}{% endif %}
+              {% endfor %}
+              {% if ns.vals | length > 0 %}
+                {% set info = {'count': ns.vals | length, 'max': (ns.vals | max | round(0) | int), 'avg': ((ns.vals | sum / (ns.vals | length)) | round(0) | int), 'top_name': ns.top_name} %}
+              {% else %}
+                {% set info = {'count': 0, 'max': none, 'avg': none, 'top_name': ''} %}
+              {% endif %}
+              {% if zkey == 'dz' %}{% set out.dz = info %}
+              {% elif zkey == 'pr' %}{% set out.pr = info %}
+              {% elif zkey == 'sn' %}{% set out.sn = info %}{% endif %}
+            {% endfor %}
+            {{ {'Strefa dzienna': out.dz, 'Strefa pracy': out.pr, 'Strefa snu': out.sn} }}
+
+      - name: "AeroNode Master IAQ"
+        unique_id: aeronode_master_iaq
+        unit_of_measurement: "IAQ"
+        state_class: measurement
+        icon: mdi:air-filter
+        availability: >-
+          {% set s_loc = states('input_select.aeronode_s3_miejsce_postoju') %}
+          {% set s_iaq = 'sensor.aeronode_s3_indeks_iaq_voc' %}
+          {% set mode = states('input_select.aeronode_lwz_tryb_strefowy') | default('Auto Dzień/Noc', true) %}
+          {% set raw_ns = states('input_datetime.aeronode_lwz_noc_start') %}
+          {% set raw_ne = states('input_datetime.aeronode_lwz_noc_koniec') %}
+          {% set invalid_win = (raw_ns in ['unknown', 'unavailable', 'none', '']) or (raw_ne in ['unknown', 'unavailable', 'none', '']) or (raw_ns[:8] == raw_ne[:8]) %}
+          {% set n_start = '22:00:00' if invalid_win else raw_ns[:8] %}
+          {% set n_end = '07:00:00' if invalid_win else raw_ne[:8] %}
+          {% set now_hm = now().strftime('%H:%M:%S') %}
+          {% set in_night = (n_start <= now_hm < n_end) if (n_start <= n_end) else (now_hm >= n_start or now_hm < n_end) %}
+          {% set zones = namespace(dz=[], pr=[], sn=[], all=[]) %}
+          {% for lbl, target in [('aq_strefa_dzienna', 'dz'), ('aq_strefa_pracy', 'pr'), ('aq_strefa_snu', 'sn')] %}
+            {% for ent in (label_entities(lbl) or []) %}
+              {% if ent.startswith('sensor.') and ('iaq' in ent) and ('dokladnosc' not in ent) and ('master' not in ent) and has_value(ent) %}
+                {% set acc = ent.replace('indeks_iaq_voc', 'dokladnosc_kalibracji_iaq') %}
+                {% set acc_ok = (acc == ent) or (states(acc) in ['unknown', 'unavailable', 'none', '']) or ((states(acc) | lower) == 'calibrated') %}
+                {% if acc_ok and not (ent == s_iaq and s_loc == 'Na zewnątrz (kalibracja)') %}
+                  {% if target == 'dz' %}{% set zones.dz = zones.dz + [ent] %}
+                  {% elif target == 'pr' %}{% set zones.pr = zones.pr + [ent] %}
+                  {% elif target == 'sn' %}{% set zones.sn = zones.sn + [ent] %}{% endif %}
+                  {% if ent not in zones.all %}{% set zones.all = zones.all + [ent] %}{% endif %}
+                {% endif %}
+              {% endif %}
+            {% endfor %}
+          {% endfor %}
+          {% if has_value(s_iaq) and s_loc != 'Na zewnątrz (kalibracja)' and (states('sensor.aeronode_s3_dokladnosc_kalibracji_iaq') | lower) == 'calibrated' %}
+            {% if s_loc == 'Strefa dzienna' and s_iaq not in zones.dz %}{% set zones.dz = zones.dz + [s_iaq] %}{% endif %}
+            {% if s_loc == 'Strefa pracy' and s_iaq not in zones.pr %}{% set zones.pr = zones.pr + [s_iaq] %}{% endif %}
+            {% if s_loc == 'Strefa snu' and s_iaq not in zones.sn %}{% set zones.sn = zones.sn + [s_iaq] %}{% endif %}
+            {% if s_iaq not in zones.all %}{% set zones.all = zones.all + [s_iaq] %}{% endif %}
+          {% endif %}
+          {% if mode == 'Wybrany czujnik nadrzędny' %}
+            {% set ov = (states('input_text.aeronode_lwz_czujnik_nadrzedny') | string | trim) %}
+            {% if ov == '' %}{% set cand = s_iaq %}
+            {% elif ov.startswith('sensor.') %}{% set cand = ov.replace('stezenie_co2', 'indeks_iaq_voc') %}
+            {% else %}{% set pref = ov if ov.endswith('_') else (ov ~ '_') %}{% set cand = 'sensor.' ~ pref ~ 'indeks_iaq_voc' %}{% endif %}
+            {% set acc = cand.replace('indeks_iaq_voc', 'dokladnosc_kalibracji_iaq') %}
+            {% set acc_ok = (acc == cand) or (states(acc) in ['unknown', 'unavailable', 'none', '']) or ((states(acc) | lower) == 'calibrated') %}
+            {% set pool = [cand] if (has_value(cand) and acc_ok and not (cand == s_iaq and s_loc == 'Na zewnątrz (kalibracja)')) else [] %}
+          {% elif mode == 'Strefa dzienna' %}{% set pool = zones.dz %}
+          {% elif mode == 'Strefa pracy' %}{% set pool = zones.pr %}
+          {% elif mode == 'Strefa snu' %}{% set pool = zones.sn %}
+          {% elif mode == 'Auto Dzień/Noc' %}{% set pref_pool = zones.sn if in_night else ((zones.dz + zones.pr) | unique | list) %}{% set pool = pref_pool if (pref_pool | length > 0) else zones.all %}
+          {% else %}{% set pool = zones.all %}{% endif %}
+          {{ pool | length > 0 }}
+        state: >-
+          {% set s_loc = states('input_select.aeronode_s3_miejsce_postoju') %}
+          {% set s_iaq = 'sensor.aeronode_s3_indeks_iaq_voc' %}
+          {% set mode = states('input_select.aeronode_lwz_tryb_strefowy') | default('Auto Dzień/Noc', true) %}
+          {% set agg = states('input_select.aeronode_lwz_strategia_agregacji') | default('Najgorszy wynik (MAX)', true) %}
+          {% set raw_ns = states('input_datetime.aeronode_lwz_noc_start') %}
+          {% set raw_ne = states('input_datetime.aeronode_lwz_noc_koniec') %}
+          {% set invalid_win = (raw_ns in ['unknown', 'unavailable', 'none', '']) or (raw_ne in ['unknown', 'unavailable', 'none', '']) or (raw_ns[:8] == raw_ne[:8]) %}
+          {% set n_start = '22:00:00' if invalid_win else raw_ns[:8] %}
+          {% set n_end = '07:00:00' if invalid_win else raw_ne[:8] %}
+          {% set now_hm = now().strftime('%H:%M:%S') %}
+          {% set in_night = (n_start <= now_hm < n_end) if (n_start <= n_end) else (now_hm >= n_start or now_hm < n_end) %}
+          {% set zones = namespace(dz=[], pr=[], sn=[], all=[]) %}
+          {% for lbl, target in [('aq_strefa_dzienna', 'dz'), ('aq_strefa_pracy', 'pr'), ('aq_strefa_snu', 'sn')] %}
+            {% for ent in (label_entities(lbl) or []) %}
+              {% if ent.startswith('sensor.') and ('iaq' in ent) and ('dokladnosc' not in ent) and ('master' not in ent) and has_value(ent) %}
+                {% set acc = ent.replace('indeks_iaq_voc', 'dokladnosc_kalibracji_iaq') %}
+                {% set acc_ok = (acc == ent) or (states(acc) in ['unknown', 'unavailable', 'none', '']) or ((states(acc) | lower) == 'calibrated') %}
+                {% if acc_ok and not (ent == s_iaq and s_loc == 'Na zewnątrz (kalibracja)') %}
+                  {% if target == 'dz' %}{% set zones.dz = zones.dz + [ent] %}
+                  {% elif target == 'pr' %}{% set zones.pr = zones.pr + [ent] %}
+                  {% elif target == 'sn' %}{% set zones.sn = zones.sn + [ent] %}{% endif %}
+                  {% if ent not in zones.all %}{% set zones.all = zones.all + [ent] %}{% endif %}
+                {% endif %}
+              {% endif %}
+            {% endfor %}
+          {% endfor %}
+          {% if has_value(s_iaq) and s_loc != 'Na zewnątrz (kalibracja)' and (states('sensor.aeronode_s3_dokladnosc_kalibracji_iaq') | lower) == 'calibrated' %}
+            {% if s_loc == 'Strefa dzienna' and s_iaq not in zones.dz %}{% set zones.dz = zones.dz + [s_iaq] %}{% endif %}
+            {% if s_loc == 'Strefa pracy' and s_iaq not in zones.pr %}{% set zones.pr = zones.pr + [s_iaq] %}{% endif %}
+            {% if s_loc == 'Strefa snu' and s_iaq not in zones.sn %}{% set zones.sn = zones.sn + [s_iaq] %}{% endif %}
+            {% if s_iaq not in zones.all %}{% set zones.all = zones.all + [s_iaq] %}{% endif %}
+          {% endif %}
+          {% if mode == 'Wybrany czujnik nadrzędny' %}
+            {% set ov = (states('input_text.aeronode_lwz_czujnik_nadrzedny') | string | trim) %}
+            {% if ov == '' %}{% set cand = s_iaq %}
+            {% elif ov.startswith('sensor.') %}{% set cand = ov.replace('stezenie_co2', 'indeks_iaq_voc') %}
+            {% else %}{% set pref = ov if ov.endswith('_') else (ov ~ '_') %}{% set cand = 'sensor.' ~ pref ~ 'indeks_iaq_voc' %}{% endif %}
+            {% set acc = cand.replace('indeks_iaq_voc', 'dokladnosc_kalibracji_iaq') %}
+            {% set acc_ok = (acc == cand) or (states(acc) in ['unknown', 'unavailable', 'none', '']) or ((states(acc) | lower) == 'calibrated') %}
+            {% set pool = [cand] if (has_value(cand) and acc_ok and not (cand == s_iaq and s_loc == 'Na zewnątrz (kalibracja)')) else [] %}
+          {% elif mode == 'Strefa dzienna' %}{% set pool = zones.dz %}
+          {% elif mode == 'Strefa pracy' %}{% set pool = zones.pr %}
+          {% elif mode == 'Strefa snu' %}{% set pool = zones.sn %}
+          {% elif mode == 'Auto Dzień/Noc' %}{% set pref_pool = zones.sn if in_night else ((zones.dz + zones.pr) | unique | list) %}{% set pool = pref_pool if (pref_pool | length > 0) else zones.all %}
+          {% else %}{% set pool = zones.all %}{% endif %}
+          {% set vals = namespace(items=[]) %}
+          {% for ent in pool %}
+            {% set vals.items = vals.items + [states(ent) | float(0)] %}
+          {% endfor %}
+          {% if vals.items | length == 0 %}
+            {{ none }}
+          {% elif 'AVG' in agg %}
+            {{ (vals.items | sum / (vals.items | length)) | round(0) | int }}
+          {% else %}
+            {{ vals.items | max | round(0) | int }}
+          {% endif %}
+        attributes:
+          aktywna_strefa: "{{ state_attr('sensor.aeronode_master_co2', 'aktywna_strefa') | default('Cały dom', true) }}"
+          strategia: "{{ states('input_select.aeronode_lwz_strategia_agregacji') | default('Najgorszy wynik (MAX)', true) }}"
+          zrodlo_entity: >-
+            {% set s_loc = states('input_select.aeronode_s3_miejsce_postoju') %}
+            {% set s_iaq = 'sensor.aeronode_s3_indeks_iaq_voc' %}
+            {% set mode = states('input_select.aeronode_lwz_tryb_strefowy') | default('Auto Dzień/Noc', true) %}
+            {% set raw_ns = states('input_datetime.aeronode_lwz_noc_start') %}
+            {% set raw_ne = states('input_datetime.aeronode_lwz_noc_koniec') %}
+            {% set invalid_win = (raw_ns in ['unknown', 'unavailable', 'none', '']) or (raw_ne in ['unknown', 'unavailable', 'none', '']) or (raw_ns[:8] == raw_ne[:8]) %}
+            {% set n_start = '22:00:00' if invalid_win else raw_ns[:8] %}
+            {% set n_end = '07:00:00' if invalid_win else raw_ne[:8] %}
+            {% set now_hm = now().strftime('%H:%M:%S') %}
+            {% set in_night = (n_start <= now_hm < n_end) if (n_start <= n_end) else (now_hm >= n_start or now_hm < n_end) %}
+            {% set zones = namespace(dz=[], pr=[], sn=[], all=[]) %}
+            {% for lbl, target in [('aq_strefa_dzienna', 'dz'), ('aq_strefa_pracy', 'pr'), ('aq_strefa_snu', 'sn')] %}
+              {% for ent in (label_entities(lbl) or []) %}
+                {% if ent.startswith('sensor.') and ('iaq' in ent) and ('dokladnosc' not in ent) and ('master' not in ent) and has_value(ent) %}
+                  {% set acc = ent.replace('indeks_iaq_voc', 'dokladnosc_kalibracji_iaq') %}
+                  {% set acc_ok = (acc == ent) or (states(acc) in ['unknown', 'unavailable', 'none', '']) or ((states(acc) | lower) == 'calibrated') %}
+                  {% if acc_ok and not (ent == s_iaq and s_loc == 'Na zewnątrz (kalibracja)') %}
+                    {% if target == 'dz' %}{% set zones.dz = zones.dz + [ent] %}
+                    {% elif target == 'pr' %}{% set zones.pr = zones.pr + [ent] %}
+                    {% elif target == 'sn' %}{% set zones.sn = zones.sn + [ent] %}{% endif %}
+                    {% if ent not in zones.all %}{% set zones.all = zones.all + [ent] %}{% endif %}
+                  {% endif %}
+                {% endif %}
+              {% endfor %}
+            {% endfor %}
+            {% if has_value(s_iaq) and s_loc != 'Na zewnątrz (kalibracja)' and (states('sensor.aeronode_s3_dokladnosc_kalibracji_iaq') | lower) == 'calibrated' %}
+              {% if s_loc == 'Strefa dzienna' and s_iaq not in zones.dz %}{% set zones.dz = zones.dz + [s_iaq] %}{% endif %}
+              {% if s_loc == 'Strefa pracy' and s_iaq not in zones.pr %}{% set zones.pr = zones.pr + [s_iaq] %}{% endif %}
+              {% if s_loc == 'Strefa snu' and s_iaq not in zones.sn %}{% set zones.sn = zones.sn + [s_iaq] %}{% endif %}
+              {% if s_iaq not in zones.all %}{% set zones.all = zones.all + [s_iaq] %}{% endif %}
+            {% endif %}
+            {% if mode == 'Wybrany czujnik nadrzędny' %}
+              {% set ov = (states('input_text.aeronode_lwz_czujnik_nadrzedny') | string | trim) %}
+              {% if ov == '' %}{% set cand = s_iaq %}
+              {% elif ov.startswith('sensor.') %}{% set cand = ov.replace('stezenie_co2', 'indeks_iaq_voc') %}
+              {% else %}{% set pref = ov if ov.endswith('_') else (ov ~ '_') %}{% set cand = 'sensor.' ~ pref ~ 'indeks_iaq_voc' %}{% endif %}
+              {% set acc = cand.replace('indeks_iaq_voc', 'dokladnosc_kalibracji_iaq') %}
+              {% set acc_ok = (acc == cand) or (states(acc) in ['unknown', 'unavailable', 'none', '']) or ((states(acc) | lower) == 'calibrated') %}
+              {% set pool = [cand] if (has_value(cand) and acc_ok and not (cand == s_iaq and s_loc == 'Na zewnątrz (kalibracja)')) else [] %}
+            {% elif mode == 'Strefa dzienna' %}{% set pool = zones.dz %}
+            {% elif mode == 'Strefa pracy' %}{% set pool = zones.pr %}
+            {% elif mode == 'Strefa snu' %}{% set pool = zones.sn %}
+            {% elif mode == 'Auto Dzień/Noc' %}{% set pref_pool = zones.sn if in_night else ((zones.dz + zones.pr) | unique | list) %}{% set pool = pref_pool if (pref_pool | length > 0) else zones.all %}
+            {% else %}{% set pool = zones.all %}{% endif %}
+            {% set best = namespace(ent='', val=-1) %}
+            {% for ent in pool %}
+              {% set v = states(ent) | float(0) %}
+              {% if v > best.val %}{% set best.val = v %}{% set best.ent = ent %}{% endif %}
+            {% endfor %}
+            {{ best.ent }}
+          zrodlo_nazwa: >-
+            {% set s_loc = states('input_select.aeronode_s3_miejsce_postoju') %}
+            {% set s_iaq = 'sensor.aeronode_s3_indeks_iaq_voc' %}
+            {% set mode = states('input_select.aeronode_lwz_tryb_strefowy') | default('Auto Dzień/Noc', true) %}
+            {% set raw_ns = states('input_datetime.aeronode_lwz_noc_start') %}
+            {% set raw_ne = states('input_datetime.aeronode_lwz_noc_koniec') %}
+            {% set invalid_win = (raw_ns in ['unknown', 'unavailable', 'none', '']) or (raw_ne in ['unknown', 'unavailable', 'none', '']) or (raw_ns[:8] == raw_ne[:8]) %}
+            {% set n_start = '22:00:00' if invalid_win else raw_ns[:8] %}
+            {% set n_end = '07:00:00' if invalid_win else raw_ne[:8] %}
+            {% set now_hm = now().strftime('%H:%M:%S') %}
+            {% set in_night = (n_start <= now_hm < n_end) if (n_start <= n_end) else (now_hm >= n_start or now_hm < n_end) %}
+            {% set zones = namespace(dz=[], pr=[], sn=[], all=[]) %}
+            {% for lbl, target in [('aq_strefa_dzienna', 'dz'), ('aq_strefa_pracy', 'pr'), ('aq_strefa_snu', 'sn')] %}
+              {% for ent in (label_entities(lbl) or []) %}
+                {% if ent.startswith('sensor.') and ('iaq' in ent) and ('dokladnosc' not in ent) and ('master' not in ent) and has_value(ent) %}
+                  {% set acc = ent.replace('indeks_iaq_voc', 'dokladnosc_kalibracji_iaq') %}
+                  {% set acc_ok = (acc == ent) or (states(acc) in ['unknown', 'unavailable', 'none', '']) or ((states(acc) | lower) == 'calibrated') %}
+                  {% if acc_ok and not (ent == s_iaq and s_loc == 'Na zewnątrz (kalibracja)') %}
+                    {% if target == 'dz' %}{% set zones.dz = zones.dz + [ent] %}
+                    {% elif target == 'pr' %}{% set zones.pr = zones.pr + [ent] %}
+                    {% elif target == 'sn' %}{% set zones.sn = zones.sn + [ent] %}{% endif %}
+                    {% if ent not in zones.all %}{% set zones.all = zones.all + [ent] %}{% endif %}
+                  {% endif %}
+                {% endif %}
+              {% endfor %}
+            {% endfor %}
+            {% if has_value(s_iaq) and s_loc != 'Na zewnątrz (kalibracja)' and (states('sensor.aeronode_s3_dokladnosc_kalibracji_iaq') | lower) == 'calibrated' %}
+              {% if s_loc == 'Strefa dzienna' and s_iaq not in zones.dz %}{% set zones.dz = zones.dz + [s_iaq] %}{% endif %}
+              {% if s_loc == 'Strefa pracy' and s_iaq not in zones.pr %}{% set zones.pr = zones.pr + [s_iaq] %}{% endif %}
+              {% if s_loc == 'Strefa snu' and s_iaq not in zones.sn %}{% set zones.sn = zones.sn + [s_iaq] %}{% endif %}
+              {% if s_iaq not in zones.all %}{% set zones.all = zones.all + [s_iaq] %}{% endif %}
+            {% endif %}
+            {% if mode == 'Wybrany czujnik nadrzędny' %}
+              {% set ov = (states('input_text.aeronode_lwz_czujnik_nadrzedny') | string | trim) %}
+              {% if ov == '' %}{% set cand = s_iaq %}
+              {% elif ov.startswith('sensor.') %}{% set cand = ov.replace('stezenie_co2', 'indeks_iaq_voc') %}
+              {% else %}{% set pref = ov if ov.endswith('_') else (ov ~ '_') %}{% set cand = 'sensor.' ~ pref ~ 'indeks_iaq_voc' %}{% endif %}
+              {% set acc = cand.replace('indeks_iaq_voc', 'dokladnosc_kalibracji_iaq') %}
+              {% set acc_ok = (acc == cand) or (states(acc) in ['unknown', 'unavailable', 'none', '']) or ((states(acc) | lower) == 'calibrated') %}
+              {% set pool = [cand] if (has_value(cand) and acc_ok and not (cand == s_iaq and s_loc == 'Na zewnątrz (kalibracja)')) else [] %}
+            {% elif mode == 'Strefa dzienna' %}{% set pool = zones.dz %}
+            {% elif mode == 'Strefa pracy' %}{% set pool = zones.pr %}
+            {% elif mode == 'Strefa snu' %}{% set pool = zones.sn %}
+            {% elif mode == 'Auto Dzień/Noc' %}{% set pref_pool = zones.sn if in_night else ((zones.dz + zones.pr) | unique | list) %}{% set pool = pref_pool if (pref_pool | length > 0) else zones.all %}
+            {% else %}{% set pool = zones.all %}{% endif %}
+            {% set best = namespace(ent='', val=-1) %}
+            {% for ent in pool %}
+              {% set v = states(ent) | float(0) %}
+              {% if v > best.val %}{% set best.val = v %}{% set best.ent = ent %}{% endif %}
+            {% endfor %}
+            {% if best.ent != '' %}{{ state_attr(best.ent, 'friendly_name') | default(best.ent, true) }}{% else %}Brak skalibrowanego IAQ{% endif %}
+          liczba_czujnikow: >-
+            {% set s_loc = states('input_select.aeronode_s3_miejsce_postoju') %}
+            {% set s_iaq = 'sensor.aeronode_s3_indeks_iaq_voc' %}
+            {% set mode = states('input_select.aeronode_lwz_tryb_strefowy') | default('Auto Dzień/Noc', true) %}
+            {% set raw_ns = states('input_datetime.aeronode_lwz_noc_start') %}
+            {% set raw_ne = states('input_datetime.aeronode_lwz_noc_koniec') %}
+            {% set invalid_win = (raw_ns in ['unknown', 'unavailable', 'none', '']) or (raw_ne in ['unknown', 'unavailable', 'none', '']) or (raw_ns[:8] == raw_ne[:8]) %}
+            {% set n_start = '22:00:00' if invalid_win else raw_ns[:8] %}
+            {% set n_end = '07:00:00' if invalid_win else raw_ne[:8] %}
+            {% set now_hm = now().strftime('%H:%M:%S') %}
+            {% set in_night = (n_start <= now_hm < n_end) if (n_start <= n_end) else (now_hm >= n_start or now_hm < n_end) %}
+            {% set zones = namespace(dz=[], pr=[], sn=[], all=[]) %}
+            {% for lbl, target in [('aq_strefa_dzienna', 'dz'), ('aq_strefa_pracy', 'pr'), ('aq_strefa_snu', 'sn')] %}
+              {% for ent in (label_entities(lbl) or []) %}
+                {% if ent.startswith('sensor.') and ('iaq' in ent) and ('dokladnosc' not in ent) and ('master' not in ent) and has_value(ent) %}
+                  {% set acc = ent.replace('indeks_iaq_voc', 'dokladnosc_kalibracji_iaq') %}
+                  {% set acc_ok = (acc == ent) or (states(acc) in ['unknown', 'unavailable', 'none', '']) or ((states(acc) | lower) == 'calibrated') %}
+                  {% if acc_ok and not (ent == s_iaq and s_loc == 'Na zewnątrz (kalibracja)') %}
+                    {% if target == 'dz' %}{% set zones.dz = zones.dz + [ent] %}
+                    {% elif target == 'pr' %}{% set zones.pr = zones.pr + [ent] %}
+                    {% elif target == 'sn' %}{% set zones.sn = zones.sn + [ent] %}{% endif %}
+                    {% if ent not in zones.all %}{% set zones.all = zones.all + [ent] %}{% endif %}
+                  {% endif %}
+                {% endif %}
+              {% endfor %}
+            {% endfor %}
+            {% if has_value(s_iaq) and s_loc != 'Na zewnątrz (kalibracja)' and (states('sensor.aeronode_s3_dokladnosc_kalibracji_iaq') | lower) == 'calibrated' %}
+              {% if s_loc == 'Strefa dzienna' and s_iaq not in zones.dz %}{% set zones.dz = zones.dz + [s_iaq] %}{% endif %}
+              {% if s_loc == 'Strefa pracy' and s_iaq not in zones.pr %}{% set zones.pr = zones.pr + [s_iaq] %}{% endif %}
+              {% if s_loc == 'Strefa snu' and s_iaq not in zones.sn %}{% set zones.sn = zones.sn + [s_iaq] %}{% endif %}
+              {% if s_iaq not in zones.all %}{% set zones.all = zones.all + [s_iaq] %}{% endif %}
+            {% endif %}
+            {% if mode == 'Wybrany czujnik nadrzędny' %}
+              {% set ov = (states('input_text.aeronode_lwz_czujnik_nadrzedny') | string | trim) %}
+              {% if ov == '' %}{% set cand = s_iaq %}
+              {% elif ov.startswith('sensor.') %}{% set cand = ov.replace('stezenie_co2', 'indeks_iaq_voc') %}
+              {% else %}{% set pref = ov if ov.endswith('_') else (ov ~ '_') %}{% set cand = 'sensor.' ~ pref ~ 'indeks_iaq_voc' %}{% endif %}
+              {% set acc = cand.replace('indeks_iaq_voc', 'dokladnosc_kalibracji_iaq') %}
+              {% set acc_ok = (acc == cand) or (states(acc) in ['unknown', 'unavailable', 'none', '']) or ((states(acc) | lower) == 'calibrated') %}
+              {% set pool = [cand] if (has_value(cand) and acc_ok and not (cand == s_iaq and s_loc == 'Na zewnątrz (kalibracja)')) else [] %}
+            {% elif mode == 'Strefa dzienna' %}{% set pool = zones.dz %}
+            {% elif mode == 'Strefa pracy' %}{% set pool = zones.pr %}
+            {% elif mode == 'Strefa snu' %}{% set pool = zones.sn %}
+            {% elif mode == 'Auto Dzień/Noc' %}{% set pref_pool = zones.sn if in_night else ((zones.dz + zones.pr) | unique | list) %}{% set pool = pref_pool if (pref_pool | length > 0) else zones.all %}
+            {% else %}{% set pool = zones.all %}{% endif %}
+            {{ pool | length }}
+
 script:
   aeronode_lwz_uruchom_boost:
     alias: "AeroNode → LWZ: Uruchom Boost (z zapisem biegu)"
@@ -245,6 +1089,17 @@ script:
           climate_entity: >-
             {% set cid = 'climate.kotlownia_stiebel_eltron_lwz_x04_sol_heat_circuit_1' %}
             {{ cid if (has_value(cid) and (state_attr(cid, 'fan_modes') or []) | length > 0) else '' }}
+          master_co2_now: >-
+            {% if has_value('sensor.aeronode_master_co2') %}
+              {{ states('sensor.aeronode_master_co2') | float(0) | round(0) | int }}
+            {% elif has_value('sensor.aeronode_s3_stezenie_co2') %}
+              {{ states('sensor.aeronode_s3_stezenie_co2') | float(0) | round(0) | int }}
+            {% else %}
+              0
+            {% endif %}
+          active_zone: "{{ state_attr('sensor.aeronode_master_co2', 'aktywna_strefa') | default('Strefa domyślna', true) }}"
+          active_src: "{{ state_attr('sensor.aeronode_master_co2', 'zrodlo_nazwa') | default('AeroNode S3', true) }}"
+          active_agg: "{{ states('input_select.aeronode_lwz_strategia_agregacji') | default('Najgorszy wynik (MAX)', true) }}"
       - if:
           - condition: template
             value_template: "{{ day_entity == '' and night_entity == '' and climate_entity == '' }}"
@@ -295,11 +1150,24 @@ script:
                 {% else %}
                   2
                 {% endif %}
+          - action: input_number.set_value
+            target:
+              entity_id: input_number.aeronode_lwz_boost_co2_start_val
+            data:
+              value: "{{ [[master_co2_now | int(0), 0] | max, 5000] | min }}"
+          - action: input_datetime.set_datetime
+            target:
+              entity_id: input_datetime.aeronode_lwz_boost_start_ts
+            data:
+              datetime: "{{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
       - variables:
           quiet_on: "{{ is_state('input_boolean.aeronode_lwz_cisza_nocna', 'on') }}"
           now_hm: "{{ now().strftime('%H:%M:%S') }}"
-          n_start: "{{ states('input_datetime.aeronode_lwz_noc_start') }}"
-          n_end: "{{ states('input_datetime.aeronode_lwz_noc_koniec') }}"
+          raw_ns: "{{ states('input_datetime.aeronode_lwz_noc_start') }}"
+          raw_ne: "{{ states('input_datetime.aeronode_lwz_noc_koniec') }}"
+          invalid_win: "{{ (raw_ns in ['unknown', 'unavailable', 'none', '']) or (raw_ne in ['unknown', 'unavailable', 'none', '']) or (raw_ns[:8] == raw_ne[:8]) }}"
+          n_start: "{{ '22:00:00' if invalid_win else raw_ns[:8] }}"
+          n_end: "{{ '07:00:00' if invalid_win else raw_ne[:8] }}"
           in_night: "{{ (n_start <= now_hm < n_end) if (n_start <= n_end) else (now_hm >= n_start or now_hm < n_end) }}"
           day_target: "{{ states('input_number.aeronode_lwz_boost_bieg_dzien') | int(3) }}"
           night_target: "{{ states('input_number.aeronode_lwz_boost_bieg_noc') | int(3) }}"
@@ -349,9 +1217,9 @@ script:
           name: "AeroNode → LWZ Boost"
           entity_id: input_boolean.aeronode_lwz_boost_aktywny
           message: >-
-            Uruchomiono Boost: bieg {{ target_stage | int(3) }}
-            (zapisano:
-            {% if day_needs_write %}{{ day_entity }}{% endif %}{% if day_needs_write and night_needs_write %}, {% endif %}{% if night_needs_write %}{{ night_entity }}{% endif %}{% if climate_needs_write %}{{ climate_entity }} [{{ target_fan_mode }}]{% endif %}{% if not day_needs_write and not night_needs_write and not climate_needs_write %}brak — już ustawiony{% endif %})
+            Uruchomiono Boost: bieg {{ target_stage | int(3) }} | Strefa: {{ active_zone }} ({{ active_agg }}) |
+            Master CO₂: {{ master_co2_now }} ppm | Źródło: {{ active_src }} |
+            Zapisano: {% if day_needs_write %}{{ day_entity }}{% endif %}{% if day_needs_write and night_needs_write %}, {% endif %}{% if night_needs_write %}{{ night_entity }}{% endif %}{% if climate_needs_write %}{{ climate_entity }} [{{ target_fan_mode }}]{% endif %}{% if not day_needs_write and not night_needs_write and not climate_needs_write %}brak — już ustawiony{% endif %}
 
   aeronode_lwz_boost_30min:
     alias: "AeroNode → LWZ: Ręczny Boost z timerem"
@@ -414,6 +1282,26 @@ script:
               night_needs_write: "{{ night_entity != '' and (states(night_entity) | int(-1)) != (restore_night | int(2)) }}"
               restore_fan_mode: "{{ {0: 'off', 1: 'low', 2: 'medium', 3: 'high'}.get(restore_day | int(2), 'medium') }}"
               climate_needs_write: "{{ day_entity == '' and night_entity == '' and climate_entity != '' and (state_attr(climate_entity, 'fan_mode') | string | lower) != restore_fan_mode }}"
+              start_co2: "{{ states('input_number.aeronode_lwz_boost_co2_start_val') | float(0) }}"
+              end_co2: >-
+                {% if has_value('sensor.aeronode_master_co2') %}
+                  {{ states('sensor.aeronode_master_co2') | float(0) }}
+                {% elif has_value('sensor.aeronode_s3_stezenie_co2') %}
+                  {{ states('sensor.aeronode_s3_stezenie_co2') | float(0) }}
+                {% else %}
+                  0
+                {% endif %}
+              start_ts: "{{ state_attr('input_datetime.aeronode_lwz_boost_start_ts', 'timestamp') | float(0) }}"
+              elapsed_min: "{{ [((as_timestamp(now()) - start_ts) / 60.0), 1.0] | max if start_ts > 0 else 0 }}"
+              delta_co2: "{{ (start_co2 | float(0) - end_co2 | float(0)) | round(0) | int if (start_co2 | float(0) > 0 and end_co2 | float(0) > 0) else 0 }}"
+              rate_ppm_min: "{{ [[(delta_co2 | float(0) / elapsed_min | float(1)) | round(1), -200.0] | max, 200.0] | min if (elapsed_min | float(0) >= 1.0 and start_co2 | float(0) > 0 and end_co2 | float(0) > 0) else 0.0 }}"
+              report_txt: >-
+                {% if start_ts > 0 and start_co2 | float(0) > 0 and end_co2 | float(0) > 0 %}
+                  {% set r = (delta_co2 | float(0) / elapsed_min | float(1)) | round(1) %}
+                  {{ ('%s: %d min, ΔCO₂ %+d ppm (%.1f ppm/min, %d→%d)' | format(now().strftime('%d.%m %H:%M'), elapsed_min | int(0), -(delta_co2 | int(0)), r, start_co2 | int(0), end_co2 | int(0)))[:255] }}
+                {% else %}
+                  {{ ('%s: zakończono Boost (brak pełnych danych CO₂)' | format(now().strftime('%d.%m %H:%M')))[:255] }}
+                {% endif %}
           - if:
               - condition: template
                 value_template: "{{ day_entity == '' and night_entity == '' and climate_entity == '' }}"
@@ -459,6 +1347,16 @@ script:
                   entity_id: "{{ climate_entity }}"
                 data:
                   fan_mode: "{{ restore_fan_mode }}"
+          - action: input_number.set_value
+            target:
+              entity_id: input_number.aeronode_lwz_ostatni_boost_skutecznosc
+            data:
+              value: "{{ rate_ppm_min | float(0.0) }}"
+          - action: input_text.set_value
+            target:
+              entity_id: input_text.aeronode_lwz_ostatni_boost_raport
+            data:
+              value: "{{ report_txt }}"
           - action: input_boolean.turn_off
             target:
               entity_id: input_boolean.aeronode_lwz_boost_aktywny
@@ -467,36 +1365,58 @@ script:
               name: "AeroNode → LWZ Boost"
               entity_id: input_boolean.aeronode_lwz_boost_aktywny
               message: >-
-                Przywrócono bieg bazowy: Dzień {{ restore_day | int(2) }} / Noc {{ restore_night | int(2) }}
-                (zapisano:
-                {% if day_needs_write %}{{ day_entity }}{% endif %}{% if day_needs_write and night_needs_write %}, {% endif %}{% if night_needs_write %}{{ night_entity }}{% endif %}{% if climate_needs_write %}{{ climate_entity }} [{{ restore_fan_mode }}]{% endif %}{% if not day_needs_write and not night_needs_write and not climate_needs_write %}brak zmian{% endif %})
+                Przywrócono bieg bazowy: Dzień {{ restore_day | int(2) }} / Noc {{ restore_night | int(2) }} |
+                Raport: {{ report_txt }} |
+                Zapisano: {% if day_needs_write %}{{ day_entity }}{% endif %}{% if day_needs_write and night_needs_write %}, {% endif %}{% if night_needs_write %}{{ night_entity }}{% endif %}{% if climate_needs_write %}{{ climate_entity }} [{{ restore_fan_mode }}]{% endif %}{% if not day_needs_write and not night_needs_write and not climate_needs_write %}brak zmian{% endif %}
 
 automation:
+  - id: aeronode_lwz_inicjalizuj_okno_nocne
+    alias: "AeroNode → LWZ: Inicjalizuj domyślne okno nocne (22:00–07:00)"
+    mode: single
+    triggers:
+      - trigger: homeassistant
+        event: start
+    conditions:
+      - condition: template
+        value_template: >-
+          {{ states('input_datetime.aeronode_lwz_noc_start')[:8] == '00:00:00'
+             and states('input_datetime.aeronode_lwz_noc_koniec')[:8] == '00:00:00' }}
+    actions:
+      - action: input_datetime.set_datetime
+        target:
+          entity_id: input_datetime.aeronode_lwz_noc_start
+        data:
+          time: "22:00:00"
+      - action: input_datetime.set_datetime
+        target:
+          entity_id: input_datetime.aeronode_lwz_noc_koniec
+        data:
+          time: "07:00:00"
+
   - id: aeronode_lwz_auto_boost_start
-    alias: "AeroNode S3 → LWZ Auto-Boost START (CO2 / IAQ / Predykcja)"
+    alias: "AeroNode Master AQ → LWZ Auto-Boost START (CO2 / IAQ / Predykcja)"
     mode: single
     triggers:
       - trigger: template
         value_template: >-
-          {{ has_value('sensor.aeronode_s3_stezenie_co2')
-             and (states('sensor.aeronode_s3_stezenie_co2') | float(0))
+          {{ has_value('sensor.aeronode_master_co2')
+             and (states('sensor.aeronode_master_co2') | float(0))
                  >= (states('input_number.aeronode_lwz_co2_start') | float(1100)) }}
         for:
           minutes: 3
       - trigger: template
         value_template: >-
-          {{ has_value('sensor.aeronode_s3_indeks_iaq_voc')
-             and (states('sensor.aeronode_s3_dokladnosc_kalibracji_iaq') | lower) == 'calibrated'
-             and (states('sensor.aeronode_s3_indeks_iaq_voc') | float(0))
+          {{ has_value('sensor.aeronode_master_iaq')
+             and (states('sensor.aeronode_master_iaq') | float(0))
                  >= (states('input_number.aeronode_lwz_iaq_start') | float(120)) }}
         for:
           minutes: 5
       - trigger: template
         value_template: >-
-          {{ has_value('sensor.aeronode_s3_stezenie_co2')
-             and has_value('sensor.aeronode_s3_tempo_co2')
-             and (states('sensor.aeronode_s3_stezenie_co2') | float(0)) >= 950
-             and (states('sensor.aeronode_s3_tempo_co2') | float(0))
+          {{ has_value('sensor.aeronode_master_co2')
+             and has_value('sensor.aeronode_master_tempo_co2')
+             and (states('sensor.aeronode_master_co2') | float(0)) >= 950
+             and (states('sensor.aeronode_master_tempo_co2') | float(0))
                  >= (states('input_number.aeronode_lwz_co2_tempo_start') | float(150)) }}
         for:
           minutes: 3
@@ -506,6 +1426,8 @@ automation:
       - trigger: state
         entity_id: input_select.aeronode_s3_miejsce_postoju
         from: "Na zewnątrz (kalibracja)"
+      - trigger: state
+        entity_id: input_select.aeronode_lwz_tryb_strefowy
     conditions:
       - condition: state
         entity_id: input_boolean.aeronode_lwz_auto_wietrzenie
@@ -514,40 +1436,37 @@ automation:
         entity_id: input_boolean.aeronode_lwz_boost_aktywny
         state: "off"
       - condition: template
-        value_template: "{{ states('input_select.aeronode_s3_miejsce_postoju') != 'Na zewnątrz (kalibracja)' }}"
-      - condition: template
-        value_template: "{{ has_value('sensor.aeronode_s3_stezenie_co2') }}"
+        value_template: "{{ has_value('sensor.aeronode_master_co2') }}"
       - condition: template
         value_template: >-
           {% set mode = states('select.kotlownia_stiebel_eltron_lwz_x04_sol_operation_mode') | lower %}
           {{ mode not in ['emergency', 'standby', 'unavailable', 'unknown'] }}
       - condition: template
         value_template: >-
-          {% set co2 = states('sensor.aeronode_s3_stezenie_co2') | float(0) %}
+          {% set co2 = states('sensor.aeronode_master_co2') | float(0) %}
           {% set co2_start = states('input_number.aeronode_lwz_co2_start') | float(1100) %}
-          {% set iaq = states('sensor.aeronode_s3_indeks_iaq_voc') | float(0) %}
+          {% set iaq_ok = has_value('sensor.aeronode_master_iaq') %}
+          {% set iaq = states('sensor.aeronode_master_iaq') | float(0) %}
           {% set iaq_start = states('input_number.aeronode_lwz_iaq_start') | float(120) %}
-          {% set bsec_ok = (states('sensor.aeronode_s3_dokladnosc_kalibracji_iaq') | lower) == 'calibrated' %}
-          {% set rate = states('sensor.aeronode_s3_tempo_co2') | float(0) %}
+          {% set rate = states('sensor.aeronode_master_tempo_co2') | float(0) %}
           {% set rate_start = states('input_number.aeronode_lwz_co2_tempo_start') | float(150) %}
-          {{ co2 >= co2_start or (bsec_ok and iaq >= iaq_start) or (co2 >= 950 and rate >= rate_start) }}
+          {{ co2 >= co2_start or (iaq_ok and iaq >= iaq_start) or (co2 >= 950 and rate >= rate_start) }}
     actions:
       - action: script.aeronode_lwz_uruchom_boost
 
   - id: aeronode_lwz_auto_boost_stop
-    alias: "AeroNode S3 → LWZ Auto-Boost STOP (Histereza)"
+    alias: "AeroNode Master AQ → LWZ Auto-Boost STOP (Histereza)"
     mode: single
     triggers:
       - trigger: template
         value_template: >-
-          {% set co2_ok = has_value('sensor.aeronode_s3_stezenie_co2')
-               and (states('sensor.aeronode_s3_stezenie_co2') | float(9999))
+          {% set co2_ok = has_value('sensor.aeronode_master_co2')
+               and (states('sensor.aeronode_master_co2') | float(9999))
                    <= (states('input_number.aeronode_lwz_co2_stop') | float(850)) %}
-          {% set bsec_cal = (states('sensor.aeronode_s3_dokladnosc_kalibracji_iaq') | lower) == 'calibrated' %}
-          {% set iaq_ok = (not bsec_cal)
-               or (has_value('sensor.aeronode_s3_indeks_iaq_voc')
-                   and (states('sensor.aeronode_s3_indeks_iaq_voc') | float(999))
-                       <= (states('input_number.aeronode_lwz_iaq_stop') | float(80))) %}
+          {% set iaq_has = has_value('sensor.aeronode_master_iaq') %}
+          {% set iaq_ok = (not iaq_has)
+               or ((states('sensor.aeronode_master_iaq') | float(999))
+                   <= (states('input_number.aeronode_lwz_iaq_stop') | float(80))) %}
           {{ co2_ok and iaq_ok }}
         for:
           minutes: 8
@@ -562,7 +1481,7 @@ automation:
       - action: script.aeronode_lwz_przywracanie_biegu
 
   - id: aeronode_lwz_boost_timer_koniec
-    alias: "AeroNode S3 → LWZ Koniec timera ręcznego Boostu"
+    alias: "AeroNode Master AQ → LWZ Koniec timera ręcznego Boostu"
     mode: single
     triggers:
       - trigger: event
@@ -576,23 +1495,22 @@ automation:
       - condition: template
         value_template: >-
           {% set auto_on = is_state('input_boolean.aeronode_lwz_auto_wietrzenie', 'on')
-               and states('input_select.aeronode_s3_miejsce_postoju') != 'Na zewnątrz (kalibracja)'
-               and has_value('sensor.aeronode_s3_stezenie_co2') %}
-          {% set co2 = states('sensor.aeronode_s3_stezenie_co2') | float(0) %}
+               and has_value('sensor.aeronode_master_co2') %}
+          {% set co2 = states('sensor.aeronode_master_co2') | float(0) %}
           {% set co2_start = states('input_number.aeronode_lwz_co2_start') | float(1100) %}
-          {% set bsec_cal = (states('sensor.aeronode_s3_dokladnosc_kalibracji_iaq') | lower) == 'calibrated' %}
-          {% set iaq = states('sensor.aeronode_s3_indeks_iaq_voc') | float(0) %}
+          {% set iaq_has = has_value('sensor.aeronode_master_iaq') %}
+          {% set iaq = states('sensor.aeronode_master_iaq') | float(0) %}
           {% set iaq_start = states('input_number.aeronode_lwz_iaq_start') | float(120) %}
-          {{ not (auto_on and (co2 >= co2_start or (bsec_cal and iaq >= iaq_start))) }}
+          {{ not (auto_on and (co2 >= co2_start or (iaq_has and iaq >= iaq_start))) }}
     actions:
       - action: script.aeronode_lwz_przywracanie_biegu
 
   - id: aeronode_lwz_boost_failsafe
-    alias: "AeroNode S3 → LWZ Fail-safe (powrót biegu bazowego)"
+    alias: "AeroNode Master AQ → LWZ Fail-safe (powrót biegu bazowego)"
     mode: single
     triggers:
       - trigger: state
-        entity_id: sensor.aeronode_s3_stezenie_co2
+        entity_id: sensor.aeronode_master_co2
         to:
           - "unavailable"
           - "unknown"
@@ -612,6 +1530,10 @@ automation:
         value_template: >-
           {{ trigger.entity_id != 'input_boolean.aeronode_lwz_auto_wietrzenie'
              or is_state('timer.aeronode_lwz_boost_timer', 'idle') }}
+      - condition: template
+        value_template: >-
+          {{ trigger.entity_id != 'input_select.aeronode_s3_miejsce_postoju'
+             or (state_attr('sensor.aeronode_master_co2', 'liczba_czujnikow') | int(0)) == 0 }}
     actions:
       - action: script.aeronode_lwz_przywracanie_biegu
 
